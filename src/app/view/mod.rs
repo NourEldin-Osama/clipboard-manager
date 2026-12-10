@@ -258,6 +258,7 @@ impl eframe::App for App {
         if self.hotkeys_paused && self.recording.is_none() {
             self.register_hotkeys(ctx);
         }
+        self.win_v_logic(ctx);
         // The messages' time runs while a window shows them (D55), and so
         // does a delete's time to undo, so its Undo waits while the window
         // is hidden.
@@ -284,8 +285,8 @@ impl eframe::App for App {
             ctx.request_repaint_after(AGE_PRUNE_EVERY);
         }
         self.notice_outside_show(frame);
-        self.window_logic(ctx);
         self.popup_logic(ctx);
+        self.window_logic(ctx);
         self.note_logic(ctx);
         self.handle_events(ctx);
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));

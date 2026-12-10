@@ -140,6 +140,8 @@ impl App {
         }
         let tray_changed = d.tray != self.cfg.tray;
         let login_changed = d.start_at_login != self.cfg.start_at_login;
+        #[cfg(windows)]
+        let win_v_changed = d.win_v != self.cfg.win_v;
         let look_changed = d.accent != self.cfg.accent
             || d.theme != self.cfg.theme
             || d.dark_panels != self.cfg.dark_panels;
@@ -170,6 +172,10 @@ impl App {
         }
         if keys_changed {
             self.register_hotkeys(ctx);
+        }
+        #[cfg(windows)]
+        if win_v_changed {
+            self.switch_win_v(ctx);
         }
         // The tray menu is built once, so a new language rebuilds it.
         if tray_changed || (language_changed && self.cfg.tray) {
@@ -299,8 +305,10 @@ impl App {
         live.ignore_next_hotkey = self.cfg.ignore_next_hotkey.clone();
         if live != self.cfg {
             self.apply_settings(live, &ctx, false);
-            // A setting the system refused (start at sign-in) snaps back.
+            // A setting the system refused (start at sign-in, Win+V) snaps
+            // back.
             d.start_at_login = self.cfg.start_at_login;
+            d.win_v = self.cfg.win_v;
         }
         if apply_keys {
             let mut c = self.cfg.clone();

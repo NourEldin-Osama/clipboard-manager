@@ -632,6 +632,9 @@ pub struct Config {
     /// Opens the full window.
     pub window_hotkey: String,
     pub ignore_next_hotkey: String,
+    /// Win+V opens the quick popup too, in place of Windows' clipboard
+    /// history (D109, `win_v.rs`).
+    pub win_v: bool,
     pub minimize_after_copy: bool,
     /// Don't record text that looks like a password, API key or token.
     pub skip_secrets: bool,
@@ -721,6 +724,7 @@ impl Default for Config {
             popup_hotkey: "Alt+V".into(),
             window_hotkey: "Alt+Shift+V".into(),
             ignore_next_hotkey: "Alt+C".into(),
+            win_v: false,
             minimize_after_copy: true,
             skip_secrets: true,
             screen_notes: true,

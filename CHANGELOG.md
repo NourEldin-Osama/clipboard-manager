@@ -4,6 +4,24 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.12.2
+
+- The quick popup starts fresh each time it opens: no search, every
+  kind, every program and no tag, with the newest copies first, or the
+  best matches first while you search. The full window keeps its own
+  search, filters and selected item, and they come back when the popup
+  closes. Opening the full window from the popup goes on with the
+  popup's search and selected item.
+- On Windows, Win+V can open the quick popup in place of Windows'
+  clipboard history: turn it on in Settings, Shortcuts and pasting.
+  Windows Explorer has to restart once for it to work, and the app
+  offers to do that. Turning it off, or uninstalling the app, gives
+  Win+V back to Windows.
+- Connections to servers over HTTPS use post-quantum key exchange when
+  the server supports it.
+- The libraries the app is built with are updated, with fixes for known
+  security problems.
+
 ## 0.12.1
 
 - The window no longer stays black when something other than the app

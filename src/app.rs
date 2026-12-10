@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Key, RichText, Sense, Stroke, TextureHandle, Vec2,
 };
-use global_hotkey::hotkey::HotKey;
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use crate::clipboard::{self, Capture, Captured, Flags, SkipReason};
@@ -291,6 +291,9 @@ struct WindowCtl {
     /// Set by `show_full` on any thread: the next frame shows the full
     /// window from the app's own thread, as the tray's Show does.
     show_wanted: Arc<AtomicBool>,
+    /// Set by `continue_in_full`: the full window goes on with the popup's
+    /// search instead of getting its own back.
+    continued: Arc<AtomicBool>,
 }
 
 impl WindowCtl {
@@ -319,6 +322,14 @@ impl WindowCtl {
         self.ctx.request_repaint();
     }
 
+    /// Closes the popup and shows the full window with the popup's search,
+    /// filters and selection, for more room.
+    fn continue_in_full(&self) {
+        // Before the popup closes: a frame that sees it closed sees this too.
+        self.continued.store(true, Ordering::SeqCst);
+        self.show_full();
+    }
+
     /// Shows the full window now; only on the app's own thread, in a frame.
     fn show_now(&self) {
         self.main_window(egui::ViewportCommand::Visible(true));
@@ -331,10 +342,12 @@ impl WindowCtl {
     /// window pasting goes to.
     fn show_popup(&self, previous: paste::Window) {
         self.previous.store(previous, Ordering::SeqCst);
-        self.opened.store(true, Ordering::SeqCst);
         self.popup_focused.store(false, Ordering::SeqCst);
         self.popup_placing.store(true, Ordering::SeqCst);
         self.popup.store(true, Ordering::SeqCst);
+        // After `popup`: a frame that sees this sees the popup open too, so
+        // the full window's selection is set aside before this clears it.
+        self.opened.store(true, Ordering::SeqCst);
         self.focus_search.store(true, Ordering::SeqCst);
         self.ctx.request_repaint();
     }
@@ -540,6 +553,9 @@ pub(super) enum Command {
     /// as shown) with a rule: Never record, the answer to the question
     /// the item's menu asks.
     IgnoreApp(String, String),
+    /// Restarts Explorer, which then reads its list of turned-off Win
+    /// shortcuts again (D109).
+    RestartExplorer,
 }
 
 /// Whether putting an item back on the clipboard also pastes it into the
@@ -710,8 +726,46 @@ impl Retry {
 
 /// Keeps the registrations alive; dropping the manager unregisters them.
 struct Hotkeys {
-    _manager: GlobalHotKeyManager,
+    /// Also asked again for Win+V while Explorer holds it (`win_v_logic`).
+    manager: GlobalHotKeyManager,
 }
+
+/// Where Win+V for the popup stands (D109).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum WinV {
+    /// The setting is off.
+    Off,
+    /// The app holds Win+V.
+    Ready,
+    /// Explorer still holds Win+V: the app asks for it again at `next`,
+    /// often until `fast_until` (just after a restart), then now and then.
+    Waiting {
+        next: Instant,
+        fast_until: Option<Instant>,
+    },
+    /// Windows' setting couldn't be changed; why, to show in Settings.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Failed(String),
+}
+
+impl WinV {
+    /// Waiting, asking again in a while.
+    fn waiting() -> Self {
+        WinV::Waiting {
+            next: Instant::now() + WIN_V_RETRY,
+            fast_until: None,
+        }
+    }
+}
+
+/// How often the app asks for Win+V while Explorer holds it, and how often
+/// right after it restarts Explorer.
+const WIN_V_RETRY: Duration = Duration::from_secs(30);
+const WIN_V_RETRY_FAST: Duration = Duration::from_millis(500);
+/// How long the news that Win+V changed hands stays: it comes seconds
+/// after the click, while the taskbar comes back, so it stays longer than
+/// a short message.
+const WIN_V_NEWS_FOR: Duration = Duration::from_secs(4);
 
 /// The ids of the registered global shortcuts, `NO_HOTKEY` when one isn't
 /// set. The global-hotkey library keeps only the first event handler it is
@@ -721,6 +775,8 @@ struct HotkeyIds {
     popup: AtomicU64,
     window: AtomicU64,
     ignore: AtomicU64,
+    /// Win+V, which opens the popup too (D109).
+    win_v: AtomicU64,
 }
 
 const NO_HOTKEY: u64 = u64::MAX;
@@ -858,6 +914,11 @@ pub struct App {
     /// Global shortcuts Windows refused because another app, or Windows
     /// itself, already uses them.
     hotkey_conflicts: Vec<String>,
+    /// Where Win+V for the popup stands (D109).
+    win_v: WinV,
+    /// The helper restarting Explorer for Win+V is running.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    explorer_restarting: bool,
     /// What the search model's server offers, for the default model's name.
     model_list: ModelList,
     /// Model servers found on this PC (D66).
@@ -884,6 +945,9 @@ pub struct App {
     popup_hidden_last_frame: bool,
     /// The popup's bar is being dragged: the next frame starts moving it.
     popup_moving: bool,
+    /// The full window's search, filters and selection, set aside while
+    /// the popup is open with its own.
+    main_list: Option<ListState>,
     /// Grid and List views show the details pane only after "Open details".
     details_open: bool,
     /// Cards per row in the grid, from the last frame, for ↑ ↓ navigation.
@@ -1025,6 +1089,7 @@ impl App {
             popup_focused: Arc::new(AtomicBool::new(false)),
             popup_placing: Arc::new(AtomicBool::new(false)),
             show_wanted: Arc::new(AtomicBool::new(false)),
+            continued: Arc::new(AtomicBool::new(false)),
         };
         let (tray_tx, tray_rx) = channel();
         let mut app = Self {
@@ -1123,6 +1188,8 @@ impl App {
             hotkeys_paused: false,
             hotkey_error: None,
             hotkey_conflicts: Vec::new(),
+            win_v: WinV::Off,
+            explorer_restarting: false,
             model_list: ModelList::default(),
             local_servers: LocalServers::default(),
             server_lists: ServerLists::default(),
@@ -1136,6 +1203,7 @@ impl App {
             popup_at: None,
             popup_hidden_last_frame: false,
             popup_moving: false,
+            main_list: None,
             details_open: false,
             grid_cols: 1,
             grid_places: Vec::new(),
@@ -1178,7 +1246,14 @@ impl App {
                 app.worker.send_backfill(Job::Ocr(id));
             }
         }
+        #[cfg(windows)]
+        app.check_win_v();
         app.register_hotkeys(&ctx);
+        // Win+V is on, but Explorer still holds it (another app or a
+        // Windows update took the V out of its list): say what helps.
+        if matches!(app.win_v, WinV::Waiting { .. }) {
+            app.ask_to_restart_explorer(true, false);
+        }
         if app.cfg.tray {
             app.set_tray(true);
         }
@@ -1312,11 +1387,13 @@ impl App {
         let popup = parse(&self.cfg.popup_hotkey);
         let window = parse(&self.cfg.window_hotkey);
         let ignore = parse(&self.cfg.ignore_next_hotkey);
+        let win_v = self.register_win_v(&manager, &[popup, window, ignore]);
         let id = |h: Option<HotKey>| h.map_or(NO_HOTKEY, |h| u64::from(h.id()));
         let ids = &self.hotkey_ids;
         ids.popup.store(id(popup), Ordering::SeqCst);
         ids.window.store(id(window), Ordering::SeqCst);
         ids.ignore.store(id(ignore), Ordering::SeqCst);
+        ids.win_v.store(id(win_v), Ordering::SeqCst);
         let (c, flags, focused, win, ids) = (
             ctx.clone(),
             self.flags.clone(),
@@ -1329,7 +1406,9 @@ impl App {
                 return;
             }
             let pressed = u64::from(e.id());
-            if pressed == ids.popup.load(Ordering::SeqCst) {
+            if pressed == ids.popup.load(Ordering::SeqCst)
+                || pressed == ids.win_v.load(Ordering::SeqCst)
+            {
                 if win.is_popup_open() && win.popup_focused.load(Ordering::SeqCst) {
                     win.hide();
                 } else {
@@ -1337,7 +1416,7 @@ impl App {
                 }
             } else if pressed == ids.window.load(Ordering::SeqCst) {
                 if win.is_popup_open() {
-                    win.show_full();
+                    win.continue_in_full();
                 } else if focused.load(Ordering::SeqCst) && !win.hidden.load(Ordering::SeqCst) {
                     win.hide();
                 } else {
@@ -1349,7 +1428,173 @@ impl App {
             }
             c.request_repaint();
         }));
-        self.hotkeys = Some(Hotkeys { _manager: manager });
+        self.hotkeys = Some(Hotkeys { manager });
+    }
+
+    /// Registers Win+V for the popup while the setting is on (D109). While
+    /// Explorer still holds it, the app waits and asks again (`win_v_logic`).
+    /// `taken` are the app's other shortcuts, just registered.
+    fn register_win_v(
+        &mut self,
+        manager: &GlobalHotKeyManager,
+        taken: &[Option<HotKey>],
+    ) -> Option<HotKey> {
+        if !self.cfg.win_v || !cfg!(windows) {
+            self.win_v = WinV::Off;
+            return None;
+        }
+        // Windows' list couldn't be changed: Win+V stays Explorer's.
+        if matches!(self.win_v, WinV::Failed(_)) {
+            return None;
+        }
+        let key = win_v_hotkey();
+        // One of the app's own shortcuts is Win+V already.
+        if taken.iter().flatten().any(|h| h.id() == key.id()) {
+            self.win_v = WinV::Ready;
+            return None;
+        }
+        match manager.register(key) {
+            Ok(()) => {
+                self.win_v = WinV::Ready;
+                Some(key)
+            }
+            Err(e) => {
+                if !matches!(e, global_hotkey::Error::AlreadyRegistered(_)) {
+                    log::warn!("registering Win+V failed: {e}");
+                }
+                // A wait that a restart sped up keeps its pace.
+                if !matches!(self.win_v, WinV::Waiting { .. }) {
+                    self.win_v = WinV::waiting();
+                }
+                None
+            }
+        }
+    }
+
+    /// While Explorer holds Win+V, asks Windows for it again: often right
+    /// after a restart, then every 30 seconds. Runs in every frame.
+    pub(super) fn win_v_logic(&mut self, ctx: &egui::Context) {
+        let WinV::Waiting { next, fast_until } = self.win_v else {
+            return;
+        };
+        let now = Instant::now();
+        if now < next {
+            ctx.request_repaint_after(next - now);
+            return;
+        }
+        // None while a shortcut is being recorded; asked again after that.
+        let Some(hotkeys) = &self.hotkeys else {
+            return;
+        };
+        let key = win_v_hotkey();
+        if hotkeys.manager.register(key).is_ok() {
+            self.hotkey_ids
+                .win_v
+                .store(u64::from(key.id()), Ordering::SeqCst);
+            self.win_v = WinV::Ready;
+            self.toast_for(t!("toast-win-v-ready"), WIN_V_NEWS_FOR);
+            return;
+        }
+        let fast_until = fast_until.filter(|until| now < *until);
+        let wait = if fast_until.is_some() {
+            WIN_V_RETRY_FAST
+        } else {
+            WIN_V_RETRY
+        };
+        self.win_v = WinV::Waiting {
+            next: now + wait,
+            fast_until,
+        };
+        ctx.request_repaint_after(wait);
+    }
+
+    /// At start: Windows' list matches the setting again (D109). A Windows
+    /// update or another app may have taken the V out, and a V the app
+    /// added for a setting since turned off goes back to Windows.
+    #[cfg(windows)]
+    fn check_win_v(&mut self) {
+        if self.cfg.win_v {
+            if let Err(e) = crate::win_v::claim() {
+                self.win_v = WinV::Failed(win_v_error(&e));
+            }
+        } else if crate::win_v::has_marker() {
+            match crate::win_v::give_back() {
+                Ok(_) => log::info!("gave Win+V back to Windows: the setting is off"),
+                Err(e) => log::warn!("giving Win+V back to Windows failed: {e:#}"),
+            }
+        }
+    }
+
+    /// The setting changed in Settings (D109): Windows' list follows, then
+    /// the shortcuts, and the app offers to restart Explorer when that is
+    /// all that's left.
+    #[cfg(windows)]
+    pub(super) fn switch_win_v(&mut self, ctx: &egui::Context) {
+        if self.cfg.win_v {
+            self.win_v = WinV::Off;
+            if let Err(e) = crate::win_v::claim() {
+                self.set_error(win_v_error(&e));
+                self.cfg.win_v = false;
+                self.save_config();
+                return;
+            }
+            self.register_hotkeys(ctx);
+            match self.win_v {
+                WinV::Ready => self.toast_for(t!("toast-win-v-ready"), WIN_V_NEWS_FOR),
+                WinV::Waiting { .. } => self.ask_to_restart_explorer(true, true),
+                _ => {}
+            }
+        } else {
+            // Win+V is let go first, so the restarted Explorer can take it.
+            self.register_hotkeys(ctx);
+            match crate::win_v::give_back() {
+                Ok(true) => self.ask_to_restart_explorer(false, true),
+                Ok(false) => {}
+                Err(e) => {
+                    self.set_error(log_error!("error-win-v-registry", error = format!("{e:#}")))
+                }
+            }
+        }
+    }
+
+    /// Offers to restart Explorer, which then reads Windows' list again:
+    /// for Win+V to open the popup (`on`), or to give it back to Windows.
+    /// Right after a change in Settings it is a question that waits for its
+    /// answer; at start, a message with a button.
+    fn ask_to_restart_explorer(&mut self, on: bool, question: bool) {
+        let text = if on {
+            t!("toast-win-v-restart-question")
+        } else {
+            t!("toast-win-v-give-back-question")
+        };
+        let toast = self.toast_with(text, Duration::from_secs(15));
+        toast.action = Some((t!("toast-win-v-restart"), Command::RestartExplorer));
+        if question {
+            toast.how_long = Duration::MAX;
+            toast.question = Some(view::Question {
+                in_popup: false,
+                focus: false,
+            });
+        }
+    }
+
+    /// Restarts Explorer through the helper (D109), and asks for Win+V
+    /// often meanwhile.
+    #[cfg(windows)]
+    fn restart_explorer(&mut self) {
+        if self.explorer_restarting {
+            return;
+        }
+        self.explorer_restarting = true;
+        self.toast(t!("toast-win-v-restarting"));
+        self.background.restart_explorer();
+        if let WinV::Waiting { .. } = self.win_v {
+            let now = Instant::now();
+            self.win_v = WinV::Waiting {
+                next: now,
+                fast_until: Some(now + Duration::from_secs(30)),
+            };
+        }
     }
 
     /// Adds or removes the tray icon. Without a tray, hiding falls back to minimising.
@@ -1969,6 +2214,10 @@ impl App {
                 self.worker.send(Job::Probe);
                 self.search_retry = Some(Retry::new(Instant::now()));
             }
+            Command::RestartExplorer => {
+                #[cfg(windows)]
+                self.restart_explorer();
+            }
             Command::OpenSettings(page) => {
                 self.win.show_full();
                 self.open_settings(page);
@@ -2476,6 +2725,23 @@ impl App {
             Done::Restored(items) => self.add_restored(items),
             Done::RestoreFinished(finished) => self.restore_finished(finished),
             Done::Crashed => self.set_error(log_error!("error-background-crash")),
+            #[cfg(windows)]
+            Done::ExplorerRestarted(result) => {
+                self.explorer_restarting = false;
+                use crate::win_v::RestartRefused;
+                let refused = match result {
+                    // Turned on, `win_v_logic` says when Win+V works.
+                    Ok(()) if self.cfg.win_v => return,
+                    Ok(()) => return self.toast_for(t!("toast-win-v-given-back"), WIN_V_NEWS_FOR),
+                    Err(refused) => refused,
+                };
+                let text = match refused {
+                    RestartRefused::Elevated => log_error!("error-win-v-restart-elevated"),
+                    RestartRefused::NotExplorer => log_error!("error-win-v-restart-shell"),
+                    RestartRefused::Failed => log_error!("error-win-v-restart"),
+                };
+                self.set_error(text);
+            }
         }
     }
 
@@ -2772,8 +3038,18 @@ impl App {
     }
 
     /// The order in effect: searching and browsing each remember their own.
+    /// The popup has no Sort by: it lists the newest copies first, and a
+    /// search's best matches first.
     fn sort(&self) -> SortOrder {
-        if self.query.trim().is_empty() {
+        let searching = !self.query.trim().is_empty();
+        if self.main_list.is_some() {
+            return if searching {
+                SortOrder::BestMatch
+            } else {
+                SortOrder::Recent
+            };
+        }
+        if !searching {
             match self.cfg.sort {
                 SortOrder::BestMatch => SortOrder::Recent,
                 s => s,
@@ -2863,6 +3139,33 @@ impl App {
                 self.tag_filter = None;
             }
         }
+    }
+
+    /// Puts `state` in place of the list's search, filters and selection,
+    /// and gives back the ones it replaced.
+    fn swap_list_state(&mut self, mut state: ListState) -> ListState {
+        std::mem::swap(&mut self.query, &mut state.query);
+        std::mem::swap(&mut self.query_vec, &mut state.query_vec);
+        std::mem::swap(&mut self.filter, &mut state.filter);
+        std::mem::swap(&mut self.tag_filter, &mut state.tag_filter);
+        std::mem::swap(&mut self.program_filter, &mut state.program_filter);
+        std::mem::swap(&mut self.weaker_link, &mut state.weaker_link);
+        std::mem::swap(&mut self.selected, &mut state.selected);
+        std::mem::swap(&mut self.auto_selected, &mut state.auto_selected);
+        std::mem::swap(&mut self.marked, &mut state.marked);
+        std::mem::swap(&mut self.anchor, &mut state.anchor);
+        self.group_tag = None;
+        // A query vector still on its way belongs to the search replaced.
+        self.query_seq += 1;
+        // A search put back without its vector asks for it at once.
+        let has_vector = self
+            .query_vec
+            .as_ref()
+            .is_some_and(|(query, _)| *query == self.query);
+        let needs_vector = !self.query.trim().is_empty() && !has_vector;
+        self.query_changed = needs_vector.then(|| Instant::now() - QUERY_DEBOUNCE);
+        self.dirty = true;
+        state
     }
 
     /// Leaves out of the program filter the programs no item came from any
@@ -3368,6 +3671,22 @@ use settings::{PendingSend, ServerEditor, SettingsPage};
 use undo::UndoHistory;
 use view::{add_fonts, apply_theme, looks_like_code, set_accent, style};
 
+/// Win+V, which opens the popup when the setting is on (D109).
+fn win_v_hotkey() -> HotKey {
+    HotKey::new(Some(Modifiers::META), Code::KeyV)
+}
+
+/// What to show when Windows' list of turned-off Win shortcuts couldn't
+/// take the V key.
+#[cfg(windows)]
+fn win_v_error(e: &anyhow::Error) -> String {
+    if e.downcast_ref::<crate::win_v::Full>().is_some() {
+        log_error!("error-win-v-full")
+    } else {
+        log_error!("error-win-v-registry", error = format!("{e:#}"))
+    }
+}
+
 /// Whether the link between the strong and the weaker matches is open, so
 /// the weaker ones show below it. It starts closed for every search text,
 /// however few the strong matches are. A click opens or closes it, and
@@ -3397,6 +3716,40 @@ impl WeakerLink {
     /// The user opens the link for `query`, or closes it.
     fn choose(&mut self, query: &str, open: bool) {
         self.open_for = open.then(|| query.to_string());
+    }
+}
+
+/// What a list shows and what is selected in it: the search, the filters
+/// and the selection. The popup starts with a fresh one each time it opens,
+/// while the full window's own waits aside (`App::main_list`).
+struct ListState {
+    query: String,
+    query_vec: Option<(String, Arc<Embedding>)>,
+    filter: Filter,
+    tag_filter: Option<String>,
+    program_filter: Vec<String>,
+    weaker_link: WeakerLink,
+    selected: Option<u64>,
+    auto_selected: Option<u64>,
+    marked: HashSet<u64>,
+    anchor: Option<u64>,
+}
+
+impl ListState {
+    /// The newest copies: no search, no filter, nothing selected yet.
+    fn fresh() -> Self {
+        Self {
+            query: String::new(),
+            query_vec: None,
+            filter: Filter::All,
+            tag_filter: None,
+            program_filter: Vec::new(),
+            weaker_link: WeakerLink::default(),
+            selected: None,
+            auto_selected: None,
+            marked: HashSet::new(),
+            anchor: None,
+        }
     }
 }
 
