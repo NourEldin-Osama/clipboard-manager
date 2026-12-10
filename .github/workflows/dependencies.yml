@@ -1,20 +1,14 @@
 name: Dependencies
 
 # Licenses, security advisories, duplicate versions and where the crates come
-# from, with cargo-deny (settings in deny.toml). Runs when the crates change,
-# and every Monday: new advisories appear without any change here. Not a
-# required check, so it never blocks a pull request or a release.
+# from, with cargo-deny (settings in deny.toml). Runs when the crates change on
+# main, and every Monday: new advisories appear without any change here. It
+# never holds up a release, which builds beside it.
 # Actions are pinned to a commit, with its release in a comment: a tag can
-# be moved to other code, a commit can't. Dependabot updates both.
+# be moved to other code, a commit can't. tools/check_updates.py reports newer
+# releases before each push.
 on:
   push:
-    branches: [main]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "deny.toml"
-      - ".github/workflows/dependencies.yml"
-  pull_request:
     branches: [main]
     paths:
       - "Cargo.toml"

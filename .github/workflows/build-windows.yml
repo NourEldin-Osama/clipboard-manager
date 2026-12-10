@@ -5,9 +5,11 @@ name: Build Windows exe
 # previous release. Run it by hand from the Actions tab to rebuild main.
 # Pushes that only touch docs, templates, hooks, tools or check settings don't
 # change the exe, so they don't make a release; a push that also changes code
-# does. Keep this list in step with checks.yml.
+# does. Nothing here runs the tests: the git hooks run them before each push
+# (prek.toml, D110).
 # Actions are pinned to a commit, with its release in a comment: a tag can
-# be moved to other code, a commit can't. Dependabot updates both.
+# be moved to other code, a commit can't. tools/check_updates.py reports newer
+# releases before each push.
 on:
   push:
     branches: [main]
@@ -18,8 +20,6 @@ on:
       - ".gitignore"
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/pull_request_template.md"
-      - ".github/dependabot.yml"
-      - ".github/workflows/checks.yml"
       - ".github/workflows/dependencies.yml"
       - "ci/**"
       - "prek.toml"
@@ -48,19 +48,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
+      # The runner comes with Rust. Installing the newest stable on every run
+      # took about 20 seconds, so it is installed only when the runner's Rust
+      # is missing or older than the rust-version in Cargo.toml.
+      - name: Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          need=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          have=$(rustc --version 2>/dev/null | cut -d' ' -f2 || true)
+          echo "Rust on the runner: ${have:-none}; Cargo.toml needs $need or newer."
+          if [ -z "$have" ] || [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -1)" != "$need" ]; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          rustc --version
 
       # Caches compiled dependencies; later builds only recompile this crate.
-      # Caches only the dist build (the tests run in the Checks workflow, on
-      # pull requests and on main), under its own key so it stays small and
-      # restores quickly.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: v1-dist
+          prefix-key: v1-release
 
       # BUILD_NUMBER goes into the exe, so the app knows which release it is.
-      - name: Build (dist profile)
-        run: cargo build --locked --profile dist
+      # The release profile has no LTO, which keeps this step short (D110).
+      - name: Build
+        run: cargo build --locked --release
         env:
           BUILD_NUMBER: ${{ github.run_number }}
 
@@ -72,7 +84,7 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          cp target/dist/clipboard-manager.exe clipboard-manager-windows-x64.exe
+          cp target/release/clipboard-manager.exe clipboard-manager-windows-x64.exe
 
       # The app installs an update only if its Ed25519 signature checks out
       # against the public key built into it. The private key is a repo secret.
@@ -208,28 +220,23 @@ jobs:
           (cd winget && 7z a -tzip ../winget-manifests.zip . > /dev/null)
 
       # The per-user installer (installer/clipboard-manager.iss). Its Arabic
-      # texts need Inno Setup 6.5 or newer, so the newest one is installed.
+      # texts need Inno Setup 6.5 or newer, the first with Arabic.isl: the
+      # runner's own copy is used when it has that file, else the newest is
+      # installed.
       - name: Installer
         shell: pwsh
         run: |
-          choco upgrade innosetup -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q `
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (-not (Test-Path "$inno\Languages\Arabic.isl")) {
+            choco upgrade innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & "$inno\ISCC.exe" /Q `
             "/DAppVersion=${{ steps.version.outputs.version }}" `
             "/DAppBuild=${{ github.run_number }}" `
             "/DSourceExe=..\clipboard-manager-windows-x64.exe" `
             installer\clipboard-manager.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Upload exe
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: clipboard-manager-windows-x64-${{ github.sha }}
-          path: |
-            clipboard-manager-windows-x64.exe
-            clipboard-manager-windows-x64-setup.exe
-          if-no-files-found: error
-          retention-days: 30
 
       # The notes start with this version's section of CHANGELOG.md.
       - name: Release notes

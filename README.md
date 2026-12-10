@@ -90,20 +90,20 @@ else is refused. *Settings → About → Updates* turns the check off, makes it 
    ```powershell
    git clone <this repo> clipboard-manager
    cd clipboard-manager
-   cargo build --profile dist
-   .\target\dist\clipboard-manager.exe
+   cargo build --release
+   .\target\release\clipboard-manager.exe
    ```
 
 ### Option C: cross-compile from Linux
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo apt install mingw-w64
-cargo build --profile dist --target x86_64-pc-windows-gnu
-# -> target/x86_64-pc-windows-gnu/dist/clipboard-manager.exe
+cargo build --release --target x86_64-pc-windows-gnu
+# -> target/x86_64-pc-windows-gnu/release/clipboard-manager.exe
 ```
 
-**Build profiles.** `cargo build --release` is tuned for quick rebuilds while you develop (no LTO, 16 codegen units).
-`--profile dist` adds thin LTO for the shipped binary. Debug builds fully optimise only image decoding and lightly
+**Build profiles.** `cargo build --release` is the build the releases ship, tuned for quick rebuilds (no LTO, 16
+codegen units). Debug builds fully optimise only image decoding and lightly
 optimise the rest. The first build compiles every dependency and takes a while;
 after that, only this crate is rebuilt. The build is much faster on a machine with more cores than a 2-core cloud VM.
 If the repo lives on a synced or network drive (Google Drive, OneDrive), keep the build cache elsewhere so builds stay fast:

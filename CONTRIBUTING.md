@@ -17,8 +17,8 @@ cargo test
 cargo clippy
 ```
 
-The pull-request checks build with `--config ci/fast-build.toml` (no optimisation, no debug info), which is much
-quicker from a cold cache; use it locally too if you only want to run the tests.
+The git hooks build with `--config ci/fast-build.toml` (no optimisation, no debug info), which is much quicker from
+a cold cache; use it too if you only want to run the tests.
 
 Builds made on your own PC have no build number and never update themselves. The Windows release is built by
 GitHub Actions on every push to `main` (see the README for cross-compiling from Linux). If the repo lives on a synced
@@ -51,7 +51,8 @@ change and every Monday. Run it yourself with `cargo deny check -W unmaintained`
 
 ## Pull requests
 
-- Branch from `main` and open a pull request against it; checks (tests, lint) run on every pull request.
+- Branch from `main` and open a pull request against it. GitHub runs no tests or lint, so set up the git hooks:
+  they run clippy before each commit and the tests before each push.
 - Keep changes focused, and match the surrounding code's style and comment density.
 - For UI changes, add before/after screenshots.
 - Merging into `main` publishes a release automatically, so `main` should always be shippable.
