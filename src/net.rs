@@ -98,6 +98,26 @@ pub fn is_on_this_pc(url: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Whether two server addresses name the same place, with `localhost` as
+/// 127.0.0.1.
+pub fn same_place(a: &str, b: &str) -> bool {
+    let place = |url: &str| {
+        host(url)
+            .to_ascii_lowercase()
+            .replace("localhost", "127.0.0.1")
+    };
+    place(a) == place(b)
+}
+
+/// The name a server gives itself in its answer's `Server` header, such as
+/// `unsloth-studio` or `mediamtx`, kept short as the window may show it.
+pub fn program(headers: &ureq::http::HeaderMap) -> Option<String> {
+    // Only visible ASCII reads as text, so no hidden letters come through.
+    let name = headers.get("server")?.to_str().ok()?.trim();
+    let name: String = name.chars().take(60).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 /// For small requests such as the update manifest: all within a minute.
 pub fn quick() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -155,6 +175,23 @@ pub enum ServerError {
     NoModels { url: String },
     /// The answer is not what the app expected.
     BadAnswer { url: String, reason: String },
+    /// Unsloth on this PC: another program answered at the address, not
+    /// Unsloth Studio. `program` is the name it gives itself, `studio` where
+    /// Studio runs instead, and `answered` what went wrong, for the log.
+    OtherProgram {
+        url: String,
+        program: Option<String>,
+        studio: Option<String>,
+        answered: String,
+    },
+    /// Unsloth on this PC: nothing answers at the address, but Unsloth
+    /// Studio runs at `studio`, as it moves to another port when its own is
+    /// taken.
+    StudioMoved {
+        url: String,
+        studio: String,
+        answered: String,
+    },
 }
 
 impl ServerError {
@@ -190,6 +227,32 @@ impl ServerError {
         }
     }
 
+    /// Where Unsloth Studio runs, when the error says it runs at another
+    /// address than the one asked.
+    pub fn studio(&self) -> Option<&str> {
+        match self {
+            Self::OtherProgram { studio, .. } => studio.as_deref(),
+            Self::StudioMoved { studio, .. } => Some(studio),
+            _ => None,
+        }
+    }
+
+    /// The address the request went to.
+    pub fn url(&self) -> &str {
+        match self {
+            Self::Unreachable { url, .. }
+            | Self::NeedsKey { url, .. }
+            | Self::NotFound { url, .. }
+            | Self::Refused { url, .. }
+            | Self::Failed { url, .. }
+            | Self::NoImages { url, .. }
+            | Self::NoModels { url }
+            | Self::BadAnswer { url, .. }
+            | Self::OtherProgram { url, .. }
+            | Self::StudioMoved { url, .. } => url,
+        }
+    }
+
     /// The error in the interface language.
     pub fn text(&self) -> String {
         match self {
@@ -212,6 +275,38 @@ impl ServerError {
             Self::NoImages { said, .. } => t!("error-server-no-images", said = said.as_str()),
             Self::NoModels { .. } => t!("error-server-no-models"),
             Self::BadAnswer { .. } => t!("error-server-bad-answer"),
+            Self::OtherProgram {
+                url,
+                program,
+                studio,
+                ..
+            } => {
+                let host = crate::app::bidi::left_to_right(host(url));
+                let program = program.as_deref().map(crate::app::bidi::left_to_right);
+                let studio = studio.as_deref().map(crate::app::bidi::left_to_right);
+                match (program, studio) {
+                    (Some(program), Some(studio)) => t!(
+                        "error-server-other-program-studio",
+                        program = program,
+                        host = host,
+                        studio = studio
+                    ),
+                    (Some(program), None) => {
+                        t!("error-server-other-program", program = program, host = host)
+                    }
+                    (None, Some(studio)) => t!(
+                        "error-server-unnamed-program-studio",
+                        host = host,
+                        studio = studio
+                    ),
+                    (None, None) => t!("error-server-unnamed-program", host = host),
+                }
+            }
+            Self::StudioMoved { url, studio, .. } => t!(
+                "error-server-studio-moved",
+                host = crate::app::bidi::left_to_right(host(url)),
+                studio = crate::app::bidi::left_to_right(studio)
+            ),
         }
     }
 }
@@ -244,6 +339,25 @@ impl fmt::Display for ServerError {
             Self::BadAnswer { url, reason } => {
                 write!(f, "unexpected answer from {}: {reason}", at(url))
             }
+            Self::OtherProgram {
+                program,
+                studio,
+                answered,
+                ..
+            } => {
+                let program = program.as_deref().unwrap_or("it gives no name");
+                write!(
+                    f,
+                    "another program ({program}) answered, not Unsloth Studio: {answered}"
+                )?;
+                match studio {
+                    Some(studio) => write!(f, "; Unsloth Studio runs at {}", at(studio)),
+                    None => write!(f, "; Unsloth Studio isn't running on its usual ports"),
+                }
+            }
+            Self::StudioMoved {
+                studio, answered, ..
+            } => write!(f, "{answered}; Unsloth Studio runs at {}", at(studio)),
         }
     }
 }
@@ -281,6 +395,15 @@ fn server_words(body: &str) -> Option<String> {
         None => said.to_string(),
     };
     (!said.is_empty()).then_some(said)
+}
+
+/// The address asked and where Unsloth Studio runs instead, when `error`
+/// says that Studio runs at another address (D112).
+pub fn studio_elsewhere(error: &anyhow::Error) -> Option<(String, String)> {
+    let error = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ServerError>())?;
+    Some((error.url().to_string(), error.studio()?.to_string()))
 }
 
 /// An error as the window shows it: a server's error in the interface

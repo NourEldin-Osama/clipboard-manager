@@ -17,7 +17,8 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use crate::clipboard::{self, Capture, Captured, Flags, SkipReason};
 use crate::code_colors::CodeColors;
 use crate::config::{
-    Config, EmbedBackend, LaunchConfig, Paths, SearchEngine, SearchMode, SortOrder, Theme, ViewMode,
+    Config, EmbedBackend, LaunchConfig, Paths, SearchEngine, SearchMode, ServerKind, SortOrder,
+    Theme, ViewMode,
 };
 use crate::download::Progress;
 use crate::embed::Embedding;
@@ -115,6 +116,10 @@ struct ServerLists {
     pending: HashMap<String, Receiver<ListedModels>>,
 }
 
+/// What a server offers, or the error to show and where Unsloth Studio runs
+/// when the error says it runs at another address.
+type ModelsFound = Result<crate::embed::server::ServerModels, (String, Option<String>)>;
+
 /// The ids of the models a server lists, and the names it gives some of
 /// them besides, by id.
 type ListedModels = (Vec<String>, HashMap<String, String>);
@@ -186,7 +191,10 @@ struct ModelList {
     url: String,
     found: crate::embed::server::ServerModels,
     error: Option<String>,
-    pending: Option<Receiver<Result<crate::embed::server::ServerModels, String>>>,
+    /// Where Unsloth Studio runs, when the error says it runs at another
+    /// address (D112).
+    studio: Option<String>,
+    pending: Option<Receiver<ModelsFound>>,
     /// The address and key as typed, and when they last changed.
     typed: Option<(String, Instant)>,
 }
@@ -200,10 +208,12 @@ impl ModelList {
                     Ok(m) => {
                         self.found = m;
                         self.error = None;
+                        self.studio = None;
                     }
-                    Err(e) => {
+                    Err((e, studio)) => {
                         self.found = Default::default();
                         self.error = Some(e);
+                        self.studio = studio;
                     }
                 }
             }
@@ -214,14 +224,16 @@ impl ModelList {
         format!("{url}|{api_key}")
     }
 
-    /// Asks the server at `url` what it offers. With `embedding_list`, its
-    /// embedding models are asked for apart (OpenRouter).
-    fn fetch(&mut self, url: &str, api_key: &str, embedding_list: bool, ctx: &egui::Context) {
+    /// Asks the server of type `kind` at `url` what it offers.
+    fn fetch(&mut self, url: &str, api_key: &str, kind: ServerKind, ctx: &egui::Context) {
         let (tx, rx) = channel();
         let (u, k, c) = (url.to_string(), api_key.to_string(), ctx.clone());
         std::thread::spawn(move || {
-            let found = crate::embed::server::list_models(&u, &k, embedding_list);
-            let _ = tx.send(found.map_err(|e| crate::net::error_text(&e)));
+            let found = crate::embed::server::list_models(&u, &k, kind).map_err(|e| {
+                let studio = crate::net::studio_elsewhere(&e).map(|(_, studio)| studio);
+                (crate::net::error_text(&e), studio)
+            });
+            let _ = tx.send(found);
             c.request_repaint();
         });
         self.url = Self::key(url, api_key);
@@ -235,7 +247,7 @@ impl ModelList {
         &mut self,
         url: &str,
         api_key: &str,
-        embedding_list: bool,
+        kind: ServerKind,
         ctx: &egui::Context,
     ) {
         const SETTLE: Duration = Duration::from_millis(700);
@@ -245,7 +257,7 @@ impl ModelList {
             return;
         }
         if self.url.is_empty() && self.pending.is_none() {
-            self.fetch(url, api_key, embedding_list, ctx);
+            self.fetch(url, api_key, kind, ctx);
             return;
         }
         let since = match &self.typed {
@@ -261,7 +273,7 @@ impl ModelList {
             ctx.request_repaint_after(SETTLE - waited);
         } else if self.pending.is_none() {
             self.typed = None;
-            self.fetch(url, api_key, embedding_list, ctx);
+            self.fetch(url, api_key, kind, ctx);
         }
     }
 }
@@ -543,6 +555,12 @@ pub(super) enum Command {
     StartRecordingAgain,
     /// Asks the search server again now, instead of at the next retry.
     TrySearchAgain,
+    /// Puts the address where Unsloth Studio runs now, `studio`, in the saved
+    /// Unsloth servers at `from`, and uses it (D112).
+    UseStudioAddress {
+        from: String,
+        studio: String,
+    },
     /// Reads an image's text again after it failed.
     ReadAgain(u64),
     /// Opens Settings at a page.
@@ -2209,6 +2227,7 @@ impl App {
                 self.captures = watch_clipboard(&self.win.ctx, &self.flags);
                 self.recording_stopped = false;
             }
+            Command::UseStudioAddress { from, studio } => self.use_studio_address(&from, &studio),
             Command::TrySearchAgain => {
                 // Asked now; if it still fails, the waits start over.
                 self.worker.send(Job::Probe);
@@ -2774,6 +2793,7 @@ impl App {
                 Event::Status(s) => self.status = s,
                 Event::ReaderStatus(s) => self.reader_status = s,
                 Event::Error(s) => self.set_error(s),
+                Event::StudioElsewhere { from, studio } => self.offer_studio(from, studio),
                 Event::Queue(n) => {
                     self.queue_total = run_total(self.queue_total, self.queue, n);
                     self.queue = n;
@@ -2809,7 +2829,8 @@ impl App {
                             && self.model_list.pending.is_none()
                             && self.model_list.url != ModelList::key(&sc.base_url, &sc.api_key)
                         {
-                            self.model_list.fetch(&sc.base_url, &sc.api_key, false, ctx);
+                            self.model_list
+                                .fetch(&sc.base_url, &sc.api_key, sc.server_kind, ctx);
                         }
                     }
                     self.library.set_embeddings(stored);

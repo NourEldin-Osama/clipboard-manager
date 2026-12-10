@@ -4,6 +4,14 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.12.4
+
+- When another program uses Unsloth Studio's port, Studio moves to the
+  next free port, and search by meaning stopped with only "404 page not
+  found". The app now says which program uses the address and where
+  Unsloth Studio runs, with a button that saves Studio's address in one
+  click. It also finds Studio on its new port by itself.
+
 ## 0.12.3
 
 - Restarting Windows Explorer for Win+V no longer leaves the screen

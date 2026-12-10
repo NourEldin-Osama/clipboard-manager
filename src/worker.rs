@@ -43,6 +43,12 @@ pub enum Event {
     ReaderStatus(String),
     /// An error to show, in the interface language (the log has it in English).
     Error(String),
+    /// A request to an Unsloth server at `from` failed, and Unsloth Studio
+    /// runs at `studio` (D112): the window offers that address.
+    StudioElsewhere {
+        from: String,
+        studio: String,
+    },
     /// A backend is loaded; carries the embeddings already stored for it.
     BackendReady {
         key: String,
@@ -301,6 +307,15 @@ impl State {
         (self.wake)();
     }
 
+    /// Shows a server's error, and when it says that Unsloth Studio runs at
+    /// another address, offers that address too.
+    fn server_error(&self, text: String, e: &anyhow::Error) {
+        self.emit(Event::Error(text));
+        if let Some((from, studio)) = crate::net::studio_elsewhere(e) {
+            self.emit(Event::StudioElsewhere { from, studio });
+        }
+    }
+
     fn run(&mut self, rx: Receiver<Message>) {
         let mut queues = Queues::default();
         self.start_reader_server();
@@ -382,7 +397,7 @@ impl State {
                 log::warn!("reading the text in item {id} failed: {e:#}");
             } else {
                 self.ocr_error_shown = true;
-                self.emit(Event::Error(log_server_error!("error-ocr-unavailable", &e)));
+                self.server_error(log_server_error!("error-ocr-unavailable", &e), &e);
             }
             self.emit(Event::OcrFailed { id });
         }
@@ -461,7 +476,7 @@ impl State {
                 log::debug!("search by meaning failed: {e:#}");
             }
             Err(e) => {
-                self.emit(Event::Error(log_server_error!("error-query-embedding", &e)));
+                self.server_error(log_server_error!("error-query-embedding", &e), &e);
                 if server_down(&e) {
                     self.search_answered(false);
                 }
@@ -522,7 +537,7 @@ impl State {
             Ok(None) => self.emit(Event::BackendOff),
             Err(e) if quiet => log::debug!("the search model still doesn't load: {e:#}"),
             Err(e) => {
-                self.emit(Event::Error(log_server_error!("error-model", &e)));
+                self.server_error(log_server_error!("error-model", &e), &e);
                 self.emit(Event::BackendOff);
                 // Only a server that doesn't answer may come back by itself;
                 // a wrong setting waits for the user.
@@ -547,7 +562,7 @@ impl State {
                 Ok(o) => self.ocr = Some(o),
                 Err(e) => {
                     self.ocr_failed = true;
-                    self.emit(Event::Error(log_server_error!("error-ocr-unavailable", &e)));
+                    self.server_error(log_server_error!("error-ocr-unavailable", &e), &e);
                 }
             }
         }
@@ -582,7 +597,7 @@ impl State {
             }
             Err(e) => {
                 self.ocr_failed = true;
-                self.emit(Event::Error(log_server_error!("error-ocr-unavailable", &e)));
+                self.server_error(log_server_error!("error-ocr-unavailable", &e), &e);
             }
         }
     }
@@ -840,7 +855,7 @@ impl State {
             }
             Err(e) => {
                 self.index_error_shown = true;
-                self.emit(Event::Error(log_server_error!("error-indexing", &e)));
+                self.server_error(log_server_error!("error-indexing", &e), &e);
                 None
             }
         };
@@ -864,6 +879,8 @@ fn server_down(e: &anyhow::Error) -> bool {
                 | ServerError::NeedsKey { .. }
                 | ServerError::NotFound { .. }
                 | ServerError::NoModels { .. }
+                | ServerError::OtherProgram { .. }
+                | ServerError::StudioMoved { .. }
         )
     )
 }

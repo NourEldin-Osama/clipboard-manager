@@ -118,6 +118,8 @@ the bundled Sentence Transformers server) or elsewhere (OpenRouter, or a server 
 1. **⚙ Settings → Servers → Add server**.
 2. Pick its type. The usual address fills in: llama.cpp `:8080`, Ollama `:11434`, LM Studio `:1234`, vLLM `:8000`,
    Unsloth `:8888`, OpenRouter `https://openrouter.ai/api/v1`. Change the port if your server uses another one.
+   Unsloth Studio moves to the next free port when another program has 8888; the app then says which program has it
+   and where Studio runs.
 3. If the server needs a key (for example `llama-server --api-key …`, Unsloth, OpenRouter, or LM Studio with auth
    enabled), paste it into **API key**. It is sent as `Authorization: Bearer <key>` and stored in `config.json` in your
    app-data folder, encrypted for your Windows account (DPAPI).

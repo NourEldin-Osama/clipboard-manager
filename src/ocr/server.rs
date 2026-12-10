@@ -13,6 +13,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::config::{ReaderModel, ReaderServer, ServerKind};
+use crate::embed::local::explain;
 use crate::net::ServerError;
 
 /// Bigger images are scaled down first: vision models read at a few
@@ -172,21 +173,25 @@ impl ServerReader {
                 format!("Bearer {}", self.cfg.api_key.trim()),
             );
         }
+        let kind = self.cfg.server_kind;
         let mut response = request
             .send_json(&body)
-            .map_err(|e| ServerError::unreachable(&url, &e))?;
+            .map_err(|e| explain(kind, ServerError::unreachable(&url, &e), None))?;
         let status = response.status();
+        let program = crate::net::program(response.headers());
+        let program = program.as_deref();
         let text = response
             .body_mut()
             .read_to_string()
             .map_err(|e| ServerError::unreachable(&url, &e))?;
         if !status.is_success() {
-            return Err(ServerError::from_answer(&url, status, &text).into());
+            let error = ServerError::from_answer(&url, status, &text);
+            return Err(explain(kind, error, program).into());
         }
         let answer = serde_json::from_str(&text)
             .map_err(anyhow::Error::from)
             .and_then(|reply| reply_text(&reply))
-            .map_err(|e| ServerError::bad_answer(&url, e))?;
+            .map_err(|e| explain(kind, ServerError::bad_answer(&url, e), program))?;
         Ok(match self.cfg.kind {
             ReaderModel::Other => answer,
             _ => plain_text(&answer),

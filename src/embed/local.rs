@@ -1,13 +1,17 @@
 //! Model servers on this PC and the models a server lists (D66, D67). Only
 //! `GET /models` is asked, with nothing from the history, and the servers
-//! found by themselves are only ever looked for on 127.0.0.1.
+//! found by themselves are only ever looked for on 127.0.0.1. Unsloth
+//! Studio moves to the next free port when its own is taken, so it is
+//! looked for on each port it may take (D112).
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::config::ServerKind;
+use crate::net::ServerError;
 
 /// A model server that answered on this PC at its type's usual address.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,14 +38,18 @@ const LOCAL_KINDS: [ServerKind; 5] = [
 /// a real one's place without the real ones on this PC being asked.
 const PORT_OFFSET: &str = "CLIPBOARD_MANAGER_LOCAL_PORT_OFFSET";
 
+/// How many ports Unsloth Studio tries, from its usual one, when that one
+/// is taken (`_find_free_port` in Studio's `run.py`).
+const STUDIO_PORTS: u16 = 20;
+
+/// The name Unsloth Studio gives itself in every answer.
+const STUDIO: &str = "unsloth-studio";
+
 /// Asks each usual address on this PC which models it has, all at once. A
 /// port with nothing on it answers at once, and each gets at most about a
 /// second and a half.
 pub fn find() -> Vec<LocalServer> {
-    let offset = std::env::var(PORT_OFFSET)
-        .ok()
-        .and_then(|v| v.trim().parse::<u16>().ok())
-        .unwrap_or(0);
+    let offset = port_offset();
     std::thread::scope(|scope| {
         let asks: Vec<_> = LOCAL_KINDS
             .iter()
@@ -53,6 +61,13 @@ pub fn find() -> Vec<LocalServer> {
     })
 }
 
+fn port_offset() -> u16 {
+    std::env::var(PORT_OFFSET)
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .unwrap_or(0)
+}
+
 /// A type's usual address with its port moved by `offset`.
 fn usual_address(kind: ServerKind, offset: u16) -> Option<String> {
     let usual = kind.address();
@@ -62,9 +77,97 @@ fn usual_address(kind: ServerKind, offset: u16) -> Option<String> {
     Some(format!("{head}:{port}/{path}"))
 }
 
+/// The addresses Unsloth Studio may run at: its usual port and the ports
+/// it moves to when that one is taken.
+fn studio_addresses(offset: u16) -> Vec<String> {
+    (0..STUDIO_PORTS)
+        .filter_map(|next| usual_address(ServerKind::Unsloth, offset.checked_add(next)?))
+        .collect()
+}
+
+/// Whether the name a server gives itself is Unsloth Studio's.
+pub fn is_studio(program: Option<&str>) -> bool {
+    program.is_some_and(|name| name.eq_ignore_ascii_case(STUDIO))
+}
+
+/// The first of `addresses` where Unsloth Studio answers, with what it
+/// listed, all asked at once. Studio names itself in every answer, so
+/// another program on one of its ports is passed over.
+fn first_studio(addresses: &[String]) -> Option<(String, Listed)> {
+    std::thread::scope(|scope| {
+        let asks: Vec<_> = addresses
+            .iter()
+            .map(|base_url| {
+                scope.spawn(move || {
+                    let (listed, program) = listed_at(base_url, "", ServerKind::Unsloth);
+                    is_studio(program.as_deref()).then(|| (base_url.clone(), listed))
+                })
+            })
+            .collect();
+        asks.into_iter().find_map(|ask| ask.join().ok().flatten())
+    })
+}
+
+/// Where Unsloth Studio runs on this PC, looked for again after a few
+/// seconds at most: a server that stopped fails every item sent to it, and
+/// each failure asks.
+fn studio_now() -> Option<String> {
+    const FRESH: Duration = Duration::from_secs(15);
+    static SEEN: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((asked, studio)) = seen.as_ref() {
+        if asked.elapsed() < FRESH {
+            return studio.clone();
+        }
+    }
+    let studio = first_studio(&studio_addresses(port_offset())).map(|(base_url, _)| base_url);
+    *seen = Some((Instant::now(), studio.clone()));
+    studio
+}
+
+/// An Unsloth server's error, when its address is on this PC and what
+/// answered there isn't Unsloth Studio: it then says that another program
+/// answered, or that nothing did, and where Studio runs instead (D112).
+/// Other errors stay as they are. `program` is the name the answer gave.
+pub fn explain(kind: ServerKind, error: ServerError, program: Option<&str>) -> ServerError {
+    let on_this_pc = crate::net::is_on_this_pc(error.url());
+    if kind != ServerKind::Unsloth || !on_this_pc || is_studio(program) {
+        return error;
+    }
+    let studio = studio_now().filter(|studio| !crate::net::same_place(studio, error.url()));
+    explained(error, program, studio)
+}
+
+/// `error` told again: `program` answered at its address, or nothing did,
+/// and Unsloth Studio runs at `studio`.
+fn explained(error: ServerError, program: Option<&str>, studio: Option<String>) -> ServerError {
+    let url = error.url().to_string();
+    let answered = error.to_string();
+    match (error, studio) {
+        (error @ ServerError::Unreachable { .. }, None) => error,
+        (ServerError::Unreachable { .. }, Some(studio)) => ServerError::StudioMoved {
+            url,
+            studio,
+            answered,
+        },
+        (_, studio) => ServerError::OtherProgram {
+            url,
+            program: program.map(str::to_string),
+            studio,
+            answered,
+        },
+    }
+}
+
 fn ask(kind: ServerKind, offset: u16) -> Option<LocalServer> {
-    let base_url = usual_address(kind, offset)?;
-    match models_at(&base_url, "", kind) {
+    let (base_url, listed) = if kind == ServerKind::Unsloth {
+        first_studio(&studio_addresses(offset))?
+    } else {
+        let base_url = usual_address(kind, offset)?;
+        let listed = models_at(&base_url, "", kind);
+        (base_url, listed)
+    };
+    match listed {
         Listed::Models(models, _) if !models.is_empty() => Some(LocalServer {
             kind,
             base_url,
@@ -96,6 +199,12 @@ pub enum Listed {
 /// Ollama's `/api/tags` when that has none, and OpenRouter's embedding
 /// models, which it lists apart.
 pub fn models_at(base_url: &str, api_key: &str, kind: ServerKind) -> Listed {
+    listed_at(base_url, api_key, kind).0
+}
+
+/// What `models_at` finds, and the name the server gives itself in its
+/// first answer.
+fn listed_at(base_url: &str, api_key: &str, kind: ServerKind) -> (Listed, Option<String>) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_millis(500)))
         .timeout_global(Some(Duration::from_millis(1500)))
@@ -111,12 +220,13 @@ pub fn models_at(base_url: &str, api_key: &str, kind: ServerKind) -> Listed {
         }
         let mut response = request.call().ok()?;
         let status = response.status().as_u16();
+        let program = crate::net::program(response.headers());
         let text = response
             .body_mut()
             .read_to_string()
             .ok()
             .unwrap_or_default();
-        Some((status, text))
+        Some((status, program, text))
     };
     let lists = if kind == ServerKind::OpenRouter {
         vec![format!("{base}/embeddings/models")]
@@ -126,21 +236,27 @@ pub fn models_at(base_url: &str, api_key: &str, kind: ServerKind) -> Listed {
             format!("{}/api/tags", base.trim_end_matches("/v1")),
         ]
     };
+    let mut name = None;
     for (i, url) in lists.iter().enumerate() {
-        match get(url) {
-            None => return Listed::Nothing,
+        let Some((status, program, text)) = get(url) else {
+            return (Listed::Nothing, name);
+        };
+        if i == 0 {
+            name = program;
+        }
+        match status {
             // Only the list every model server has says whether it wants a key.
-            Some((401 | 403, _)) if i == 0 => return Listed::NeedsKey,
-            Some((status, text)) if (200..300).contains(&status) => {
+            401 | 403 if i == 0 => return (Listed::NeedsKey, name),
+            200..=299 => {
                 let models = model_ids(&text);
                 if !models.is_empty() {
-                    return Listed::Models(models, model_names(&text));
+                    return (Listed::Models(models, model_names(&text)), name);
                 }
             }
-            Some(_) => {}
+            _ => {}
         }
     }
-    Listed::Nothing
+    (Listed::Nothing, name)
 }
 
 /// The model names in a server's list of models: OpenAI's `data`, or
@@ -227,6 +343,120 @@ mod tests {
             r#"{"models":[{"name":"nomic-embed-text:latest"},{"name":"nomic-embed-text:latest"}]}"#;
         assert_eq!(model_ids(ollama), ["nomic-embed-text:latest"]);
         assert!(model_ids("not json").is_empty());
+    }
+
+    /// A stand-in program on this PC that answers every request with
+    /// `status`, naming itself `name` when given. Its address ends with
+    /// `/v1`; it runs until the tests end.
+    fn program(status: &'static str, name: Option<&'static str>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let named = name.map_or(String::new(), |name| format!("Server: {name}\r\n"));
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\n{named}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        url
+    }
+
+    /// An address on this PC that nothing listens on.
+    fn closed() -> String {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        format!("http://127.0.0.1:{port}/v1")
+    }
+
+    #[test]
+    fn studio_is_looked_for_on_each_port_it_may_take() {
+        let addresses = studio_addresses(0);
+        assert_eq!(addresses.len(), 20);
+        assert_eq!(addresses[0], "http://127.0.0.1:8888/v1");
+        assert_eq!(addresses[19], "http://127.0.0.1:8907/v1");
+        assert_eq!(studio_addresses(10000)[3], "http://127.0.0.1:18891/v1");
+    }
+
+    #[test]
+    fn studio_is_known_by_its_name() {
+        let other = program("404 Not Found", Some("mediamtx"));
+        let unnamed = program("404 Not Found", None);
+        let studio = program("401 Unauthorized", Some("unsloth-studio"));
+        assert_eq!(
+            listed_at(&other, "", ServerKind::Unsloth),
+            (Listed::Nothing, Some("mediamtx".to_string()))
+        );
+        let ports = [other.clone(), closed(), unnamed.clone(), studio.clone()];
+        assert_eq!(first_studio(&ports), Some((studio, Listed::NeedsKey)));
+        assert_eq!(first_studio(&[other, closed(), unnamed]), None);
+    }
+
+    #[test]
+    fn an_error_says_what_uses_the_address_and_where_studio_runs() {
+        let url = "http://127.0.0.1:8888/v1/embeddings";
+        let studio = "http://127.0.0.1:8891/v1".to_string();
+        let not_found = || ServerError::NotFound {
+            url: url.into(),
+            said: "404 page not found".into(),
+        };
+        let unreachable = || ServerError::Unreachable {
+            url: url.into(),
+            reason: "refused".into(),
+        };
+        let told = explained(not_found(), Some("mediamtx"), Some(studio.clone()));
+        let text = told.text();
+        for part in ["mediamtx", "127.0.0.1:8888", "http://127.0.0.1:8891/v1"] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert!(told.to_string().contains("404 page not found"), "{told}");
+        // The window offers Studio's address, with the address that failed.
+        assert_eq!(
+            crate::net::studio_elsewhere(&anyhow::Error::from(told)),
+            Some((url.to_string(), studio.clone()))
+        );
+        let plain = anyhow::Error::from(not_found());
+        assert_eq!(crate::net::studio_elsewhere(&plain), None);
+        assert!(matches!(
+            explained(not_found(), None, None),
+            ServerError::OtherProgram {
+                program: None,
+                studio: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            explained(unreachable(), None, Some(studio)),
+            ServerError::StudioMoved { .. }
+        ));
+        assert!(matches!(
+            explained(unreachable(), None, None),
+            ServerError::Unreachable { .. }
+        ));
+        // Studio's own errors, other servers' and those of a server on
+        // another machine stay as they are, without looking for Studio.
+        let elsewhere = ServerError::NotFound {
+            url: "http://192.168.1.20:8888/v1/embeddings".into(),
+            said: String::new(),
+        };
+        let kept = [
+            explain(ServerKind::Unsloth, not_found(), Some("unsloth-studio")),
+            explain(ServerKind::LlamaCpp, not_found(), Some("mediamtx")),
+            explain(ServerKind::Unsloth, elsewhere, Some("nginx")),
+        ];
+        for error in kept {
+            assert!(matches!(error, ServerError::NotFound { .. }), "{error}");
+        }
     }
 
     #[test]
