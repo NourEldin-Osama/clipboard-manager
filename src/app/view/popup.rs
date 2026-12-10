@@ -29,14 +29,39 @@ fn popup_builder() -> egui::ViewportBuilder {
 impl App {
     /// The main window makes the popup's window while drawing, and draws
     /// nothing while minimised: one drawn frame is asked for so the popup
-    /// can open. Runs from `logic`, which runs in every frame.
+    /// can open. Runs from `logic`, which runs in every frame, before
+    /// `window_logic`: a full window opened as the popup closes gets its
+    /// own search back before it starts at the top.
     pub(super) fn popup_logic(&mut self, ctx: &egui::Context) {
-        if self.win.is_popup_open() && !popup_made(ctx) {
+        let open = self.win.is_popup_open();
+        // Each time it opens, the popup starts from the newest copies, with
+        // no search and no filter, while the full window's own search,
+        // filters and selection wait aside.
+        if open && self.main_list.is_none() {
+            self.main_list = Some(self.swap_list_state(ListState::fresh()));
+        }
+        if open && !popup_made(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
-        // A question the popup asked goes with it, answered no.
-        if !self.win.is_popup_open() {
+        if !open {
+            // Closed: the full window gets its own back, unless it goes on
+            // with the popup's (`WindowCtl::continue_in_full`).
+            let continued = self.win.continued.swap(false, Ordering::SeqCst);
+            if let Some(main) = self.main_list.take() {
+                if continued {
+                    // The full window's own Sort by applies again.
+                    self.dirty = true;
+                } else {
+                    self.swap_list_state(main);
+                    // Deletes in the popup may have taken a tag or a program
+                    // off every item.
+                    self.drop_stale_tag_filter();
+                    self.drop_stale_program_filter();
+                }
+                self.scroll_to_selected = true;
+            }
+            // A question the popup asked goes with it, answered no.
             super::messages::close_question(&mut self.toasts, true);
         }
     }
@@ -61,12 +86,6 @@ impl App {
         }
         let placing = self.win.popup_placing.swap(false, Ordering::SeqCst);
         if placing {
-            // Each time it opens, the popup starts from the newest copies.
-            self.query.clear();
-            self.query_vec = None;
-            self.filter = Filter::All;
-            self.program_filter.clear();
-            self.dirty = true;
             self.popup_at = popup_corner(ctx);
             ctx.request_repaint();
         }
@@ -126,7 +145,7 @@ impl App {
             }
             let tip = hint(&t!("popup-open-window"), &self.cfg.window_hotkey);
             if icon_button_ex(ui, Icon::Open, &tip, small, 15.0, None, None).clicked() {
-                self.win.show_full();
+                self.win.continue_in_full();
             }
             far(ui, |ui| {
                 let tip = hint(&t!("popup-close"), "Escape");

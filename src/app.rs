@@ -291,6 +291,9 @@ struct WindowCtl {
     /// Set by `show_full` on any thread: the next frame shows the full
     /// window from the app's own thread, as the tray's Show does.
     show_wanted: Arc<AtomicBool>,
+    /// Set by `continue_in_full`: the full window goes on with the popup's
+    /// search instead of getting its own back.
+    continued: Arc<AtomicBool>,
 }
 
 impl WindowCtl {
@@ -319,6 +322,14 @@ impl WindowCtl {
         self.ctx.request_repaint();
     }
 
+    /// Closes the popup and shows the full window with the popup's search,
+    /// filters and selection, for more room.
+    fn continue_in_full(&self) {
+        // Before the popup closes: a frame that sees it closed sees this too.
+        self.continued.store(true, Ordering::SeqCst);
+        self.show_full();
+    }
+
     /// Shows the full window now; only on the app's own thread, in a frame.
     fn show_now(&self) {
         self.main_window(egui::ViewportCommand::Visible(true));
@@ -331,10 +342,12 @@ impl WindowCtl {
     /// window pasting goes to.
     fn show_popup(&self, previous: paste::Window) {
         self.previous.store(previous, Ordering::SeqCst);
-        self.opened.store(true, Ordering::SeqCst);
         self.popup_focused.store(false, Ordering::SeqCst);
         self.popup_placing.store(true, Ordering::SeqCst);
         self.popup.store(true, Ordering::SeqCst);
+        // After `popup`: a frame that sees this sees the popup open too, so
+        // the full window's selection is set aside before this clears it.
+        self.opened.store(true, Ordering::SeqCst);
         self.focus_search.store(true, Ordering::SeqCst);
         self.ctx.request_repaint();
     }
@@ -884,6 +897,9 @@ pub struct App {
     popup_hidden_last_frame: bool,
     /// The popup's bar is being dragged: the next frame starts moving it.
     popup_moving: bool,
+    /// The full window's search, filters and selection, set aside while
+    /// the popup is open with its own.
+    main_list: Option<ListState>,
     /// Grid and List views show the details pane only after "Open details".
     details_open: bool,
     /// Cards per row in the grid, from the last frame, for ↑ ↓ navigation.
@@ -1025,6 +1041,7 @@ impl App {
             popup_focused: Arc::new(AtomicBool::new(false)),
             popup_placing: Arc::new(AtomicBool::new(false)),
             show_wanted: Arc::new(AtomicBool::new(false)),
+            continued: Arc::new(AtomicBool::new(false)),
         };
         let (tray_tx, tray_rx) = channel();
         let mut app = Self {
@@ -1136,6 +1153,7 @@ impl App {
             popup_at: None,
             popup_hidden_last_frame: false,
             popup_moving: false,
+            main_list: None,
             details_open: false,
             grid_cols: 1,
             grid_places: Vec::new(),
@@ -1337,7 +1355,7 @@ impl App {
                 }
             } else if pressed == ids.window.load(Ordering::SeqCst) {
                 if win.is_popup_open() {
-                    win.show_full();
+                    win.continue_in_full();
                 } else if focused.load(Ordering::SeqCst) && !win.hidden.load(Ordering::SeqCst) {
                     win.hide();
                 } else {
@@ -2772,8 +2790,18 @@ impl App {
     }
 
     /// The order in effect: searching and browsing each remember their own.
+    /// The popup has no Sort by: it lists the newest copies first, and a
+    /// search's best matches first.
     fn sort(&self) -> SortOrder {
-        if self.query.trim().is_empty() {
+        let searching = !self.query.trim().is_empty();
+        if self.main_list.is_some() {
+            return if searching {
+                SortOrder::BestMatch
+            } else {
+                SortOrder::Recent
+            };
+        }
+        if !searching {
             match self.cfg.sort {
                 SortOrder::BestMatch => SortOrder::Recent,
                 s => s,
@@ -2863,6 +2891,33 @@ impl App {
                 self.tag_filter = None;
             }
         }
+    }
+
+    /// Puts `state` in place of the list's search, filters and selection,
+    /// and gives back the ones it replaced.
+    fn swap_list_state(&mut self, mut state: ListState) -> ListState {
+        std::mem::swap(&mut self.query, &mut state.query);
+        std::mem::swap(&mut self.query_vec, &mut state.query_vec);
+        std::mem::swap(&mut self.filter, &mut state.filter);
+        std::mem::swap(&mut self.tag_filter, &mut state.tag_filter);
+        std::mem::swap(&mut self.program_filter, &mut state.program_filter);
+        std::mem::swap(&mut self.weaker_link, &mut state.weaker_link);
+        std::mem::swap(&mut self.selected, &mut state.selected);
+        std::mem::swap(&mut self.auto_selected, &mut state.auto_selected);
+        std::mem::swap(&mut self.marked, &mut state.marked);
+        std::mem::swap(&mut self.anchor, &mut state.anchor);
+        self.group_tag = None;
+        // A query vector still on its way belongs to the search replaced.
+        self.query_seq += 1;
+        // A search put back without its vector asks for it at once.
+        let has_vector = self
+            .query_vec
+            .as_ref()
+            .is_some_and(|(query, _)| *query == self.query);
+        let needs_vector = !self.query.trim().is_empty() && !has_vector;
+        self.query_changed = needs_vector.then(|| Instant::now() - QUERY_DEBOUNCE);
+        self.dirty = true;
+        state
     }
 
     /// Leaves out of the program filter the programs no item came from any
@@ -3397,6 +3452,40 @@ impl WeakerLink {
     /// The user opens the link for `query`, or closes it.
     fn choose(&mut self, query: &str, open: bool) {
         self.open_for = open.then(|| query.to_string());
+    }
+}
+
+/// What a list shows and what is selected in it: the search, the filters
+/// and the selection. The popup starts with a fresh one each time it opens,
+/// while the full window's own waits aside (`App::main_list`).
+struct ListState {
+    query: String,
+    query_vec: Option<(String, Arc<Embedding>)>,
+    filter: Filter,
+    tag_filter: Option<String>,
+    program_filter: Vec<String>,
+    weaker_link: WeakerLink,
+    selected: Option<u64>,
+    auto_selected: Option<u64>,
+    marked: HashSet<u64>,
+    anchor: Option<u64>,
+}
+
+impl ListState {
+    /// The newest copies: no search, no filter, nothing selected yet.
+    fn fresh() -> Self {
+        Self {
+            query: String::new(),
+            query_vec: None,
+            filter: Filter::All,
+            tag_filter: None,
+            program_filter: Vec::new(),
+            weaker_link: WeakerLink::default(),
+            selected: None,
+            auto_selected: None,
+            marked: HashSet::new(),
+            anchor: None,
+        }
     }
 }
 
