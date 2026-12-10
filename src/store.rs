@@ -383,10 +383,12 @@ impl Store {
     pub fn get(&self, id: u64) -> Result<Option<Item>> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(ITEMS)?;
-        Ok(match table.get(id)? {
+        // Bound first: what `get` returns borrows the table.
+        let item = match table.get(id)? {
             Some(v) => Some(self.decode(id, v.value())?),
             None => None,
-        })
+        };
+        Ok(item)
     }
 
     pub fn next_id(&self) -> Result<u64> {
@@ -598,7 +600,7 @@ fn seal_plain_vectors_and_compact(db: &mut Database, vault: &Vault) {
         Ok(0) => {}
         Ok(count) => {
             log::info!("sealed {count} embeddings an older version kept plain");
-            if let Err(e) = db.compact() {
+            if let Err(e) = db.compact(redb::CompactionMode::Balanced) {
                 log::warn!("compacting the history after sealing its embeddings failed: {e:#}");
             }
         }
@@ -723,7 +725,9 @@ fn create_tables(db: &Database) -> Result<()> {
 fn stored_key(db: &Database) -> Result<Option<Vec<u8>>> {
     let txn = db.begin_read()?;
     let table = txn.open_table(SECRETS)?;
-    Ok(table.get(HISTORY_KEY)?.map(|v| v.value().to_vec()))
+    // Bound first: what `get` returns borrows the table.
+    let key = table.get(HISTORY_KEY)?.map(|v| v.value().to_vec());
+    Ok(key)
 }
 
 fn has_items(db: &Database) -> Result<bool> {

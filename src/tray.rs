@@ -65,12 +65,12 @@ impl Tray {
             (quit.id().clone(), TrayCmd::Quit),
         ];
         let (menu_tx, menu_wake) = (tx.clone(), wake.clone());
-        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
             if let Some((_, cmd)) = ids.iter().find(|(id, _)| *id == e.id) {
                 let _ = menu_tx.send(*cmd);
                 menu_wake();
             }
-        }));
+        })));
         TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
             let show = matches!(
                 e,
