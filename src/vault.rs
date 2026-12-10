@@ -8,8 +8,8 @@
 //! another. Systems without DPAPI keep the history plain.
 
 use anyhow::{anyhow, bail, Context, Result};
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
 /// The first byte of an encrypted value. A plain item starts with `{`, and a
 /// later format would get another number.
@@ -177,5 +177,41 @@ mod tests {
         let value = vault.seal(&item_context(3), b"copy").unwrap();
         assert_eq!(reopened.unseal(&item_context(3), &value).unwrap(), b"copy");
         assert!(Vault::open(b"not a sealed key").is_err());
+    }
+
+    /// A value that 0.12.2 sealed with the `ring` crate, before the app
+    /// moved to `aws-lc-rs`: key `[9; 32]`, `item_context(7)`.
+    const SEALED_BY_RING: &str = "017c93de15f088ce03f448ef1658d13fbe16c8ceadbe514aa4d45daffe43ad6ba4ba4294a62ff576fb1ea694629a77";
+
+    fn from_hex(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_history_sealed_by_an_older_version_still_opens() {
+        let sealed = from_hex(SEALED_BY_RING);
+        let plain = test_vault().unseal(&item_context(7), &sealed).unwrap();
+        assert_eq!(plain, b"a copy from 0.12.2");
+    }
+
+    /// The same nonce gives the same bytes as before, so an older version
+    /// opens what this one seals (after an update is rolled back, say).
+    #[test]
+    fn sealing_gives_the_bytes_an_older_version_gave() {
+        let sealed = from_hex(SEALED_BY_RING);
+        let nonce: [u8; NONCE_LEN] = sealed[1..1 + NONCE_LEN].try_into().unwrap();
+        let mut body = b"a copy from 0.12.2".to_vec();
+        test_vault()
+            .key
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(item_context(7)),
+                &mut body,
+            )
+            .unwrap();
+        assert_eq!([&[FORMAT][..], &nonce, &body].concat(), sealed);
     }
 }

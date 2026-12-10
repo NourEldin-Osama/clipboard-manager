@@ -13,7 +13,7 @@ cargo run                                   # debug build; image crates are stil
 cargo test --config ci/fast-build.toml      # what the pre-push hook runs; much faster from a cold cache
 cargo test search::tests::hybrid_is_ordered_by_relevance   # one test
 cargo clippy --all-targets --config ci/fast-build.toml
-cargo check --target x86_64-pc-windows-gnu  # Windows-only code paths from Linux (needs mingw-w64 for ring's build script)
+cargo check --target x86_64-pc-windows-gnu  # Windows-only code paths from Linux (needs mingw-w64 for aws-lc-sys's C code)
 prek run --all-files                        # every git hook: file checks, fmt, clippy -D warnings (see CONTRIBUTING.md)
 cargo deny check -W unmaintained            # licenses, advisories, duplicates, crate sources (deny.toml)
 ```
