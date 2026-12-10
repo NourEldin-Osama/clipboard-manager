@@ -20,6 +20,10 @@
 //!   from a helper process with the user's own environment, so the new
 //!   Explorer doesn't inherit the app's variables. explorer.exe is started
 //!   by hand only when no shell comes back.
+//! - Asked to close, Explorer may close its taskbar and desktop and keep
+//!   running (Restart Manager's error 351), which leaves the screen black.
+//!   So whenever no new shell comes, that one process is ended before
+//!   explorer.exe starts: a new one would only hand over to it.
 //! - The uninstaller gives Win+V back to Windows through the same helper.
 
 use std::ffi::OsString;
@@ -333,21 +337,53 @@ fn restart_explorer() -> Result<(), RestartRefused> {
     if let Err(e) = shell::use_own_environment() {
         eprintln!("the user's own environment: {e:#} (keeping this one)");
     }
-    shell::restart(&old).map_err(|e| fail(&format!("{e:#}")))?;
-    // Restart Manager starts the shell again when it was registered for
-    // that; if no new shell comes, explorer.exe starts by hand.
-    if wait_for_new_shell(old.pid, Duration::from_secs(10)) {
+    // Restart Manager starts the shell again when it closed it and Explorer
+    // was registered for that.
+    let closed = match shell::restart(&old) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("{e:#}");
+            false
+        }
+    };
+    if closed && wait_for_new_shell(old.pid, Duration::from_secs(10)) {
         return Ok(());
     }
+    // No new shell. The old Explorer may have closed its taskbar and
+    // desktop and kept running: it is ended, or a new one would only hand
+    // over to it.
+    if !shell::end(&old) {
+        eprintln!("the old Explorer kept running");
+    }
+    // A second start in case the first handed over to an Explorer that was
+    // still closing.
+    for _ in 0..2 {
+        if let Err(e) = start_explorer() {
+            eprintln!("starting explorer.exe: {e}");
+        }
+        if wait_for_new_shell(old.pid, Duration::from_secs(15)) {
+            return Ok(());
+        }
+    }
+    Err(fail("no new shell came"))
+}
+
+/// Starts explorer.exe, which becomes the shell when none is running. It
+/// leaves any job the app runs in (a terminal's, say) when the job allows
+/// that, so the shell doesn't end with it.
+fn start_explorer() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
     let windows =
         std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    std::process::Command::new(windows.join("explorer.exe"))
-        .spawn()
-        .map_err(|e| fail(&format!("starting explorer.exe: {e}")))?;
-    if wait_for_new_shell(old.pid, Duration::from_secs(15)) {
-        Ok(())
-    } else {
-        Err(fail("no new shell came"))
+    let explorer = windows.join("explorer.exe");
+    let outside_job = std::process::Command::new(&explorer)
+        .creation_flags(CREATE_BREAKAWAY_FROM_JOB)
+        .spawn();
+    match outside_job {
+        Ok(_) => Ok(()),
+        // The job doesn't allow leaving it.
+        Err(_) => std::process::Command::new(&explorer).spawn().map(|_| ()),
     }
 }
 
@@ -367,7 +403,7 @@ fn wait_for_new_shell(old: u32, limit: Duration) -> bool {
 mod shell {
     use super::*;
     use std::ffi::c_void;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::Security::{
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
@@ -380,7 +416,8 @@ mod shell {
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
-        QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
@@ -410,9 +447,9 @@ mod shell {
         }
     }
 
+    /// The process behind the shell window.
     pub(super) fn process() -> Option<Shell> {
-        // SAFETY: plain calls; the out pointers point at live locals, and
-        // the buffer's size is passed with it.
+        // SAFETY: plain calls; the out pointer points at a live local.
         unsafe {
             let window = GetShellWindow();
             if window.is_null() {
@@ -420,22 +457,38 @@ mod shell {
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(window, &mut pid);
-            if pid == 0 {
-                return None;
-            }
+            describe(pid)
+        }
+    }
+
+    /// When a process started, which tells it apart from a later one that
+    /// got the same id.
+    fn started(handle: HANDLE) -> Option<FILETIME> {
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut started, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: the out pointers point at live locals.
+        let ok =
+            unsafe { GetProcessTimes(handle, &mut started, &mut exited, &mut kernel, &mut user) };
+        (ok != 0).then_some(started)
+    }
+
+    /// The process `pid`: when it started, and its exe.
+    pub(super) fn describe(pid: u32) -> Option<Shell> {
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: plain calls; the handle is closed by `Owned`, and the
+        // buffer's size is passed with it.
+        unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
                 return None;
             }
             let handle = Owned(handle);
-            let zero = FILETIME {
-                dwLowDateTime: 0,
-                dwHighDateTime: 0,
-            };
-            let (mut started, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-            if GetProcessTimes(handle.0, &mut started, &mut exited, &mut kernel, &mut user) == 0 {
-                return None;
-            }
+            let started = started(handle.0)?;
             let mut name = [0u16; 1024];
             let mut len = name.len() as u32;
             if QueryFullProcessImageNameW(handle.0, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut len)
@@ -538,6 +591,32 @@ mod shell {
         }
     }
 
+    fn same_start(a: &FILETIME, b: &FILETIME) -> bool {
+        a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime
+    }
+
+    /// Ends `old` if it still runs, and only that process: one with the
+    /// same id but another start time is a later one. True once it is gone.
+    pub(super) fn end(old: &Shell) -> bool {
+        // SAFETY: plain calls on a handle closed by `Owned`.
+        unsafe {
+            let access =
+                PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+            let handle = OpenProcess(access, 0, old.pid);
+            if handle.is_null() {
+                // Gone, unless the same process still runs and refused.
+                return describe(old.pid).is_none_or(|now| !same_start(&now.started, &old.started));
+            }
+            let handle = Owned(handle);
+            let same = started(handle.0).is_some_and(|now| same_start(&now, &old.started));
+            if !same || WaitForSingleObject(handle.0, 0) == WAIT_OBJECT_0 {
+                return true;
+            }
+            TerminateProcess(handle.0, 1);
+            WaitForSingleObject(handle.0, 5_000) == WAIT_OBJECT_0
+        }
+    }
+
     /// Asks Restart Manager to close the shell's process, the way Windows
     /// closes Explorer for an update, then to start it again.
     pub(super) fn restart(old: &Shell) -> Result<()> {
@@ -582,6 +661,50 @@ mod shell {
             })();
             RmEndSession(session);
             result
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A process of the test's own, ended however the test ends.
+        struct Child(std::process::Child);
+
+        impl Drop for Child {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        #[test]
+        fn ending_the_old_shell_ends_only_that_process() {
+            let mut child = Child(
+                std::process::Command::new("ping")
+                    .args(["-n", "30", "127.0.0.1"])
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            let old = describe(child.0.id()).unwrap();
+            // A later process that got the same id.
+            let later = Shell {
+                pid: old.pid,
+                started: FILETIME {
+                    dwLowDateTime: old.started.dwLowDateTime ^ 1,
+                    dwHighDateTime: old.started.dwHighDateTime,
+                },
+                image: old.image.clone(),
+            };
+            assert!(end(&later), "the process it stands for is gone");
+            assert!(
+                child.0.try_wait().unwrap().is_none(),
+                "and this one runs on"
+            );
+            assert!(end(&old));
+            assert!(child.0.try_wait().unwrap().is_some());
+            assert!(end(&old), "ending it again is no error");
         }
     }
 }
