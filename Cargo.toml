@@ -27,7 +27,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 log = "0.4"
 env_logger = "0.11"
 redb = "4.4"
-# Encrypts the history (AES-256-GCM) and makes its key; already built in for HTTPS.
+# Encrypts the history (AES-256-GCM) and makes its key. HTTPS uses aws-lc-rs,
+# ureq's default since 3.6: rustls deprecated ring, which has no post-quantum
+# key exchange.
 ring = "0.17"
 rfd = "0.18"
 # The patterns of rules per app; already built in for logging.
