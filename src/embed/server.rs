@@ -13,6 +13,7 @@ use base64::Engine as _;
 use image::DynamicImage;
 use serde_json::{json, Value};
 
+use super::local::explain;
 use super::{Embedder, Embedding, TextRole};
 use crate::config::{ServerConfig, ServerKind};
 use crate::llama::{self, Role};
@@ -109,6 +110,7 @@ impl ServerEmbedder {
 
     fn post(&self, body: Value, role: &str) -> Result<Value, ServerError> {
         let url = self.embeddings_url();
+        let kind = self.cfg.server_kind;
         let mut req = self
             .agent
             .post(&url)
@@ -123,16 +125,20 @@ impl ServerEmbedder {
         }
         let mut resp = req
             .send_json(&body)
-            .map_err(|e| ServerError::unreachable(&url, &e))?;
+            .map_err(|e| explain(kind, ServerError::unreachable(&url, &e), None))?;
         let status = resp.status();
+        let program = crate::net::program(resp.headers());
+        let program = program.as_deref();
         let text = resp
             .body_mut()
             .read_to_string()
             .map_err(|e| ServerError::unreachable(&url, &e))?;
         if !status.is_success() {
-            return Err(ServerError::from_answer(&url, status, &text));
+            let error = ServerError::from_answer(&url, status, &text);
+            return Err(explain(kind, error, program));
         }
-        serde_json::from_str(&text).map_err(|e| ServerError::bad_answer(&url, e))
+        serde_json::from_str(&text)
+            .map_err(|e| explain(kind, ServerError::bad_answer(&url, e), program))
     }
 
     /// Sends an image the given way. A server that can't take it refuses
@@ -225,9 +231,10 @@ impl ServerModels {
     }
 }
 
-/// What a server offers. With `embedding_list`, the embedding models are
-/// also asked for apart (OpenRouter).
-pub fn list_models(base_url: &str, api_key: &str, embedding_list: bool) -> Result<ServerModels> {
+/// What a server of type `kind` offers. OpenRouter's embedding models are
+/// also asked for apart.
+pub fn list_models(base_url: &str, api_key: &str, kind: ServerKind) -> Result<ServerModels> {
+    let embedding_list = kind == ServerKind::OpenRouter;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(4)))
         .http_status_as_error(false)
@@ -249,9 +256,11 @@ pub fn list_models(base_url: &str, api_key: &str, embedding_list: bool) -> Resul
     match get(&url) {
         Ok(mut resp) => {
             let status = resp.status();
+            let program = crate::net::program(resp.headers());
             let text = resp.body_mut().read_to_string().unwrap_or_default();
             if status.as_u16() == 401 || status.as_u16() == 403 {
-                return Err(ServerError::from_answer(&url, status, &text).into());
+                let error = ServerError::from_answer(&url, status, &text);
+                return Err(explain(kind, error, program.as_deref()).into());
             }
             if status.is_success() {
                 if let Ok(v) = serde_json::from_str::<Value>(&text) {
@@ -283,11 +292,15 @@ pub fn list_models(base_url: &str, api_key: &str, embedding_list: bool) -> Resul
                     }
                 }
                 if listed.is_empty() {
-                    list_error = Some(ServerError::from_answer(&url, status, &text));
+                    let error = ServerError::from_answer(&url, status, &text);
+                    list_error = Some(explain(kind, error, program.as_deref()));
                 }
             }
         }
-        Err(e) => return Err(ServerError::unreachable(&url, &e).into()),
+        Err(e) => {
+            let error = ServerError::unreachable(&url, &e);
+            return Err(explain(kind, error, None).into());
+        }
     }
     listed.dedup();
     let mut embedding: Vec<String> = Vec::new();
@@ -693,7 +706,7 @@ mod tests {
     fn server_lists_models_and_embeds() {
         let url = std::env::var("EMBED_URL").expect("EMBED_URL");
         let key = std::env::var("EMBED_KEY").unwrap_or_default();
-        let found = list_models(&url, &key, false).unwrap();
+        let found = list_models(&url, &key, ServerKind::Other).unwrap();
         println!("models: {found:?}");
         let clip = found
             .listed

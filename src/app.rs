@@ -17,7 +17,8 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use crate::clipboard::{self, Capture, Captured, Flags, SkipReason};
 use crate::code_colors::CodeColors;
 use crate::config::{
-    Config, EmbedBackend, LaunchConfig, Paths, SearchEngine, SearchMode, SortOrder, Theme, ViewMode,
+    Config, EmbedBackend, LaunchConfig, Paths, SearchEngine, SearchMode, ServerKind, SortOrder,
+    Theme, ViewMode,
 };
 use crate::download::Progress;
 use crate::embed::Embedding;
@@ -214,13 +215,12 @@ impl ModelList {
         format!("{url}|{api_key}")
     }
 
-    /// Asks the server at `url` what it offers. With `embedding_list`, its
-    /// embedding models are asked for apart (OpenRouter).
-    fn fetch(&mut self, url: &str, api_key: &str, embedding_list: bool, ctx: &egui::Context) {
+    /// Asks the server of type `kind` at `url` what it offers.
+    fn fetch(&mut self, url: &str, api_key: &str, kind: ServerKind, ctx: &egui::Context) {
         let (tx, rx) = channel();
         let (u, k, c) = (url.to_string(), api_key.to_string(), ctx.clone());
         std::thread::spawn(move || {
-            let found = crate::embed::server::list_models(&u, &k, embedding_list);
+            let found = crate::embed::server::list_models(&u, &k, kind);
             let _ = tx.send(found.map_err(|e| crate::net::error_text(&e)));
             c.request_repaint();
         });
@@ -235,7 +235,7 @@ impl ModelList {
         &mut self,
         url: &str,
         api_key: &str,
-        embedding_list: bool,
+        kind: ServerKind,
         ctx: &egui::Context,
     ) {
         const SETTLE: Duration = Duration::from_millis(700);
@@ -245,7 +245,7 @@ impl ModelList {
             return;
         }
         if self.url.is_empty() && self.pending.is_none() {
-            self.fetch(url, api_key, embedding_list, ctx);
+            self.fetch(url, api_key, kind, ctx);
             return;
         }
         let since = match &self.typed {
@@ -261,7 +261,7 @@ impl ModelList {
             ctx.request_repaint_after(SETTLE - waited);
         } else if self.pending.is_none() {
             self.typed = None;
-            self.fetch(url, api_key, embedding_list, ctx);
+            self.fetch(url, api_key, kind, ctx);
         }
     }
 }
@@ -2809,7 +2809,8 @@ impl App {
                             && self.model_list.pending.is_none()
                             && self.model_list.url != ModelList::key(&sc.base_url, &sc.api_key)
                         {
-                            self.model_list.fetch(&sc.base_url, &sc.api_key, false, ctx);
+                            self.model_list
+                                .fetch(&sc.base_url, &sc.api_key, sc.server_kind, ctx);
                         }
                     }
                     self.library.set_embeddings(stored);

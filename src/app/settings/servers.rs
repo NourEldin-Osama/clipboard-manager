@@ -96,17 +96,6 @@ pub(in crate::app) fn server_in_sentence(server: &Server) -> String {
     }
 }
 
-/// Whether two server addresses name the same place, with `localhost` as
-/// 127.0.0.1.
-fn same_place(a: &str, b: &str) -> bool {
-    let place = |url: &str| {
-        crate::net::host(url)
-            .to_ascii_lowercase()
-            .replace("localhost", "127.0.0.1")
-    };
-    place(a) == place(b)
-}
-
 /// A model `id` as a server's model for searching or reading, with the
 /// settings it is known to need: the prompts of a known embedding model,
 /// or the reader type and its prompt.
@@ -997,7 +986,7 @@ impl App {
             .filter(|f| {
                 !d.servers
                     .iter()
-                    .any(|s| same_place(&s.base_url, &f.base_url))
+                    .any(|s| crate::net::same_place(&s.base_url, &f.base_url))
             })
             .cloned()
             .collect()
@@ -1566,17 +1555,11 @@ impl App {
                         set_name(&field, &row_title(ui));
                     },
                 );
-                let embedding_list = server.kind == ServerKind::OpenRouter;
                 found.poll();
                 if check {
-                    found.fetch(&server.base_url, &server.api_key, embedding_list, &ctx);
+                    found.fetch(&server.base_url, &server.api_key, server.kind, &ctx);
                 } else if !launching {
-                    found.fetch_when_settled(
-                        &server.base_url,
-                        &server.api_key,
-                        embedding_list,
-                        &ctx,
-                    );
+                    found.fetch_when_settled(&server.base_url, &server.api_key, server.kind, &ctx);
                 }
                 let said = launching
                     || found.pending.is_some()

@@ -864,6 +864,8 @@ fn server_down(e: &anyhow::Error) -> bool {
                 | ServerError::NeedsKey { .. }
                 | ServerError::NotFound { .. }
                 | ServerError::NoModels { .. }
+                | ServerError::OtherProgram { .. }
+                | ServerError::StudioMoved { .. }
         )
     )
 }
