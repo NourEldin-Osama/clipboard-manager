@@ -27,10 +27,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 log = "0.4"
 env_logger = "0.11"
 redb = "5"
-# Encrypts the history (AES-256-GCM) and makes its key. HTTPS uses aws-lc-rs,
-# ureq's default since 3.6: rustls deprecated ring, which has no post-quantum
-# key exchange.
-ring = "0.17"
 rfd = "0.18"
 # The patterns of rules per app; already built in for logging.
 regex = "1"
@@ -48,6 +44,9 @@ unicode-bidi = "0.3"
 # The language tags fluent-bundle takes.
 unic-langid = "0.9"
 ureq = { version = "3", features = ["json"] }
+# Encrypts the history and backups (AES-256-GCM, PBKDF2) and makes their keys.
+# HTTPS uses it too, through ureq and rustls, so the app has one crypto library.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 walkdir = "2"
 
 [dev-dependencies]

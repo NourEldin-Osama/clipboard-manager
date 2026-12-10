@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::pbkdf2;
-use ring::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use aws_lc_rs::pbkdf2;
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
 use crate::store::{Formats, Item, Kind, Origin, Store};
 
@@ -1021,5 +1021,63 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"an older backup");
         drop(library);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// An empty backup that 0.12.2 wrote with the `ring` crate, before the
+    /// app moved to `aws-lc-rs`: `TEST_ROUNDS` rounds and `PASSWORD`.
+    const WRITTEN_BY_RING: &str = "434c4950424f4152442d4d414e414745522d4241434b555001000000e8030000da3114809f4d2d5b56fb6915b2ea421b1900000013166a4d0ad74df36d7e8d050ea2934bfc9e39677fbdbed873e0efc85ba77b63e080c261e6";
+
+    fn from_hex(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_backup_from_an_older_version_still_opens() {
+        let bytes = from_hex(WRITTEN_BY_RING);
+        let Ok(mut reader) = Reader::open(&bytes[..], PASSWORD) else {
+            panic!("the older backup didn't open");
+        };
+        assert!(matches!(reader.next_entry(), Ok(None)));
+        assert!(Reader::open(&bytes[..], "another password")
+            .and_then(|mut other| other.next_entry())
+            .is_err());
+    }
+
+    /// The same salt and nonce give the same bytes as before, so an older
+    /// version opens a backup this one writes.
+    #[test]
+    fn a_backup_seals_the_bytes_an_older_version_did() {
+        let bytes = from_hex(WRITTEN_BY_RING);
+        let salt: [u8; SALT_LEN] = bytes[HEADER_LEN - SALT_LEN..HEADER_LEN].try_into().unwrap();
+        let header = Header::new(TEST_ROUNDS, &salt);
+        assert_eq!(header.bytes[..], bytes[..HEADER_LEN]);
+        let at = HEADER_LEN + 4;
+        let nonce: [u8; NONCE_LEN] = bytes[at..at + NONCE_LEN].try_into().unwrap();
+        let mut record = vec![END_RECORD];
+        record.extend_from_slice(&0u64.to_le_bytes());
+        header
+            .key(PASSWORD)
+            .unwrap()
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(header.bound_to(0)),
+                &mut record,
+            )
+            .unwrap();
+        assert_eq!(record, bytes[at + NONCE_LEN..]);
+    }
+
+    /// Making a key never fails, even with an empty password or one round
+    /// (a damaged header): `aws-lc-rs` panics if it does.
+    #[test]
+    fn any_password_and_round_count_makes_a_key() {
+        for rounds in [1, TEST_ROUNDS] {
+            for password in ["", "a", PASSWORD] {
+                assert!(Header::new(rounds, &[0; SALT_LEN]).key(password).is_ok());
+            }
+        }
     }
 }
