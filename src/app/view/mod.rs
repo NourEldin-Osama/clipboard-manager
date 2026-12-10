@@ -284,8 +284,8 @@ impl eframe::App for App {
             ctx.request_repaint_after(AGE_PRUNE_EVERY);
         }
         self.notice_outside_show(frame);
-        self.window_logic(ctx);
         self.popup_logic(ctx);
+        self.window_logic(ctx);
         self.note_logic(ctx);
         self.handle_events(ctx);
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
