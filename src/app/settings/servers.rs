@@ -158,6 +158,17 @@ pub(in crate::app) fn use_found(d: &mut Config, found: &LocalServer, id: &str) {
     d.search_model = Some(at);
 }
 
+/// Puts `studio`, where Unsloth Studio runs now, in `server` when it is an
+/// Unsloth server at `from` (D112). Whether it did.
+fn move_to_studio(server: &mut Server, from: &str, studio: &str) -> bool {
+    let moves =
+        server.kind == ServerKind::Unsloth && crate::net::same_place(&server.base_url, from);
+    if moves {
+        server.base_url = studio.to_string();
+    }
+    moves
+}
+
 /// Adds the model `id` a saved server lists to it, for searching or
 /// reading (D67), named in menus with the server's `name` for it, and says
 /// where it is.
@@ -965,6 +976,65 @@ fn test_result(ui: &mut Ui, result: &Result<Tested, String>) {
 }
 
 impl App {
+    /// Offers the address where Unsloth Studio runs now, in a message with a
+    /// button, when a saved Unsloth server is at `from` and the message isn't
+    /// showing already (D112).
+    pub(in crate::app) fn offer_studio(&mut self, from: String, studio: String) {
+        let saved = self.cfg.servers.iter().any(|server| {
+            server.kind == ServerKind::Unsloth && crate::net::same_place(&server.base_url, &from)
+        });
+        let showing = self.toasts.iter().any(|toast| {
+            matches!(
+                &toast.action,
+                Some((_, Command::UseStudioAddress { studio: offered, .. })) if *offered == studio
+            )
+        });
+        if !saved || showing {
+            return;
+        }
+        let text = t!(
+            "toast-studio-elsewhere",
+            address = super::bidi::left_to_right(&studio)
+        );
+        let button = t!("toast-use-studio-address");
+        self.toast_with(text, Duration::from_secs(20)).action =
+            Some((button, Command::UseStudioAddress { from, studio }));
+    }
+
+    /// The button on that message: the saved Unsloth servers at `from`, and
+    /// those being edited, get Studio's address, which is used at once.
+    pub(in crate::app) fn use_studio_address(&mut self, from: &str, studio: &str) {
+        let mut d = self.cfg.clone();
+        let mut moved = false;
+        for server in &mut d.servers {
+            moved |= move_to_studio(server, from, studio);
+        }
+        if !moved {
+            return;
+        }
+        // Settings being edited get it too, so closing them keeps it.
+        if let Some(draft) = &mut self.draft {
+            for server in &mut draft.servers {
+                move_to_studio(server, from, studio);
+            }
+        }
+        let editors = self
+            .server_editor
+            .iter_mut()
+            .chain(self.server_drafts.values_mut());
+        for editor in editors {
+            move_to_studio(&mut editor.server, from, studio);
+        }
+        let ctx = self.win.ctx.clone();
+        self.apply_settings(d, &ctx, false);
+        self.error = None;
+        let text = t!(
+            "toast-studio-address-used",
+            address = super::bidi::left_to_right(studio)
+        );
+        self.toast_for(text, Duration::from_secs(4));
+    }
+
     /// The servers, below the engines: one row each, then "Add server".
     /// Settings, Servers: the ones found on this PC and the saved ones, or
     /// the editor of one (D68).
@@ -1573,6 +1643,14 @@ impl App {
                     // All of it, in the card's width, and to copy.
                     if error_note(ui, e) {
                         copy = Some(e.clone());
+                    }
+                    // Unsloth Studio runs at another address: one click puts
+                    // it in the field, and Save keeps it.
+                    if let Some(studio) = found.studio.clone() {
+                        let text = t!("settings-server-use-studio-address");
+                        if ui.button(txt(&text, size::CONTROL, None)).clicked() {
+                            server.base_url = studio;
+                        }
                     }
                 } else if said {
                     super::view::row_wrapped(ui, |ui| {
@@ -2333,6 +2411,36 @@ fn launch_settings(ui: &mut Ui, server: &mut Server) {
 mod tests {
     use super::*;
     use crate::app::view::search_words;
+
+    #[test]
+    fn studio_address_goes_only_to_unsloth_servers_at_the_old_one() {
+        let server = |kind, base_url: &str| Server {
+            kind,
+            base_url: base_url.into(),
+            ..Server::default()
+        };
+        let from = "http://127.0.0.1:8888/v1/embeddings";
+        let studio = "http://127.0.0.1:8891/v1";
+        let mut servers = [
+            server(ServerKind::Unsloth, "http://localhost:8888/v1"),
+            server(ServerKind::Unsloth, "http://127.0.0.1:9000/v1"),
+            server(ServerKind::LlamaCpp, "http://127.0.0.1:8888/v1"),
+        ];
+        let moved: Vec<bool> = servers
+            .iter_mut()
+            .map(|s| move_to_studio(s, from, studio))
+            .collect();
+        assert_eq!(moved, [true, false, false]);
+        let addresses: Vec<&str> = servers.iter().map(|s| s.base_url.as_str()).collect();
+        assert_eq!(
+            addresses,
+            [
+                studio,
+                "http://127.0.0.1:9000/v1",
+                "http://127.0.0.1:8888/v1"
+            ]
+        );
+    }
 
     #[test]
     fn a_new_type_keeps_an_address_the_user_typed() {

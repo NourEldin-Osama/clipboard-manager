@@ -372,6 +372,9 @@ toast-undo = Undo
 toast-close = Close
 toast-images-refused = The search server doesn't take images, so they are found by their text.
 toast-images-off = Turn off Send images
+toast-studio-elsewhere = Unsloth Studio runs at { $address }, not at the address saved for it.
+toast-use-studio-address = Use this address
+toast-studio-address-used = Unsloth Studio's address is saved: { $address }
 toast-images-turned-off = Send images is off for this model.
 
 ## Settings
@@ -733,6 +736,7 @@ settings-model-none-match = No models match
 settings-server-default = Server default
 settings-server-default-hint = default: { $model }
 settings-server-checking = Checking the server…
+settings-server-use-studio-address = Use Unsloth Studio's address
 settings-server-launch-note = The app starts llama-server itself when a model of this server is in use.
 settings-server-use-them = Use them
 settings-server-query-prompt = Query prompt

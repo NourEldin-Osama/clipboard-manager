@@ -9,8 +9,8 @@ the notes here before a push that makes a release.
 - When another program uses Unsloth Studio's port, Studio moves to the
   next free port, and search by meaning stopped with only "404 page not
   found". The app now says which program uses the address and where
-  Unsloth Studio runs, so you can put that address in the server's
-  settings. It also finds Studio on its new port by itself.
+  Unsloth Studio runs, with a button that saves Studio's address in one
+  click. It also finds Studio on its new port by itself.
 
 ## 0.12.3
 

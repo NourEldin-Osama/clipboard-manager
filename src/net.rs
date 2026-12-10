@@ -227,6 +227,16 @@ impl ServerError {
         }
     }
 
+    /// Where Unsloth Studio runs, when the error says it runs at another
+    /// address than the one asked.
+    pub fn studio(&self) -> Option<&str> {
+        match self {
+            Self::OtherProgram { studio, .. } => studio.as_deref(),
+            Self::StudioMoved { studio, .. } => Some(studio),
+            _ => None,
+        }
+    }
+
     /// The address the request went to.
     pub fn url(&self) -> &str {
         match self {
@@ -385,6 +395,15 @@ fn server_words(body: &str) -> Option<String> {
         None => said.to_string(),
     };
     (!said.is_empty()).then_some(said)
+}
+
+/// The address asked and where Unsloth Studio runs instead, when `error`
+/// says that Studio runs at another address (D112).
+pub fn studio_elsewhere(error: &anyhow::Error) -> Option<(String, String)> {
+    let error = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ServerError>())?;
+    Some((error.url().to_string(), error.studio()?.to_string()))
 }
 
 /// An error as the window shows it: a server's error in the interface

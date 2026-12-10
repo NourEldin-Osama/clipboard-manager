@@ -424,6 +424,9 @@ toast-undo = تراجع
 toast-close = إغلاق
 toast-images-refused = خادم البحث لا يقبل الصور، فيُبحث عنها بالنص الذي فيها.
 toast-images-off = أوقف إرسال الصور
+toast-studio-elsewhere = يعمل Unsloth Studio على { $address }، لا على العنوان المحفوظ له.
+toast-use-studio-address = استخدم هذا العنوان
+toast-studio-address-used = حُفظ عنوان Unsloth Studio: { $address }
 toast-images-turned-off = أُوقف إرسال الصور لهذا النموذج.
 
 ## Settings
@@ -806,6 +809,7 @@ settings-model-none-match = لا توجد نماذج مطابقة
 settings-server-default = الافتراضي للخادم
 settings-server-default-hint = الافتراضي: { $model }
 settings-server-checking = جارٍ التحقق من الخادم…
+settings-server-use-studio-address = استخدم عنوان Unsloth Studio
 settings-server-launch-note = يشغّل التطبيق llama-server بنفسه حين يُستخدم نموذج من هذا الخادم.
 settings-server-use-them = استخدمها
 settings-server-query-prompt = عبارة الاستعلام

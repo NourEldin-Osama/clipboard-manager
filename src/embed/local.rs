@@ -420,6 +420,13 @@ mod tests {
             assert!(text.contains(part), "{part} in {text}");
         }
         assert!(told.to_string().contains("404 page not found"), "{told}");
+        // The window offers Studio's address, with the address that failed.
+        assert_eq!(
+            crate::net::studio_elsewhere(&anyhow::Error::from(told)),
+            Some((url.to_string(), studio.clone()))
+        );
+        let plain = anyhow::Error::from(not_found());
+        assert_eq!(crate::net::studio_elsewhere(&plain), None);
         assert!(matches!(
             explained(not_found(), None, None),
             ServerError::OtherProgram {
