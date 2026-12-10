@@ -4,6 +4,12 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.12.3
+
+- Restarting Windows Explorer for Win+V no longer leaves the screen
+  black when Explorer closes its taskbar but doesn't start again: the
+  app now starts it again itself.
+
 ## 0.12.2
 
 - The quick popup starts fresh each time it opens: no search, every
