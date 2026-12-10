@@ -34,11 +34,19 @@ mod system;
 mod tray;
 mod update;
 mod vault;
+#[cfg(windows)]
+mod win_v;
 mod worker;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // The helpers for Win+V (D109): restarting Explorer, and giving Win+V
+    // back for the uninstaller. They need no window, data folder or log.
+    #[cfg(windows)]
+    if let Some(code) = win_v::run_helper(std::env::args()) {
+        std::process::exit(code);
+    }
     let paths = match config::Paths::new() {
         Ok(p) => p,
         Err(e) => {

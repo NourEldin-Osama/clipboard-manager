@@ -91,7 +91,8 @@ new fields need defaults. It keeps the saved servers with their models; `Config:
 
 Other modules: `update.rs` (self-update), `tray.rs`, `autostart.rs`, `i18n.rs`, `embed/` (HTTP server client with
 optional `llama-server` launcher), `ocr/` (Windows' reader and the server reader), `catalog.rs` (models.dev lookups
-and the prompts well-known models need, for Fill in details), `import.rs` (files/folders as items).
+and the prompts well-known models need, for Fill in details), `import.rs` (files/folders as items), `win_v.rs` (Win+V for
+the popup: Explorer's turned-off Win shortcuts, and restarting Explorer in a helper process).
 
 ## Conventions that aren't obvious from one file
 

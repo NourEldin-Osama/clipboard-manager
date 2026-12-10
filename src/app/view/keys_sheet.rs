@@ -41,11 +41,14 @@ impl App {
             (t!("settings-shortcut-escape"), "Escape".into()),
             (t!("settings-shortcut-keys"), "F1".into()),
         ]);
-        let everywhere = vec![
-            (t!("settings-shortcut-popup"), c.popup_hotkey.clone()),
+        let mut everywhere = vec![(t!("settings-shortcut-popup"), c.popup_hotkey.clone())];
+        if cfg!(windows) && c.win_v {
+            everywhere.push((t!("settings-shortcut-popup"), "Win+V".into()));
+        }
+        everywhere.extend([
             (t!("settings-shortcut-window"), c.window_hotkey.clone()),
             (t!("settings-shortcut-ignore"), c.ignore_next_hotkey.clone()),
-        ];
+        ]);
         [
             (t!("settings-shortcuts-local"), list),
             (t!("settings-shortcuts-global"), everywhere),

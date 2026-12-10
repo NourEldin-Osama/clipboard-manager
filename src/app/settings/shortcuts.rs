@@ -92,8 +92,48 @@ impl App {
                 shortcut::Recorded::Nothing => {}
             }
         }
+        #[cfg(windows)]
+        self.win_v_setting(ui, d, def);
         if let Some(e) = &self.hotkey_error {
             warning(ui, e);
+        }
+    }
+
+    /// Win+V for the popup (D109): the row, and under it what it still
+    /// needs.
+    #[cfg(windows)]
+    fn win_v_setting(&mut self, ui: &mut Ui, d: &mut Config, def: &Config) {
+        setting_for(
+            ui,
+            &t!("settings-shortcut-win-v"),
+            &t!("settings-shortcut-win-v-hint"),
+            &t!("settings-shortcut-win-v-help"),
+            &mut d.win_v,
+            def.win_v,
+            toggle,
+        );
+        // Switched in this frame: it applies at the end of it.
+        if !d.win_v || !self.cfg.win_v {
+            return;
+        }
+        let mut restart = false;
+        match &self.win_v {
+            WinV::Waiting { .. } => nested(ui, |ui| {
+                plain_setting(ui, &t!("settings-win-v-waiting"), "", "", |ui| {
+                    let text = txt(&t!("settings-win-v-restart"), size::CONTROL, None);
+                    let button = egui::Button::new(text);
+                    restart = ui.add_enabled(!self.explorer_restarting, button).clicked();
+                });
+            }),
+            WinV::Failed(e) => warning(ui, e),
+            WinV::Off | WinV::Ready => {}
+        }
+        // Win+V opens nothing while the app isn't running.
+        if !d.start_at_login {
+            note(ui, &t!("settings-win-v-start-at-sign-in"));
+        }
+        if restart {
+            self.run(Command::RestartExplorer);
         }
     }
 

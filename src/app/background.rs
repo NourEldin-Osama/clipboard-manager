@@ -84,6 +84,9 @@ pub(super) enum Done {
     Restored(Vec<Item>),
     /// A restore is over: what it added and skipped, or why it stopped.
     RestoreFinished(Result<Restored, Problem>),
+    /// Explorer restarted for Win+V, or why it didn't (D109).
+    #[cfg(windows)]
+    ExplorerRestarted(Result<(), crate::win_v::RestartRefused>),
     /// A task crashed; the ones after it still run.
     Crashed,
 }
@@ -186,6 +189,23 @@ impl Background {
             });
         if let Err(e) = started {
             self.reply.send(Done::BackupSaved(Err(e.to_string())));
+        }
+    }
+
+    /// Restarts Explorer through the helper process on a thread of its own,
+    /// as it takes some seconds (D109). Always ends with `ExplorerRestarted`.
+    #[cfg(windows)]
+    pub(super) fn restart_explorer(&self) {
+        let reply = self.reply.clone();
+        let started = std::thread::Builder::new()
+            .name("explorer".into())
+            .spawn(move || {
+                reply.send(Done::ExplorerRestarted(crate::win_v::restart_in_helper()));
+            });
+        if let Err(e) = started {
+            log::error!("could not start restarting Explorer: {e}");
+            let refused = crate::win_v::RestartRefused::Failed;
+            self.reply.send(Done::ExplorerRestarted(Err(refused)));
         }
     }
 

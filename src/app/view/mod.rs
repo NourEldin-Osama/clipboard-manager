@@ -258,6 +258,7 @@ impl eframe::App for App {
         if self.hotkeys_paused && self.recording.is_none() {
             self.register_hotkeys(ctx);
         }
+        self.win_v_logic(ctx);
         // The messages' time runs while a window shows them (D55), and so
         // does a delete's time to undo, so its Undo waits while the window
         // is hidden.
