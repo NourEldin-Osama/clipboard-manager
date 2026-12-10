@@ -15,7 +15,7 @@
   #define AppBuild "0"
 #endif
 #ifndef SourceExe
-  #define SourceExe "..\target\dist\clipboard-manager.exe"
+  #define SourceExe "..\target\release\clipboard-manager.exe"
 #endif
 
 [Setup]

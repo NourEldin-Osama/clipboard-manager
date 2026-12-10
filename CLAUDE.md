@@ -10,7 +10,7 @@ The user saves their servers in Settings, each with the models used on it.
 
 ```bash
 cargo run                                   # debug build; image crates are still optimised (see Cargo.toml)
-cargo test --config ci/fast-build.toml      # what CI runs; much faster from a cold cache
+cargo test --config ci/fast-build.toml      # what the pre-push hook runs; much faster from a cold cache
 cargo test search::tests::hybrid_is_ordered_by_relevance   # one test
 cargo clippy --all-targets --config ci/fast-build.toml
 cargo check --target x86_64-pc-windows-gnu  # Windows-only code paths from Linux (needs mingw-w64 for ring's build script)
@@ -30,14 +30,14 @@ cargo deny check -W unmaintained            # licenses, advisories, duplicates, 
 - `CLIPBOARD_MANAGER_HOME=<dir>` gives a throwaway data folder (config, history) for testing.
 - `CLIPBOARD_MANAGER_LOCAL_PORT_OFFSET=<n>` moves the usual ports the app looks for model servers on this PC on
   (Settings, AI & Search and Servers, and the checklist), so a stand-in server can take a real one's place in a test copy.
-- `--profile dist` (thin LTO) is the shipping build. Don't build the release `.exe` locally; CI publishes it.
+- `--release` (no LTO) is the shipping build. Don't publish a local build; CI builds, signs and publishes releases.
 - The UI can be checked under Xvfb (`xclip` to feed the clipboard, `xdotool` to drive it, `import` to screenshot);
   windows need `xdotool windowfocus` before key presses register.
 
 ## Working on Windows
 
-- Needs Rust 1.95 or newer (egui 0.37 requires it; CI uses the newest stable) on the MSVC toolchain, plus the Visual
-  Studio C++ build tools for the linker.
+- Needs Rust 1.95 or newer (egui 0.37 requires it; the release job uses the runner's Rust, or the newest stable when
+  that is older) on the MSVC toolchain, plus the Visual Studio C++ build tools for the linker.
 - The commands above work in PowerShell. Set variables first, for example
   `$env:OCR_IMAGE = "..."; cargo test -- --ignored windows_reader_reads_text`.
 - If the released app is installed on the same PC, a dev build can disturb it:
@@ -120,10 +120,10 @@ the popup: Explorer's turned-off Win shortcuts, and restarting Explorer in a hel
 
 ## Releases and CI
 
-- `main` is protected: changes go through a pull request, and the `check` job (`.github/workflows/checks.yml`: tests and
-  clippy on Windows with `ci/fast-build.toml`) must pass. Checks also run on pushes to `main` to keep the cache warm.
-- `dependencies.yml` runs cargo-deny (`deny.toml`) when the crates change and every Monday; it is not a required
-  check. An advisory that can't affect the app goes in `advisories.ignore` with the reason.
+- GitHub runs no tests or lint (D110): the prek hooks run `cargo fmt` and clippy before each commit and the tests
+  before each push, so install them (`CONTRIBUTING.md`). A push that skips them still publishes a release.
+- `dependencies.yml` runs cargo-deny (`deny.toml`) when the crates change on `main` and every Monday. An advisory that
+  can't affect the app goes in `advisories.ignore` with the reason.
 - Every push to `main` that changes code runs `build-windows.yml`, which builds with `BUILD_NUMBER`, signs the release
   line (version, build, size, SHA-256, links) with the Ed25519 `UPDATE_SIGNING_KEY` secret, and publishes release `v<Cargo version>-build.<run>` with the exe,
   `updater.json`, a Scoop manifest and winget manifests (schema 1.12.0). Docs-only pushes don't release.

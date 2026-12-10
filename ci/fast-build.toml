@@ -1,4 +1,5 @@
-# Used by the Checks workflow: `cargo test --config ci/fast-build.toml`.
+# Used by the git hooks (prek.toml): clippy before each commit and the tests
+# before each push, `cargo test --config ci/fast-build.toml`.
 # Tests only need a quick build, so the number-crunching crates that Cargo.toml
 # optimises for local debugging are left unoptimised here, and no debug info
 # is written. That is most of the compile time on a cold cache.
