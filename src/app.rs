@@ -762,6 +762,10 @@ impl WinV {
 /// right after it restarts Explorer.
 const WIN_V_RETRY: Duration = Duration::from_secs(30);
 const WIN_V_RETRY_FAST: Duration = Duration::from_millis(500);
+/// How long the news that Win+V changed hands stays: it comes seconds
+/// after the click, while the taskbar comes back, so it stays longer than
+/// a short message.
+const WIN_V_NEWS_FOR: Duration = Duration::from_secs(4);
 
 /// The ids of the registered global shortcuts, `NO_HOTKEY` when one isn't
 /// set. The global-hotkey library keeps only the first event handler it is
@@ -1488,7 +1492,7 @@ impl App {
                 .win_v
                 .store(u64::from(key.id()), Ordering::SeqCst);
             self.win_v = WinV::Ready;
-            self.toast(t!("toast-win-v-ready"));
+            self.toast_for(t!("toast-win-v-ready"), WIN_V_NEWS_FOR);
             return;
         }
         let fast_until = fast_until.filter(|until| now < *until);
@@ -1536,7 +1540,7 @@ impl App {
             }
             self.register_hotkeys(ctx);
             match self.win_v {
-                WinV::Ready => self.toast(t!("toast-win-v-ready")),
+                WinV::Ready => self.toast_for(t!("toast-win-v-ready"), WIN_V_NEWS_FOR),
                 WinV::Waiting { .. } => self.ask_to_restart_explorer(true, true),
                 _ => {}
             }
@@ -2728,7 +2732,7 @@ impl App {
                 let refused = match result {
                     // Turned on, `win_v_logic` says when Win+V works.
                     Ok(()) if self.cfg.win_v => return,
-                    Ok(()) => return self.toast(t!("toast-win-v-given-back")),
+                    Ok(()) => return self.toast_for(t!("toast-win-v-given-back"), WIN_V_NEWS_FOR),
                     Err(refused) => refused,
                 };
                 let text = match refused {
