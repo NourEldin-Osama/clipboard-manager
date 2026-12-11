@@ -47,7 +47,7 @@ ureq = { version = "3", features = ["json"] }
 # Encrypts the history and backups (AES-256-GCM, PBKDF2) and makes their keys.
 # HTTPS uses it too, through ureq and rustls, so the app has one crypto library.
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
-walkdir = "2"
+walkdir = "3"
 
 [dev-dependencies]
 # Reads the locales/*.ftl files in the text tests.
