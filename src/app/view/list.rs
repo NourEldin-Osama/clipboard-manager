@@ -465,7 +465,7 @@ pub(super) fn paint_row(
     match thumb {
         Some(t) => {
             let side = picture.width();
-            let s = t.size_vec2();
+            let s = t.resolution_vec2();
             let k = (side / s.x).max(side / s.y);
             // Fill the square, cropping the longer side.
             let uv_w = (side / (s.x * k)).min(1.0);

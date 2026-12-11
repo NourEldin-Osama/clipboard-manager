@@ -53,6 +53,7 @@ pub(super) fn color_job(job: &mut LayoutJob, colored: &Colored, dark: bool) {
                 } else {
                     0.0
                 },
+                wrap_indent: section.wrap_indent,
                 byte_range: ByteIndex(from)..ByteIndex(to),
                 format,
             });

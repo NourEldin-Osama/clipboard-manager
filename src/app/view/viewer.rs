@@ -227,7 +227,7 @@ fn picture(
     recorded_width: u32,
     view: View,
 ) -> View {
-    let pixels = own_pixels(recorded_width, texture.size_vec2());
+    let pixels = own_pixels(recorded_width, texture.resolution_vec2());
     let pixels_per_point = ui.ctx().pixels_per_point();
     let fitted = fitted_size(pixels, screen.size(), pixels_per_point);
     let most = most_zoom(pixels, fitted, pixels_per_point);

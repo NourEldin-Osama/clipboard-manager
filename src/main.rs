@@ -242,7 +242,7 @@ pub fn icon_rgba() -> (Vec<u8>, u32) {
     )
     .expect("the app icon is a valid drawing");
     let rgba = image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|c| c.to_srgba_unmultiplied())
         .collect();
@@ -292,7 +292,7 @@ pub fn badged_icon_rgba() -> (Vec<u8>, u32) {
             let mut color = accent;
             let (gx, gy) = (x.wrapping_sub(glyph_at), y.wrapping_sub(glyph_at));
             if gx < 22 && gy < 22 {
-                let g = glyph.pixels[gy * glyph.size[0] + gx].to_srgba_unmultiplied();
+                let g = glyph.pixels()[gy * glyph.width() + gx].to_srgba_unmultiplied();
                 let a = g[3] as f32 / 255.0;
                 for (c, white) in color.iter_mut().zip([255.0; 3]) {
                     *c = *c * (1.0 - a) + white * a;

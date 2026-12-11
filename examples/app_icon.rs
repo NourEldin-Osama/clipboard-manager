@@ -44,9 +44,12 @@ fn render(svg: &[u8], size: u32) -> anyhow::Result<Vec<u8>> {
     };
     let image = egui_extras::image::load_svg_bytes_with_size(svg, hint, &Default::default())
         .map_err(anyhow::Error::msg)?;
-    anyhow::ensure!(image.size == [size as usize; 2], "the drawing isn't square");
+    anyhow::ensure!(
+        image.resolution() == [size as usize; 2],
+        "the drawing isn't square"
+    );
     Ok(image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|c| c.to_srgba_unmultiplied())
         .collect())
