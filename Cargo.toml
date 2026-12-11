@@ -65,12 +65,12 @@ clipboard-win = "5"
 # names and icons of the programs copies come from (app/programs.rs), opening
 # a picture in Photos (app/photos.rs; ShellExecuteExW needs Win32_System_Registry),
 # and restarting Explorer for Win+V with the user's own variables (win_v.rs).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Environment", "Win32_System_Registry", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Environment", "Win32_System_Registry", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Writes, reads and removes the entry for start at sign-in (autostart.rs).
-windows-registry = "0.100"
-# Windows' own text reader for images (ocr/windows_reader.rs). Other crates already
-# build this version.
-windows = { version = "0.62", features = ["Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
+windows-registry = "0.101"
+# Windows' own text reader for images (ocr/windows_reader.rs). egui's accessibility
+# and system font crates still build 0.62, so the build has both until they move.
+windows = { version = "0.101", features = ["Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 
 # Start at sign-in on macOS and Linux (autostart.rs); on Windows the app writes
 # its entry itself.
