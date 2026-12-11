@@ -36,7 +36,7 @@ cargo deny check -W unmaintained            # licenses, advisories, duplicates, 
 
 ## Working on Windows
 
-- Needs Rust 1.95 or newer (egui 0.37 requires it; the release job uses the runner's Rust, or the newest stable when
+- Needs Rust 1.95 or newer (egui 0.38 requires it; the release job uses the runner's Rust, or the newest stable when
   that is older) on the MSVC toolchain, plus the Visual Studio C++ build tools for the linker.
 - The commands above work in PowerShell. Set variables first, for example
   `$env:OCR_IMAGE = "..."; cargo test -- --ignored windows_reader_reads_text`.

@@ -849,7 +849,7 @@ impl App {
     pub(super) fn image_details(&mut self, ui: &mut Ui, it: &Item) {
         match self.preview(it) {
             Preview::Ready(tex) => {
-                let size = tex.size_vec2();
+                let size = tex.resolution_vec2();
                 let max_h = (ui.available_height() - 140.0).max(220.0);
                 let scale = (ui.available_width() / size.x).min(max_h / size.y).min(1.0);
                 // Large, so in full, in the dark theme too.

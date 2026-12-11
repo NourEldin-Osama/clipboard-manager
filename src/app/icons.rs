@@ -710,7 +710,7 @@ mod tests {
         for (uri, bytes) in ALL.into_iter().filter_map(source) {
             let image = egui_extras::image::load_svg_bytes(bytes, &Default::default())
                 .unwrap_or_else(|e| panic!("{uri}: {e}"));
-            let drawn: Vec<&Color32> = image.pixels.iter().filter(|p| p.a() > 0).collect();
+            let drawn: Vec<&Color32> = image.pixels().iter().filter(|p| p.a() > 0).collect();
             assert!(!drawn.is_empty(), "{uri} draws nothing");
             let white = drawn.iter().all(|p| p.r() == p.g() && p.g() == p.b());
             assert!(white, "{uri} is not white");
@@ -723,7 +723,7 @@ mod tests {
             let ((uri, bytes), coloured) = logo_source(kind);
             let image = egui_extras::image::load_svg_bytes(bytes, &Default::default())
                 .unwrap_or_else(|e| panic!("{uri}: {e}"));
-            let drawn: Vec<&Color32> = image.pixels.iter().filter(|p| p.a() > 0).collect();
+            let drawn: Vec<&Color32> = image.pixels().iter().filter(|p| p.a() > 0).collect();
             assert!(!drawn.is_empty(), "{uri} draws nothing");
             // White shapes keep red, green and blue equal at every edge.
             let white = drawn.iter().all(|p| p.r() == p.g() && p.g() == p.b());

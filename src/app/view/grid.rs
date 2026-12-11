@@ -322,7 +322,7 @@ pub(super) fn paint_card(
     match (it.kind, thumb) {
         // Every picture in the same frame: as big as fits, in the middle.
         (Kind::Image, Some(t)) => {
-            let s = t.size_vec2();
+            let s = t.resolution_vec2();
             let k = (body.width() / s.x).min(body.height() / s.y).min(2.0);
             let img = Rect::from_center_size(body.center(), s * k);
             let id = ui.scope_id().with(("card-picture", it.id));

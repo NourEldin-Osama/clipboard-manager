@@ -44,7 +44,7 @@ impl WindowsReader {
         let lines = result
             .Lines()?
             .into_iter()
-            .map(|line| line.Text().map(|text| text.to_string()))
+            .map(|line| line.Text().map(|text| text.to_string_lossy()))
             .collect::<windows::core::Result<Vec<String>>>()?;
         Ok(lines.join("\n"))
     }

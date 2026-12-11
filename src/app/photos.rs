@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn the_photos_icon_is_in_the_app() {
         let image = logo_image().expect("the Photos app's icon");
-        assert_eq!(image.size, [48, 48]);
+        assert_eq!(image.resolution(), [48, 48]);
     }
 
     /// A new, empty folder for one test.

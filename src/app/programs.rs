@@ -367,7 +367,7 @@ mod tests {
         assert_ne!(found.name, "explorer");
         assert!(!found.name.is_empty());
         let icon = found.icon.expect("an icon");
-        assert_eq!(icon.size, [48, 48]);
-        assert!(icon.pixels.iter().any(|pixel| pixel.a() > 0));
+        assert_eq!(icon.resolution(), [48, 48]);
+        assert!(icon.pixels().iter().any(|pixel| pixel.a() > 0));
     }
 }
