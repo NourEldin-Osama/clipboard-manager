@@ -4,6 +4,12 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.12.5
+
+- Newer versions of the libraries the app is built on: egui for the
+  window, Windows' own libraries and the one that reads folders for
+  import. Among egui's fixes: smoother touchpad scrolling on Windows.
+
 ## 0.12.4
 
 - When another program uses Unsloth Studio's port, Studio moves to the
