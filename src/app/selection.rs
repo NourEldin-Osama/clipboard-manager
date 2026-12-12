@@ -1,0 +1,272 @@
+//! The selected item and the items marked with it: moving the selection
+//! with the keys, and the actions on several items at once.
+
+use super::*;
+
+/// What Copy together puts on the clipboard: the texts, links and file
+/// paths of `items`, one after another; with how many there are and how
+/// many pictures are left out.
+pub(super) fn texts_together<'a>(items: impl Iterator<Item = &'a Item>) -> (usize, String, usize) {
+    let (pictures, texts): (Vec<_>, Vec<_>) = items.partition(|it| it.kind == Kind::Image);
+    let texts: Vec<&str> = texts.iter().map(|it| it.text.trim_end()).collect();
+    (texts.len(), texts.join("\n"), pictures.len())
+}
+
+impl App {
+    /// The items selected together, in list order; empty while only one
+    /// item is selected.
+    pub(crate) fn group(&self) -> Vec<u64> {
+        if self.marked.len() < 2 {
+            return Vec::new();
+        }
+        let shown = self.results.iter().map(|h| h.id);
+        let group: Vec<u64> = shown.filter(|id| self.marked.contains(id)).collect();
+        if group.len() < 2 {
+            return Vec::new();
+        }
+        group
+    }
+
+    /// Back to one item selected.
+    pub(super) fn clear_marks(&mut self) {
+        self.marked.clear();
+        self.group_tag = None;
+    }
+
+    pub(super) fn toggle_mark(&mut self, id: u64) {
+        if self.marked.is_empty() {
+            self.marked.extend(self.selected);
+        }
+        if !self.marked.remove(&id) {
+            self.marked.insert(id);
+        }
+        self.selected = Some(id);
+        self.anchor = Some(id);
+    }
+
+    /// Selects every item from where the range starts to `id`, in list order.
+    pub(super) fn mark_range(&mut self, id: u64) {
+        let from = self.anchor.or(self.selected).unwrap_or(id);
+        let place = |x: u64| self.results.iter().position(|h| h.id == x);
+        if let (Some(a), Some(b)) = (place(from), place(id)) {
+            let range = &self.results[a.min(b)..=a.max(b)];
+            self.marked = range.iter().map(|h| h.id).collect();
+        }
+        self.anchor = Some(from);
+        self.selected = Some(id);
+    }
+
+    /// Ctrl+A: every item shown.
+    pub(super) fn mark_all(&mut self) {
+        self.marked = self.results.iter().map(|h| h.id).collect();
+        if self.selected.is_none() {
+            self.selected = self.results.first().map(|h| h.id);
+        }
+    }
+
+    /// Pins every item of `ids`, or unpins them all when all are pinned.
+    pub(super) fn pin_group(&mut self, ids: &[u64]) {
+        let pinned = |app: &Self, id: u64| app.library.get(id).is_some_and(|it| it.pinned);
+        let pin = ids.iter().any(|&id| !pinned(self, id));
+        for &id in ids {
+            if pinned(self, id) != pin {
+                self.toggle_pin(id);
+            }
+        }
+        self.toast(if pin {
+            t!("toast-pinned-group", count = ids.len())
+        } else {
+            t!("toast-unpinned-group", count = ids.len())
+        });
+    }
+
+    pub(super) fn take_items(&mut self, ids: &[u64]) -> Vec<Removed> {
+        self.glide();
+        let place: HashMap<u64, usize> = self
+            .library
+            .items()
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.id, i))
+            .collect();
+        let mut ids: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| place.contains_key(id))
+            .collect();
+        ids.sort_by_key(|id| std::cmp::Reverse(place[id]));
+        let mut removed = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(r) = self.library.take(id) {
+                self.loader.forget(id, Size::Thumb);
+                removed.push(r);
+            }
+        }
+        removed
+    }
+
+    pub(super) fn delete_group(&mut self, ids: &[u64]) {
+        let row = self.results.iter().position(|h| ids.contains(&h.id));
+        let removed = self.take_items(ids);
+        // All gone already, as after the Undo of files added.
+        if removed.is_empty() {
+            return;
+        }
+        self.drop_stale_tag_filter();
+        self.drop_stale_program_filter();
+        self.drop_removed(ids);
+        self.clear_marks();
+        // Keep the selection on the row that takes the first one's place.
+        if let Some(i) = row {
+            let last = self.results.len().saturating_sub(1);
+            self.selected = self.results.get(i.min(last)).map(|h| h.id);
+        }
+        let count = removed.len();
+        self.keep_for_undo(t!("toast-deleted-group", count = count), removed);
+        self.dirty = true;
+    }
+
+    /// Puts the texts, links and file paths of `ids` on the clipboard
+    /// together, one after another in list order, and maybe pastes them.
+    /// Pictures are left out.
+    pub(super) fn copy_together(&mut self, ids: &[u64], paste: Paste) {
+        // Each cleaned as the user asked.
+        let items: Vec<Item> = ids
+            .iter()
+            .filter_map(|&id| self.library.get(id))
+            .map(|it| {
+                let mut it = it.clone();
+                if let Some(text) = copied_text(&self.cfg, &it) {
+                    it.text = text.into();
+                }
+                it
+            })
+            .collect();
+        let (count, text, pictures) = texts_together(items.iter());
+        if count == 0 {
+            self.toast(t!("toast-pictures-not-together"));
+            return;
+        }
+        let flags = self.flags.clone();
+        self.background.run(move || Done::CopiedTogether {
+            count,
+            pictures,
+            paste,
+            result: write_clipboard(&flags, || clipboard::copy_text(&text)),
+        });
+    }
+
+    /// Adds the tags typed in the bar to every item selected together.
+    pub(crate) fn tag_group(&mut self, tags: &str) {
+        let group = self.group();
+        for &id in &group {
+            self.run(Command::AddTags(id, tags.to_string()));
+        }
+        let tag = tags.trim().trim_start_matches('#');
+        self.toast(t!("toast-tag-added-group", tag = tag, count = group.len()));
+        self.group_tag = None;
+    }
+
+    pub(super) fn move_selection(&mut self, delta: i32) {
+        if self.results.is_empty() {
+            return;
+        }
+        let cur = self
+            .selected
+            .and_then(|id| self.results.iter().position(|h| h.id == id));
+        // Going on from the last result shows the weaker matches below it.
+        if delta > 0 && cur == Some(self.results.len() - 1) && !self.weaker.is_empty() {
+            self.show_weaker();
+        }
+        let next = match cur {
+            Some(c) => (c as i32 + delta).clamp(0, self.results.len() as i32 - 1) as usize,
+            None => 0,
+        };
+        self.selected = Some(self.results[next].id);
+        self.scroll_to_selected = true;
+    }
+
+    /// With cards stacked in columns, selects the card below the selected
+    /// one in its column, or above it.
+    pub(super) fn step_in_column(&mut self, down: bool) {
+        let Some(at) = self.selected_place() else {
+            return self.move_selection(0);
+        };
+        let next = self
+            .grid_places
+            .iter()
+            .filter(|(_, p)| (p.left() - at.left()).abs() < 1.0)
+            .filter(|(_, p)| {
+                if down {
+                    p.top() > at.top()
+                } else {
+                    p.top() < at.top()
+                }
+            })
+            .min_by(|(_, a), (_, b)| {
+                (a.top() - at.top())
+                    .abs()
+                    .total_cmp(&(b.top() - at.top()).abs())
+            })
+            .map(|(id, _)| *id);
+        // Going on from the end shows the weaker matches below.
+        if next.is_none() && down && !self.weaker.is_empty() {
+            self.show_weaker();
+        }
+        if let Some(id) = next {
+            self.selected = Some(id);
+            self.scroll_to_selected = true;
+        }
+    }
+
+    /// With cards stacked in columns, selects the card in the column
+    /// `columns` away whose middle is nearest the selected one's.
+    pub(super) fn step_across(&mut self, columns: i32) {
+        let Some(at) = self.selected_place() else {
+            return self.move_selection(0);
+        };
+        let target = at.left() + columns as f32 * (at.width() + view::GRID_GAP);
+        let next = self
+            .grid_places
+            .iter()
+            .filter(|(_, p)| (p.left() - target).abs() < 1.0)
+            .min_by(|(_, a), (_, b)| {
+                let (a, b) = (a.center().y - at.center().y, b.center().y - at.center().y);
+                a.abs().total_cmp(&b.abs())
+            })
+            .map(|(id, _)| *id);
+        if let Some(id) = next {
+            self.selected = Some(id);
+            self.scroll_to_selected = true;
+        }
+    }
+
+    /// Where the selected card was drawn, with cards stacked in columns.
+    pub(super) fn selected_place(&self) -> Option<egui::Rect> {
+        let id = self.selected?;
+        self.grid_places
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, p)| *p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_together_joins_texts_in_order_and_leaves_pictures_out() {
+        let item =
+            |id: u64, kind: Kind, text: &str| Item::new(id, kind, Origin::Clipboard, text.into());
+        let items = [
+            item(1, Kind::Text, "first line\n"),
+            item(2, Kind::Image, ""),
+            item(3, Kind::Link, "https://example.com"),
+            item(4, Kind::Files, "C:\\a.txt\nC:\\b.txt"),
+        ];
+        let joined = "first line\nhttps://example.com\nC:\\a.txt\nC:\\b.txt";
+        assert_eq!(texts_together(items.iter()), (3, joined.to_string(), 1));
+        assert_eq!(texts_together(items[1..2].iter()), (0, String::new(), 1));
+    }
+}

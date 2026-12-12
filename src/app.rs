@@ -32,9 +32,6 @@ use crate::tray::{Tray, TrayCmd, TrayLook};
 use crate::update::{self, Release};
 use crate::worker::{Event, Job, Worker};
 
-const QUERY_DEBOUNCE: Duration = Duration::from_millis(180);
-/// While indexing, re-rank at most this often instead of after every vector.
-const RESEARCH_EVERY: Duration = Duration::from_millis(400);
 /// Thumbnail textures kept; past this the ones shown longest ago go, down
 /// to `THUMBS_KEPT`, so dropping happens now and then, not every frame.
 const MAX_THUMBS: usize = 300;
@@ -70,108 +67,6 @@ enum BackendState {
     Off,
     Loading,
     Ready { key: String, images: bool },
-}
-
-/// A short message at the bottom of the window (D55), with an optional
-/// button. Up to three show at once, the newest in front.
-struct Toast {
-    text: String,
-    /// A second, quieter line.
-    detail: Option<String>,
-    icon: Option<icons::Icon>,
-    /// How long it shows. Its time runs only while a window shows it and
-    /// the pointer is not on the messages.
-    how_long: Duration,
-    shown_for: Duration,
-    /// The button's text and what it does.
-    action: Option<(String, Command)>,
-    /// The keys that do the same as the button, shown in it.
-    keys: Option<String>,
-    /// The whole text of a copy that wasn't saved, shown while Show is held.
-    secret: Option<String>,
-    /// Shown in the note at the screen's corner, not in the window (D56).
-    on_screen: bool,
-    /// Drawn in the window at least once: it has slid in.
-    drawn: bool,
-    /// Tells the messages apart, for egui.
-    id: u64,
-    /// When a window last showed it: a held-back copy's text leaves memory
-    /// a minute after that (`forget_unseen_secret`).
-    seen_at: Instant,
-    /// Makes this the update's message (D65): its text, buttons and progress
-    /// follow `App::update`, and it lasts until the update is done or closed.
-    update: Option<view::UpdateParts>,
-    /// Makes this a question that waits for its answer: its button, or
-    /// Cancel, Esc or its window closing, which answer no.
-    question: Option<view::Question>,
-}
-
-impl Toast {
-    /// A newer message may push it out: not the update's, not a question
-    /// waiting for its answer, and not one that stays until it is closed.
-    fn can_be_pushed_out(&self) -> bool {
-        self.update.is_none() && self.question.is_none() && self.how_long != Duration::MAX
-    }
-
-    /// It holds the text of a copy that wasn't saved: for Show, or in its
-    /// Save anyway.
-    fn holds_secret(&self) -> bool {
-        self.secret.is_some() || matches!(self.action, Some((_, Command::SaveSkipped(_))))
-    }
-
-    /// The number of the delete its button brings back, if it has one.
-    fn undoes(&self) -> Option<u64> {
-        match self.action {
-            Some((_, Command::UndoDelete(number))) => Some(number),
-            _ => None,
-        }
-    }
-}
-
-/// How long a "Not saved" message keeps the copy's text while no window
-/// shows it (D57). Its own time waits meanwhile, which could be hours.
-const SECRET_UNSEEN_FOR: Duration = Duration::from_secs(60);
-
-/// Lets go of the copy's text that `toast` holds once no window showed it
-/// for `SECRET_UNSEEN_FOR` up to `now`; the message stays, without Show and
-/// Save anyway. `seen`: a window shows it now. Returns how long it may keep
-/// the text from now on, if it holds any.
-fn forget_unseen_secret(toast: &mut Toast, now: Instant, seen: bool) -> Option<Duration> {
-    if !toast.holds_secret() {
-        return None;
-    }
-    if now.saturating_duration_since(toast.seen_at) >= SECRET_UNSEEN_FOR {
-        toast.secret = None;
-        toast.action = None;
-        return None;
-    }
-    if seen {
-        toast.seen_at = now;
-    }
-    Some(SECRET_UNSEEN_FOR.saturating_sub(now.saturating_duration_since(toast.seen_at)))
-}
-
-/// How long a message without a button shows: a word or two at a glance, a
-/// sentence as long as a message that names a key.
-fn message_time(text: &str) -> Duration {
-    if text.split_whitespace().count() > 2 {
-        KEY_HINT_FOR
-    } else {
-        SHORT_MESSAGE_FOR
-    }
-}
-
-/// At most this many messages show at once; a newer one pushes out the
-/// oldest that may go (`Toast::can_be_pushed_out`). When none may, the new
-/// one shows too.
-const MAX_TOASTS: usize = 3;
-
-/// The message a new one pushes out, if the stack is full.
-fn toast_to_push_out(toasts: &[Toast]) -> Option<usize> {
-    if toasts.len() < MAX_TOASTS {
-        return None;
-    }
-    toasts.iter().position(Toast::can_be_pushed_out)
 }
 
 /// An item's menu, opened by a right-click or by Shift+F10.
@@ -307,19 +202,12 @@ enum ShortcutField {
     Details,
 }
 
-/// How long the message after a delete shows. Its delete can be undone
-/// for longer (`undo::UNDO_WINDOW`).
-const DELETED_MESSAGE_FOR: Duration = Duration::from_secs(8);
 /// How long rows and cards glide after a delete, and the time each glide
 /// takes.
 const GLIDE_FOR: Duration = Duration::from_millis(400);
 const GLIDE_TIME: f32 = 0.2;
 /// The key that undoes the newest delete, named on its message's Undo.
 const UNDO_KEYS: &str = "Ctrl+Z";
-/// How long a message that names a key stays.
-const KEY_HINT_FOR: Duration = Duration::from_secs(4);
-/// How long a message of one or two words stays.
-const SHORT_MESSAGE_FOR: Duration = Duration::from_millis(1400);
 /// The text the app copies or pastes for `it`, when the Advanced settings
 /// change it: without its Markdown marks (text items), without the spaces
 /// and blank lines around it (text and links). None when it stays as it is,
@@ -336,15 +224,6 @@ fn copied_text(cfg: &Config, it: &Item) -> Option<String> {
         }
     }
     (!text.is_empty() && *text != *it.text).then(|| text.into_owned())
-}
-
-/// What Copy together puts on the clipboard: the texts, links and file
-/// paths of `items`, one after another; with how many there are and how
-/// many pictures are left out.
-fn texts_together<'a>(items: impl Iterator<Item = &'a Item>) -> (usize, String, usize) {
-    let (pictures, texts): (Vec<_>, Vec<_>) = items.partition(|it| it.kind == Kind::Image);
-    let texts: Vec<&str> = texts.iter().map(|it| it.text.trim_end()).collect();
-    (texts.len(), texts.join("\n"), pictures.len())
 }
 
 /// `cfg` with a rule that stops recording copies from the program `app`.
@@ -1019,87 +898,6 @@ impl App {
     /// writes it to the log.
     fn set_error(&mut self, e: String) {
         self.error = Some((e, Instant::now()));
-    }
-
-    fn toast(&mut self, s: impl Into<String>) {
-        let text = s.into();
-        let how_long = message_time(&text);
-        self.toast_for(text, how_long);
-    }
-
-    fn toast_for(&mut self, s: impl Into<String>, how_long: Duration) {
-        self.toast_with(s, how_long);
-    }
-
-    /// Adds a message in front of the others, to be given a button or a
-    /// second line. With three showing, the oldest that may go goes, never
-    /// the update's or a question; a delete it could undo stays in the undo
-    /// history for Ctrl+Z.
-    fn toast_with(&mut self, s: impl Into<String>, how_long: Duration) -> &mut Toast {
-        if let Some(at) = toast_to_push_out(&self.toasts) {
-            self.toasts.remove(at);
-        }
-        self.toast_seq += 1;
-        self.toasts.push(Toast {
-            text: s.into(),
-            detail: None,
-            icon: None,
-            how_long,
-            shown_for: Duration::ZERO,
-            action: None,
-            keys: None,
-            secret: None,
-            on_screen: false,
-            drawn: false,
-            id: self.toast_seq,
-            seen_at: Instant::now(),
-            update: None,
-            question: None,
-        });
-        self.toasts.last_mut().expect("a message was just added")
-    }
-
-    /// Runs the messages' time: only while a window shows them and the
-    /// pointer is not on them. A message whose time is up goes. The time in
-    /// which a delete can be undone runs the same way, also after its
-    /// message is gone; when it is over, the delete becomes final.
-    fn tick_toasts(&mut self, ctx: &egui::Context, shown: bool) {
-        let now = Instant::now();
-        let last = self.toasts_tick.replace(now);
-        if self.toasts.is_empty() && self.undo_history.is_empty() {
-            return;
-        }
-        let step = last.map_or(Duration::ZERO, |last| now - last);
-        // A note on the screen shows its message while the window doesn't.
-        let keep_secret_for = self
-            .toasts
-            .iter_mut()
-            .filter_map(|toast| forget_unseen_secret(toast, now, shown || toast.on_screen))
-            .min();
-        if let Some(wait) = keep_secret_for {
-            ctx.request_repaint_after(wait);
-        }
-        // A long gap means no window drew meanwhile: that time doesn't count.
-        if step < Duration::from_secs(1) {
-            for toast in &mut self.toasts {
-                let runs = if toast.on_screen {
-                    !self.note_hovered
-                } else {
-                    shown && !self.toasts_hovered
-                };
-                if runs {
-                    toast.shown_for += step;
-                }
-            }
-            if shown && !self.toasts_hovered {
-                self.undo_history.tick(step);
-            }
-        }
-        self.toasts.retain(|t| t.shown_for < t.how_long);
-        self.finish_expired_deletes();
-        if shown || self.toasts.iter().any(|t| t.on_screen) {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        }
     }
 
     /// Turns off Send images for the search model in use, unless another
@@ -1938,157 +1736,6 @@ impl App {
         }
     }
 
-    fn refresh_results(&mut self) {
-        // Ask the model for a query vector once typing pauses.
-        if let Some(t) = self.query_changed {
-            if t.elapsed() >= QUERY_DEBOUNCE {
-                self.query_changed = None;
-                if self.ready_key().is_some()
-                    && self.cfg.search_mode != SearchMode::Keyword
-                    && !self.query.trim().is_empty()
-                {
-                    self.query_seq += 1;
-                    self.worker
-                        .query(self.query_seq, self.query.trim().to_string());
-                }
-            }
-        }
-        if self.research_pending && self.last_search.elapsed() >= RESEARCH_EVERY {
-            self.research_pending = false;
-            self.dirty = true;
-        }
-        if self.dirty {
-            self.dirty = false;
-            self.last_search = Instant::now();
-            let vector = self
-                .query_vec
-                .as_ref()
-                .filter(|(q, _)| *q == self.query)
-                .map(|(_, v)| v.clone());
-            let query = search::Query {
-                text: self.query.clone(),
-                vector,
-                mode: self.cfg.search_mode,
-                filter: self.filter,
-                tag: self.tag_filter.clone(),
-                programs: self.program_filter.clone(),
-                min_similarity: self.cfg.min_similarity,
-                image_vectors: matches!(self.backend, BackendState::Ready { images: true, .. }),
-                sort: self.sort(),
-                // While searching, the best matches lead even when pinned items
-                // don't match as well.
-                pinned_first: self.cfg.pinned_first && self.query.trim().is_empty(),
-            };
-            self.search_seq += 1;
-            self.searching = true;
-            self.searcher
-                .search(self.search_seq, self.library.snapshot(), query);
-        }
-        // Looked for after sending, so results from before a change never show.
-        if let Some(hits) = self.searcher.results_for(self.search_seq) {
-            self.show_results(hits);
-        }
-    }
-
-    /// Before a key acts on the selected item, the list must match what was
-    /// just typed: waits for the search still running, if any.
-    fn finish_search(&mut self) {
-        self.refresh_results();
-        if self.searching {
-            let waited = self
-                .searcher
-                .wait_for(self.search_seq, Duration::from_secs(3));
-            match waited {
-                Some(hits) => self.show_results(hits),
-                // Act on the list as shown. Without this, a search that crashed
-                // would make every key wait again.
-                None => self.searching = false,
-            }
-        }
-    }
-
-    fn show_results(&mut self, (hits, counts): search::Found) {
-        self.searching = false;
-        self.filter_counts = Some(counts);
-        // Weaker matches wait under their link, unless it was opened for
-        // this search text.
-        (self.results, self.weaker) = self.weaker_link.fold(self.query.trim(), hits);
-        let still_there = self
-            .selected
-            .is_some_and(|id| self.results.iter().any(|h| h.id == id));
-        // Until another item is picked, the selection follows the best match,
-        // also when a ranking by meaning comes after the one by words.
-        let searching = !self.query.trim().is_empty();
-        let untouched = searching && self.selected.is_some() && self.selected == self.auto_selected;
-        if !still_there || untouched {
-            let best = self.results.first().map(|h| h.id);
-            if best != self.selected {
-                self.scroll_to_selected = true;
-            }
-            self.selected = best;
-            self.auto_selected = best;
-        }
-    }
-
-    /// Whether the weaker matches of this search wait folded under their
-    /// link.
-    fn weaker_folded(&self) -> bool {
-        !self.weaker_link.is_open(self.query.trim())
-    }
-
-    /// Takes removed items out of the list at once, before the next search
-    /// confirms it, and drops their thumbnails.
-    fn drop_removed(&mut self, ids: &[u64]) {
-        if ids.is_empty() {
-            return;
-        }
-        let gone: HashSet<u64> = ids.iter().copied().collect();
-        self.code_colors.forget(ids);
-        self.results.retain(|h| !gone.contains(&h.id));
-        self.weaker.retain(|h| !gone.contains(&h.id));
-        // With every strong match gone, the weaker ones are all there is.
-        if self.results.is_empty() {
-            self.results.append(&mut self.weaker);
-        }
-        for id in ids {
-            self.thumbs.remove(id);
-            self.thumb_seen.remove(id);
-        }
-        self.dirty = true;
-    }
-
-    /// The order in effect: searching and browsing each remember their own.
-    /// The popup has no Sort by: it lists the newest copies first, and a
-    /// search's best matches first.
-    fn sort(&self) -> SortOrder {
-        let searching = !self.query.trim().is_empty();
-        if self.main_list.is_some() {
-            return if searching {
-                SortOrder::BestMatch
-            } else {
-                SortOrder::Recent
-            };
-        }
-        if !searching {
-            match self.cfg.sort {
-                SortOrder::BestMatch => SortOrder::Recent,
-                s => s,
-            }
-        } else {
-            self.cfg.search_sort
-        }
-    }
-
-    fn set_sort(&mut self, s: SortOrder) {
-        if self.query.trim().is_empty() {
-            self.cfg.sort = s;
-        } else {
-            self.cfg.search_sort = s;
-        }
-        self.save_config();
-        self.dirty = true;
-    }
-
     /// Puts the item on the clipboard in the background; `finish` reports it
     /// and pastes it.
     fn copy(&mut self, id: u64, paste: Paste) {
@@ -2182,54 +1829,6 @@ impl App {
         self.dirty = true;
     }
 
-    fn drop_stale_tag_filter(&mut self) {
-        if let Some(t) = &self.tag_filter {
-            if !self.library.any_has_tag(t) {
-                self.tag_filter = None;
-            }
-        }
-    }
-
-    /// Puts `state` in place of the list's search, filters and selection,
-    /// and gives back the ones it replaced.
-    fn swap_list_state(&mut self, mut state: ListState) -> ListState {
-        std::mem::swap(&mut self.query, &mut state.query);
-        std::mem::swap(&mut self.query_vec, &mut state.query_vec);
-        std::mem::swap(&mut self.filter, &mut state.filter);
-        std::mem::swap(&mut self.tag_filter, &mut state.tag_filter);
-        std::mem::swap(&mut self.program_filter, &mut state.program_filter);
-        std::mem::swap(&mut self.weaker_link, &mut state.weaker_link);
-        std::mem::swap(&mut self.selected, &mut state.selected);
-        std::mem::swap(&mut self.auto_selected, &mut state.auto_selected);
-        std::mem::swap(&mut self.marked, &mut state.marked);
-        std::mem::swap(&mut self.anchor, &mut state.anchor);
-        self.group_tag = None;
-        // A query vector still on its way belongs to the search replaced.
-        self.query_seq += 1;
-        // A search put back without its vector asks for it at once.
-        let has_vector = self
-            .query_vec
-            .as_ref()
-            .is_some_and(|(query, _)| *query == self.query);
-        let needs_vector = !self.query.trim().is_empty() && !has_vector;
-        self.query_changed = needs_vector.then(|| Instant::now() - QUERY_DEBOUNCE);
-        self.dirty = true;
-        state
-    }
-
-    /// Leaves out of the program filter the programs no item came from any
-    /// more, after a delete: their entries left the menu, so they couldn't
-    /// be taken out there.
-    fn drop_stale_program_filter(&mut self) {
-        let before = self.program_filter.len();
-        let items = self.library.items();
-        self.program_filter
-            .retain(|key| items.iter().any(|it| search::program_key(it) == *key));
-        if self.program_filter.len() != before {
-            self.dirty = true;
-        }
-    }
-
     /// Takes the item out of the list at once; the database follows when the
     /// delete can no longer be undone (see `finish_expired_deletes`).
     fn delete(&mut self, id: u64) {
@@ -2318,274 +1917,12 @@ impl App {
         self.dirty = true;
     }
 
-    /// The items selected together, in list order; empty while only one
-    /// item is selected.
-    pub(super) fn group(&self) -> Vec<u64> {
-        if self.marked.len() < 2 {
-            return Vec::new();
-        }
-        let shown = self.results.iter().map(|h| h.id);
-        let group: Vec<u64> = shown.filter(|id| self.marked.contains(id)).collect();
-        if group.len() < 2 {
-            return Vec::new();
-        }
-        group
-    }
-
-    /// Back to one item selected.
-    fn clear_marks(&mut self) {
-        self.marked.clear();
-        self.group_tag = None;
-    }
-
-    fn toggle_mark(&mut self, id: u64) {
-        if self.marked.is_empty() {
-            self.marked.extend(self.selected);
-        }
-        if !self.marked.remove(&id) {
-            self.marked.insert(id);
-        }
-        self.selected = Some(id);
-        self.anchor = Some(id);
-    }
-
-    /// Selects every item from where the range starts to `id`, in list order.
-    fn mark_range(&mut self, id: u64) {
-        let from = self.anchor.or(self.selected).unwrap_or(id);
-        let place = |x: u64| self.results.iter().position(|h| h.id == x);
-        if let (Some(a), Some(b)) = (place(from), place(id)) {
-            let range = &self.results[a.min(b)..=a.max(b)];
-            self.marked = range.iter().map(|h| h.id).collect();
-        }
-        self.anchor = Some(from);
-        self.selected = Some(id);
-    }
-
-    /// Ctrl+A: every item shown.
-    fn mark_all(&mut self) {
-        self.marked = self.results.iter().map(|h| h.id).collect();
-        if self.selected.is_none() {
-            self.selected = self.results.first().map(|h| h.id);
-        }
-    }
-
-    /// Pins every item of `ids`, or unpins them all when all are pinned.
-    fn pin_group(&mut self, ids: &[u64]) {
-        let pinned = |app: &Self, id: u64| app.library.get(id).is_some_and(|it| it.pinned);
-        let pin = ids.iter().any(|&id| !pinned(self, id));
-        for &id in ids {
-            if pinned(self, id) != pin {
-                self.toggle_pin(id);
-            }
-        }
-        self.toast(if pin {
-            t!("toast-pinned-group", count = ids.len())
-        } else {
-            t!("toast-unpinned-group", count = ids.len())
-        });
-    }
-
     /// Deletes every item of `ids`; one Undo brings them all back.
     /// Takes `ids` out of the history in memory, the last first, so each
     /// comes back in its place on Undo.
     /// Rows and cards glide to their new places for a moment.
     fn glide(&mut self) {
         self.glide_until = Some(Instant::now() + GLIDE_FOR);
-    }
-
-    fn take_items(&mut self, ids: &[u64]) -> Vec<Removed> {
-        self.glide();
-        let place: HashMap<u64, usize> = self
-            .library
-            .items()
-            .iter()
-            .enumerate()
-            .map(|(i, it)| (it.id, i))
-            .collect();
-        let mut ids: Vec<u64> = ids
-            .iter()
-            .copied()
-            .filter(|id| place.contains_key(id))
-            .collect();
-        ids.sort_by_key(|id| std::cmp::Reverse(place[id]));
-        let mut removed = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(r) = self.library.take(id) {
-                self.loader.forget(id, Size::Thumb);
-                removed.push(r);
-            }
-        }
-        removed
-    }
-
-    fn delete_group(&mut self, ids: &[u64]) {
-        let row = self.results.iter().position(|h| ids.contains(&h.id));
-        let removed = self.take_items(ids);
-        // All gone already, as after the Undo of files added.
-        if removed.is_empty() {
-            return;
-        }
-        self.drop_stale_tag_filter();
-        self.drop_stale_program_filter();
-        self.drop_removed(ids);
-        self.clear_marks();
-        // Keep the selection on the row that takes the first one's place.
-        if let Some(i) = row {
-            let last = self.results.len().saturating_sub(1);
-            self.selected = self.results.get(i.min(last)).map(|h| h.id);
-        }
-        let count = removed.len();
-        self.keep_for_undo(t!("toast-deleted-group", count = count), removed);
-        self.dirty = true;
-    }
-
-    /// Puts the texts, links and file paths of `ids` on the clipboard
-    /// together, one after another in list order, and maybe pastes them.
-    /// Pictures are left out.
-    fn copy_together(&mut self, ids: &[u64], paste: Paste) {
-        // Each cleaned as the user asked.
-        let items: Vec<Item> = ids
-            .iter()
-            .filter_map(|&id| self.library.get(id))
-            .map(|it| {
-                let mut it = it.clone();
-                if let Some(text) = copied_text(&self.cfg, &it) {
-                    it.text = text.into();
-                }
-                it
-            })
-            .collect();
-        let (count, text, pictures) = texts_together(items.iter());
-        if count == 0 {
-            self.toast(t!("toast-pictures-not-together"));
-            return;
-        }
-        let flags = self.flags.clone();
-        self.background.run(move || Done::CopiedTogether {
-            count,
-            pictures,
-            paste,
-            result: write_clipboard(&flags, || clipboard::copy_text(&text)),
-        });
-    }
-
-    /// Adds the tags typed in the bar to every item selected together.
-    pub(super) fn tag_group(&mut self, tags: &str) {
-        let group = self.group();
-        for &id in &group {
-            self.run(Command::AddTags(id, tags.to_string()));
-        }
-        let tag = tags.trim().trim_start_matches('#');
-        self.toast(t!("toast-tag-added-group", tag = tag, count = group.len()));
-        self.group_tag = None;
-    }
-
-    /// Opens the weaker matches below their link, while the search text
-    /// stays the same.
-    fn show_weaker(&mut self) {
-        self.weaker_link.choose(self.query.trim(), true);
-        self.results.append(&mut self.weaker);
-    }
-
-    /// Folds the weaker matches back under their link, while the search
-    /// text stays the same. A weaker match that was selected gives the
-    /// selection to the last strong one, beside the link.
-    fn hide_weaker(&mut self) {
-        self.weaker_link.choose(self.query.trim(), false);
-        let (strong, weak): (Vec<Hit>, Vec<Hit>) = std::mem::take(&mut self.results)
-            .into_iter()
-            .partition(|h| !h.weak);
-        (self.results, self.weaker) = (strong, weak);
-        let hidden = self
-            .selected
-            .is_some_and(|id| self.weaker.iter().any(|h| h.id == id));
-        if hidden {
-            self.selected = self.results.last().map(|h| h.id);
-            self.scroll_to_selected = true;
-        }
-    }
-
-    fn move_selection(&mut self, delta: i32) {
-        if self.results.is_empty() {
-            return;
-        }
-        let cur = self
-            .selected
-            .and_then(|id| self.results.iter().position(|h| h.id == id));
-        // Going on from the last result shows the weaker matches below it.
-        if delta > 0 && cur == Some(self.results.len() - 1) && !self.weaker.is_empty() {
-            self.show_weaker();
-        }
-        let next = match cur {
-            Some(c) => (c as i32 + delta).clamp(0, self.results.len() as i32 - 1) as usize,
-            None => 0,
-        };
-        self.selected = Some(self.results[next].id);
-        self.scroll_to_selected = true;
-    }
-
-    /// With cards stacked in columns, selects the card below the selected
-    /// one in its column, or above it.
-    fn step_in_column(&mut self, down: bool) {
-        let Some(at) = self.selected_place() else {
-            return self.move_selection(0);
-        };
-        let next = self
-            .grid_places
-            .iter()
-            .filter(|(_, p)| (p.left() - at.left()).abs() < 1.0)
-            .filter(|(_, p)| {
-                if down {
-                    p.top() > at.top()
-                } else {
-                    p.top() < at.top()
-                }
-            })
-            .min_by(|(_, a), (_, b)| {
-                (a.top() - at.top())
-                    .abs()
-                    .total_cmp(&(b.top() - at.top()).abs())
-            })
-            .map(|(id, _)| *id);
-        // Going on from the end shows the weaker matches below.
-        if next.is_none() && down && !self.weaker.is_empty() {
-            self.show_weaker();
-        }
-        if let Some(id) = next {
-            self.selected = Some(id);
-            self.scroll_to_selected = true;
-        }
-    }
-
-    /// With cards stacked in columns, selects the card in the column
-    /// `columns` away whose middle is nearest the selected one's.
-    fn step_across(&mut self, columns: i32) {
-        let Some(at) = self.selected_place() else {
-            return self.move_selection(0);
-        };
-        let target = at.left() + columns as f32 * (at.width() + view::GRID_GAP);
-        let next = self
-            .grid_places
-            .iter()
-            .filter(|(_, p)| (p.left() - target).abs() < 1.0)
-            .min_by(|(_, a), (_, b)| {
-                let (a, b) = (a.center().y - at.center().y, b.center().y - at.center().y);
-                a.abs().total_cmp(&b.abs())
-            })
-            .map(|(id, _)| *id);
-        if let Some(id) = next {
-            self.selected = Some(id);
-            self.scroll_to_selected = true;
-        }
-    }
-
-    /// Where the selected card was drawn, with cards stacked in columns.
-    fn selected_place(&self) -> Option<egui::Rect> {
-        let id = self.selected?;
-        self.grid_places
-            .iter()
-            .find(|(i, _)| *i == id)
-            .map(|(_, p)| *p)
     }
 
     fn preview(&mut self, it: &Item) -> Preview {
@@ -2728,9 +2065,12 @@ mod icons;
 #[cfg(windows)]
 mod photos;
 mod programs;
+mod results;
+mod selection;
 mod server_lists;
 mod settings;
 mod shortcut;
+mod toasts;
 mod undo;
 mod updating;
 mod view;
@@ -2739,135 +2079,19 @@ mod window;
 use background::{Background, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
 use hotkeys::*;
+use results::*;
 use server_lists::*;
 use settings::{PendingSend, ServerEditor, SettingsPage};
+use toasts::*;
 use undo::UndoHistory;
 use updating::*;
 use view::{add_fonts, apply_theme, looks_like_code, set_accent, style};
 use window::*;
 pub(crate) use window::{SMALLEST_WINDOW, WINDOW_SIZE};
 
-/// Whether the link between the strong and the weaker matches is open, so
-/// the weaker ones show below it. It starts closed for every search text,
-/// however few the strong matches are. A click opens or closes it, and
-/// that choice holds while the search text stays the same.
-#[derive(Default)]
-struct WeakerLink {
-    /// The search text it is open for; `None` while it is closed.
-    open_for: Option<String>,
-}
-
-impl WeakerLink {
-    /// New results `hits` for `query`: the ones to show, and the weaker
-    /// ones that wait under the closed link. Another search text closes
-    /// it, also when the one it was opened for comes back later.
-    fn fold(&mut self, query: &str, hits: Vec<Hit>) -> (Vec<Hit>, Vec<Hit>) {
-        if self.is_open(query) {
-            return (hits, Vec::new());
-        }
-        self.open_for = None;
-        hits.into_iter().partition(|h| !h.weak)
-    }
-
-    fn is_open(&self, query: &str) -> bool {
-        self.open_for.as_deref() == Some(query)
-    }
-
-    /// The user opens the link for `query`, or closes it.
-    fn choose(&mut self, query: &str, open: bool) {
-        self.open_for = open.then(|| query.to_string());
-    }
-}
-
-/// What a list shows and what is selected in it: the search, the filters
-/// and the selection. The popup starts with a fresh one each time it opens,
-/// while the full window's own waits aside (`App::main_list`).
-struct ListState {
-    query: String,
-    query_vec: Option<(String, Arc<Embedding>)>,
-    filter: Filter,
-    tag_filter: Option<String>,
-    program_filter: Vec<String>,
-    weaker_link: WeakerLink,
-    selected: Option<u64>,
-    auto_selected: Option<u64>,
-    marked: HashSet<u64>,
-    anchor: Option<u64>,
-}
-
-impl ListState {
-    /// The newest copies: no search, no filter, nothing selected yet.
-    fn fresh() -> Self {
-        Self {
-            query: String::new(),
-            query_vec: None,
-            filter: Filter::All,
-            tag_filter: None,
-            program_filter: Vec::new(),
-            weaker_link: WeakerLink::default(),
-            selected: None,
-            auto_selected: None,
-            marked: HashSet::new(),
-            anchor: None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Results with `strong` strong matches, then `weak` weaker ones.
-    fn hits(strong: usize, weak: usize) -> Vec<Hit> {
-        (0..strong + weak)
-            .map(|i| Hit {
-                id: i as u64,
-                closeness: None,
-                weak: i >= strong,
-                by_meaning: false,
-            })
-            .collect()
-    }
-
-    /// How many results show and how many wait under the link.
-    fn shown_and_folded((shown, folded): (Vec<Hit>, Vec<Hit>)) -> (usize, usize) {
-        (shown.len(), folded.len())
-    }
-
-    /// Two strong matches and 14 weaker ones, fewer strong ones than a row
-    /// of 4 cards holds, start closed: the two show, the 14 wait under the
-    /// link.
-    #[test]
-    fn two_strong_and_14_weaker_matches_start_closed() {
-        let mut link = WeakerLink::default();
-        let (shown, folded) = link.fold("total", hits(2, 14));
-        assert!(shown.iter().all(|h| !h.weak) && folded.iter().all(|h| h.weak));
-        assert_eq!((shown.len(), folded.len()), (2, 14));
-        assert!(!link.is_open("total"));
-    }
-
-    #[test]
-    fn the_weaker_matches_link_keeps_the_choice_for_one_search_text() {
-        let mut link = WeakerLink::default();
-        // A click opens it; more results for the same text show their
-        // weaker matches too.
-        link.fold("cat", hits(2, 14));
-        link.choose("cat", true);
-        assert_eq!(shown_and_folded(link.fold("cat", hits(1, 14))), (15, 0));
-        // A new search text starts closed, also when the old one comes
-        // back.
-        assert_eq!(shown_and_folded(link.fold("cats", hits(2, 14))), (2, 14));
-        assert_eq!(shown_and_folded(link.fold("cat", hits(2, 14))), (2, 14));
-        // A click closes an open link; more results for the same text
-        // leave it closed.
-        link.choose("cat", true);
-        link.choose("cat", false);
-        assert_eq!(shown_and_folded(link.fold("cat", hits(2, 14))), (2, 14));
-        // The choice is for its own search text only.
-        link.choose("dog", true);
-        assert!(link.is_open("dog"));
-        assert!(!link.is_open("dogs"));
-    }
 
     #[test]
     fn an_indexing_run_grows_with_new_work_and_ends_when_empty() {
@@ -2916,106 +2140,9 @@ mod tests {
     }
 
     #[test]
-    fn copy_together_joins_texts_in_order_and_leaves_pictures_out() {
-        let item =
-            |id: u64, kind: Kind, text: &str| Item::new(id, kind, Origin::Clipboard, text.into());
-        let items = [
-            item(1, Kind::Text, "first line\n"),
-            item(2, Kind::Image, ""),
-            item(3, Kind::Link, "https://example.com"),
-            item(4, Kind::Files, "C:\\a.txt\nC:\\b.txt"),
-        ];
-        let joined = "first line\nhttps://example.com\nC:\\a.txt\nC:\\b.txt";
-        assert_eq!(texts_together(items.iter()), (3, joined.to_string(), 1));
-        assert_eq!(texts_together(items[1..2].iter()), (0, String::new(), 1));
-    }
-
-    /// A message of `how_long`, as `toast_with` makes it.
-    fn message(id: u64, how_long: Duration) -> Toast {
-        Toast {
-            text: format!("message {id}"),
-            detail: None,
-            icon: None,
-            how_long,
-            shown_for: Duration::ZERO,
-            action: None,
-            keys: None,
-            secret: None,
-            on_screen: false,
-            drawn: false,
-            id,
-            seen_at: Instant::now(),
-            update: None,
-            question: None,
-        }
-    }
-
-    /// A held-back copy's text stays while a window shows its message, and
-    /// leaves memory after a minute that none did; the message stays.
-    #[test]
-    fn a_held_back_copy_leaves_memory_a_minute_after_it_was_last_seen() {
-        let start = Instant::now();
-        let mut toast = message(1, Duration::from_secs(8));
-        toast.seen_at = start;
-        toast.secret = Some("hunter2".into());
-        let later = |seconds| start + Duration::from_secs(seconds);
-        assert_eq!(
-            forget_unseen_secret(&mut toast, later(50), true),
-            Some(SECRET_UNSEEN_FOR)
-        );
-        assert_eq!(
-            forget_unseen_secret(&mut toast, later(100), false),
-            Some(Duration::from_secs(10)),
-            "seen 50 seconds ago"
-        );
-        assert_eq!(forget_unseen_secret(&mut toast, later(110), true), None);
-        assert!(toast.secret.is_none() && !toast.holds_secret());
-        assert_eq!(
-            forget_unseen_secret(&mut message(2, Duration::MAX), later(999), false),
-            None
-        );
-    }
-
-    #[test]
     fn big_numbers_get_commas() {
         assert_eq!(thousands(7_usize), "7");
         assert_eq!(thousands(32768_u64), "32,768");
         assert_eq!(thousands(1_048_576_u64), "1,048,576");
-    }
-
-    /// One or two words show for a glance; a sentence as long as a message
-    /// that names a key.
-    #[test]
-    fn a_sentence_shows_longer_than_a_word_or_two() {
-        assert_eq!(message_time("Copied"), SHORT_MESSAGE_FOR);
-        assert_eq!(message_time("Deleted 3"), SHORT_MESSAGE_FOR);
-        assert_eq!(
-            message_time("Pictures can't be copied together"),
-            KEY_HINT_FOR
-        );
-    }
-
-    /// A full stack pushes out its oldest timed message, never the
-    /// update's, a question or one that stays until it is closed; when none
-    /// may go, nothing does.
-    #[test]
-    fn a_new_message_pushes_out_the_oldest_that_may_go() {
-        let timed = Duration::from_secs(2);
-        let mut update = message(1, Duration::MAX);
-        update.update = Some(view::UpdateParts::default());
-        let mut question = message(2, Duration::MAX);
-        question.question = Some(view::Question {
-            in_popup: false,
-            focus: false,
-        });
-        let stays = message(3, Duration::MAX);
-        let mut toasts = vec![update, question, stays];
-        assert_eq!(toast_to_push_out(&toasts), None);
-        toasts.push(message(4, timed));
-        assert_eq!(toast_to_push_out(&toasts), Some(3));
-        let not_full = vec![message(5, timed), message(6, timed)];
-        assert_eq!(toast_to_push_out(&not_full), None);
-        let full = vec![message(7, timed), message(8, timed), message(9, timed)];
-        assert_eq!(toast_to_push_out(&full), Some(0));
     }
 }
