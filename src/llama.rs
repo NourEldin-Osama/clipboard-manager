@@ -29,21 +29,6 @@ fn suggested_model(role: Role) -> &'static str {
     }
 }
 
-/// The program's name or path as a command starts it: a path with spaces
-/// in quotes, after PowerShell's call operator on Windows, which a quoted
-/// program needs there.
-fn program_text(program: &Path) -> String {
-    let text = program.to_string_lossy();
-    if !text.contains(' ') {
-        return text.into_owned();
-    }
-    if cfg!(windows) {
-        format!("& \"{text}\"")
-    } else {
-        format!("\"{text}\"")
-    }
-}
-
 /// An argument as a command line takes it: in quotes when it has spaces.
 fn quoted(arg: &str) -> String {
     if arg.contains(' ') {
@@ -97,7 +82,7 @@ fn role_args(
 /// user's own arguments come last, and a setting they give leaves out the
 /// app's own for it.
 pub fn command(role: Role, launch: &LaunchConfig, port: u16, program: &Path) -> String {
-    let mut parts = vec![program_text(program)];
+    let mut parts = vec![crate::embed::programs::quoted_program(program)];
     let hf = launch.hf.trim();
     let file = launch.gguf.to_string_lossy();
     let model_name = if !hf.is_empty() {

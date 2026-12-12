@@ -36,7 +36,7 @@ use servers::*;
 use widgets::*;
 
 pub(super) use servers::{
-    llama_command, model_label, server_in_sentence, use_found, PendingSend, ServerEditor,
+    llama_command, model_label, server_in_sentence, use_found, PendingSend, ServerEditor, UseTest,
 };
 
 /// How wide a settings page is at most.

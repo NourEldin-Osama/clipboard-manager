@@ -144,18 +144,36 @@ fn found_server(d: &Config, found: &LocalServer) -> Server {
     }
 }
 
-/// Use on a server found on this PC: saves it with the model `id` and
-/// searches by meaning with it (D66).
-pub(in crate::app) fn use_found(d: &mut Config, found: &LocalServer, id: &str) {
+/// Use on a server found on this PC: saves it with the model `id`, with
+/// its known prompts, and searches by meaning with it, or reads the text
+/// in images with it when it isn't for `search` (D66). Where the model is.
+pub(in crate::app) fn use_found(
+    d: &mut Config,
+    found: &LocalServer,
+    id: &str,
+    search: bool,
+) -> ModelRef {
     let mut server = found_server(d, found);
-    server.models = vec![found_model(1, id, true)];
+    server.models = vec![found_model(1, id, search)];
     let at = ModelRef {
         server: server.id,
         model: 1,
     };
     d.servers.push(server);
-    d.search_engine = SearchEngine::Server;
-    d.search_model = Some(at);
+    if search {
+        d.search_engine = SearchEngine::Server;
+        d.search_model = Some(at);
+    } else {
+        d.read_engine = ReadEngine::Server;
+        d.read_model = Some(at);
+    }
+    at
+}
+
+/// The test a Use runs on the model it put in use, and where that is.
+pub(in crate::app) struct UseTest {
+    at: ModelRef,
+    test: Test,
 }
 
 /// Puts `studio`, where Unsloth Studio runs now, in `server` when it is an
@@ -975,6 +993,128 @@ fn test_result(ui: &mut Ui, result: &Result<Tested, String>) {
     });
 }
 
+/// How often the Servers page asks for a model program's server while it
+/// waits for it to start (D113).
+const PROGRAM_WAIT: Duration = Duration::from_secs(2);
+
+/// A model server found running on this PC: its logo, that it runs, and
+/// its address at the far end.
+fn running_heading(ui: &mut Ui, server: &LocalServer) {
+    let v = ui.visuals().clone();
+    row(ui, |ui| {
+        icons::logo(ui, server.kind, 20.0, v.strong_text_color());
+        let running = t!(
+            "settings-found-running",
+            server = super::bidi::isolate(server.kind.name())
+        );
+        title_lbl(ui, &running, size::BODY, v.strong_text_color());
+        far(ui, |ui| {
+            let host = crate::net::host(&server.base_url);
+            lbl(ui, host, size::SMALL, v.weak_text_color());
+        });
+    });
+}
+
+/// The `models` a found server lists for searching, or for reading when
+/// not `search`, a row each with Use. The model whose Use was clicked.
+fn found_model_rows(ui: &mut Ui, models: &[&String], search: bool) -> Option<String> {
+    let jobs = vec![search; models.len()];
+    found_model_rows_of_both(ui, models, &jobs).map(|(model, _)| model)
+}
+
+/// The `models` a found server lists, each with what it does (`jobs`: true
+/// for searching) as a chip, and Use; the first one's Use is the main
+/// button. The model whose Use was clicked, with its job.
+fn found_model_rows_of_both(
+    ui: &mut Ui,
+    models: &[&String],
+    jobs: &[bool],
+) -> Option<(String, bool)> {
+    let text_color = ui.visuals().text_color();
+    let mut used = None;
+    for (i, (model, search)) in models.iter().zip(jobs).enumerate() {
+        row(ui, |ui| {
+            ui.set_min_height(34.0);
+            // Under the server's name, past its logo.
+            ui.add_space(space::HUGE + space::TINY);
+            lbl(ui, model, size::BODY, text_color);
+            let job = if *search {
+                t!("settings-found-search")
+            } else {
+                t!("settings-model-job-read")
+            };
+            chip(ui, job, accent());
+            far(ui, |ui| {
+                let text = t!("settings-found-use");
+                let r = if i == 0 {
+                    primary_button(ui, &text)
+                } else {
+                    ui.button(txt(&text, size::CONTROL, None))
+                };
+                if r.clicked() {
+                    used = Some(((*model).clone(), *search));
+                }
+            });
+        });
+    }
+    used
+}
+
+/// A model program installed on this PC whose server doesn't answer yet:
+/// that it is installed, that the app waits for its port, and how to start
+/// it: the command, to copy, or opening the app. The command, when its
+/// Copy button was clicked.
+fn installed_card(
+    ui: &mut Ui,
+    kind: ServerKind,
+    program: &crate::embed::programs::Program,
+) -> Option<String> {
+    let strong = ui.visuals().strong_text_color();
+    let weak = ui.visuals().weak_text_color();
+    let name = super::bidi::isolate(kind.name());
+    let port = crate::embed::local::local_address(kind)
+        .map(|address| crate::llama::port_of(&address))
+        .unwrap_or(crate::llama::USUAL_PORT);
+    super::view::row_wrapped(ui, |ui| {
+        ui.set_min_height(30.0);
+        icons::logo(ui, kind, 20.0, strong);
+        let installed = t!("settings-program-installed", server = name.as_str());
+        title_lbl(ui, &installed, size::BODY, strong);
+        super::view::slow_spinner(ui, 12.0, None);
+        lbl(
+            ui,
+            &t!("settings-program-waiting", port = port),
+            size::SMALL,
+            weak,
+        );
+    });
+    let command = match kind {
+        ServerKind::LlamaCpp => {
+            let launch = LaunchConfig::default();
+            let program = program.command_name();
+            Some(crate::llama::command(
+                crate::llama::Role::Search,
+                &launch,
+                port,
+                &program,
+            ))
+        }
+        _ => crate::embed::programs::start_command(program),
+    };
+    let Some(command) = command else {
+        let open = t!("settings-program-open", server = name.as_str());
+        super::bidi::paragraph(ui, &open, FontId::proportional(size::SMALL), weak);
+        return None;
+    };
+    let line = if kind == ServerKind::LlamaCpp {
+        t!("settings-program-llama-command")
+    } else {
+        t!("settings-program-command")
+    };
+    super::bidi::paragraph(ui, &line, FontId::proportional(size::SMALL), weak);
+    command_box(ui, &command).then_some(command)
+}
+
 impl App {
     /// Offers the address where Unsloth Studio runs now, in a message with a
     /// button, when a saved Unsloth server is at `from` and the message isn't
@@ -1044,7 +1184,7 @@ impl App {
             return;
         }
         self.local_servers.look(ui.ctx());
-        self.found_section(ui, d);
+        self.programs_section(ui, d);
         self.servers_section(ui, d);
     }
 
@@ -1062,100 +1202,230 @@ impl App {
             .collect()
     }
 
-    /// Each model server found on this PC with its search models, and Use
-    /// beside each, which saves the server with that model and uses it (D66):
-    /// a row of the card each.
-    pub(super) fn found_rows(&mut self, ui: &mut Ui, d: &mut Config) {
+    /// Use on a found server's model: saves the server and puts the model
+    /// in use (see `use_found`), then tests it; the result shows where the
+    /// model shows.
+    fn use_found_model(
+        &mut self,
+        d: &mut Config,
+        (found, id): (&LocalServer, &str),
+        search: bool,
+        ctx: &egui::Context,
+    ) {
+        let at = use_found(d, found, id, search);
+        if let Some((server, model)) = d.model(at) {
+            let test = start_test(server, model, ctx);
+            self.use_test = Some(UseTest { at, test });
+        }
+    }
+
+    /// The result of the test a Use started on the model at `at`, if it was
+    /// that one, as a row of the card: a spinner while it runs.
+    pub(super) fn use_test_line(&mut self, ui: &mut Ui, at: Option<ModelRef>) {
+        let Some(used) = self.use_test.as_mut().filter(|used| Some(used.at) == at) else {
+            return;
+        };
+        if let Some(result) = used.test.running.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            used.test.running = None;
+            used.test.result = Some(result);
+        }
+        if used.test.running.is_some() {
+            card_row(ui, false, |ui| {
+                row(ui, |ui| {
+                    super::view::slow_spinner(ui, 12.0, None);
+                    let weak = ui.visuals().weak_text_color();
+                    lbl(ui, &t!("settings-model-testing"), size::SMALL, weak);
+                });
+            });
+            return;
+        }
+        if test_line(ui, &used.test) {
+            let error = used.test.result.as_ref().and_then(|r| r.as_ref().err());
+            if let Some(error) = error.cloned() {
+                self.run(Command::CopyText(error));
+            }
+        }
+    }
+
+    /// Each model server found on this PC with its models for searching, or
+    /// for reading when not `search`, and Use beside each, which saves the
+    /// server with that model and uses it (D66): a row of the card each.
+    pub(super) fn found_rows(&mut self, ui: &mut Ui, d: &mut Config, search: bool) {
+        let fits = |id: &String| {
+            if search {
+                catalog::is_search_model(id)
+            } else {
+                catalog::is_reading_model(id)
+            }
+        };
         let found: Vec<LocalServer> = self
             .unsaved_local(d)
             .into_iter()
-            .filter(|f| f.models.iter().any(|m| catalog::is_search_model(m)))
+            .filter(|f| f.models.iter().any(fits))
             .collect();
         let mut used = None;
-        let v = ui.visuals().clone();
         for server in &found {
             card_row(ui, false, |ui| {
-                row(ui, |ui| {
-                    icons::logo(ui, server.kind, 20.0, v.strong_text_color());
-                    let running = t!(
-                        "settings-found-running",
-                        server = super::bidi::isolate(server.kind.name())
-                    );
-                    title_lbl(ui, &running, size::BODY, v.strong_text_color());
-                    far(ui, |ui| {
-                        let host = crate::net::host(&server.base_url);
-                        lbl(ui, host, size::SMALL, v.weak_text_color());
-                    });
-                });
-                let models = server.models.iter().filter(|m| catalog::is_search_model(m));
-                for (i, model) in models.enumerate() {
-                    row(ui, |ui| {
-                        ui.set_min_height(34.0);
-                        // Under the server's name, past its logo.
-                        ui.add_space(space::HUGE + space::TINY);
-                        lbl(ui, model, size::BODY, v.text_color());
-                        chip(ui, t!("settings-found-search"), accent());
-                        far(ui, |ui| {
-                            let text = t!("settings-found-use");
-                            let r = if i == 0 {
-                                primary_button(ui, &text)
-                            } else {
-                                ui.button(txt(&text, size::CONTROL, None))
-                            };
-                            if r.clicked() {
-                                used = Some((server.clone(), model.clone()));
-                            }
-                        });
-                    });
+                running_heading(ui, server);
+                let models: Vec<&String> = server.models.iter().filter(|id| fits(id)).collect();
+                if let Some(model) = found_model_rows(ui, &models, search) {
+                    used = Some((server.clone(), model));
                 }
             });
         }
         if let Some((server, model)) = used {
-            use_found(d, &server, &model);
+            self.use_found_model(d, (&server, &model), search, ui.ctx());
         }
     }
 
-    /// Settings, Servers: the model servers found on this PC, each with
-    /// Add, which opens the editor filled in with it.
-    fn found_section(&mut self, ui: &mut Ui, d: &Config) {
-        let found = self.unsaved_local(d);
-        if found.is_empty() {
+    /// Settings, Servers: the model programs on this PC that aren't saved
+    /// yet, each as it stands (D113): running, with its models to use and
+    /// Add, which opens the editor filled in with it; installed, with the
+    /// command that starts it, while the app asks its port every 2 seconds;
+    /// or not installed, with where to get it, in a closed row.
+    fn programs_section(&mut self, ui: &mut Ui, d: &mut Config) {
+        use crate::embed::programs::{self, Program};
+        enum Stands {
+            Running(LocalServer),
+            Installed(Program),
+            Missing,
+        }
+        let unsaved = self.unsaved_local(d);
+        let cards: Vec<(ServerKind, Stands)> = programs::KINDS
+            .iter()
+            .filter_map(|&kind| {
+                if let Some(found) = unsaved.iter().find(|f| f.kind == kind) {
+                    return Some((kind, Stands::Running(found.clone())));
+                }
+                // A saved one has its own row below.
+                let running = self.local_servers.found.iter().any(|f| f.kind == kind);
+                let saved = d
+                    .servers
+                    .iter()
+                    .any(|s| s.kind == kind && crate::net::is_on_this_pc(&s.base_url));
+                if running || saved {
+                    return None;
+                }
+                let installed = self.local_servers.programs.iter().find(|p| p.kind == kind);
+                Some(match installed {
+                    Some(program) => (kind, Stands::Installed(program.clone())),
+                    None => (kind, Stands::Missing),
+                })
+            })
+            .collect();
+        if cards.is_empty() {
             return;
         }
         let mut add = None;
-        let weak = ui.visuals().weak_text_color();
+        let mut used = None;
+        let mut copy = None;
+        let mut waiting = false;
         let strong = ui.visuals().strong_text_color();
+        let weak = ui.visuals().weak_text_color();
         section(ui, &t!("settings-found-title"), |ui| {
-            for server in &found {
-                card_row(ui, false, |ui| {
-                    row(ui, |ui| {
-                        ui.set_min_height(30.0);
-                        icons::logo(ui, server.kind, 20.0, strong);
-                        ui.add_space(space::TINY);
-                        lbl(ui, server.kind.name(), size::BODY, strong);
-                        far(ui, |ui| {
-                            if ui
-                                .button(txt(&t!("settings-found-add"), size::CONTROL, None))
-                                .clicked()
-                            {
-                                add = Some(server.clone());
-                            }
+            for (kind, stands) in &cards {
+                match stands {
+                    Stands::Running(server) => card_row(ui, false, |ui| {
+                        running_heading(ui, server);
+                        let models: Vec<&String> = server
+                            .models
+                            .iter()
+                            .filter(|id| catalog::is_search_model(id))
+                            .chain(
+                                server
+                                    .models
+                                    .iter()
+                                    .filter(|id| !catalog::is_search_model(id))
+                                    .filter(|id| catalog::is_reading_model(id)),
+                            )
+                            .collect();
+                        let search = models.iter().map(|id| catalog::is_search_model(id));
+                        let jobs: Vec<bool> = search.collect();
+                        if let Some(model) = found_model_rows_of_both(ui, &models, &jobs) {
+                            used = Some((server.clone(), model));
+                        }
+                        row(ui, |ui| {
+                            ui.add_space(space::HUGE + space::TINY);
                             let what = if server.needs_key {
                                 t!("settings-found-needs-key")
                             } else {
                                 t!("settings-server-models-count", count = server.models.len())
                             };
                             lbl(ui, &what, size::SMALL, weak);
-                            lbl(ui, crate::net::host(&server.base_url), size::SMALL, weak);
+                            far(ui, |ui| {
+                                let text = t!("settings-found-add");
+                                if ui.button(txt(&text, size::CONTROL, None)).clicked() {
+                                    add = Some(server.clone());
+                                }
+                            });
                         });
-                    });
-                });
+                    }),
+                    Stands::Installed(program) => {
+                        waiting = true;
+                        card_row(ui, false, |ui| {
+                            if let Some(command) = installed_card(ui, *kind, program) {
+                                copy = Some(command);
+                            }
+                        });
+                    }
+                    Stands::Missing => {}
+                }
             }
+            let missing: Vec<ServerKind> = cards
+                .iter()
+                .filter(|(_, stands)| matches!(stands, Stands::Missing))
+                .map(|(kind, _)| *kind)
+                .collect();
+            if missing.is_empty() {
+                return;
+            }
+            fold(
+                ui,
+                "programs-to-download",
+                &t!("settings-programs-to-download"),
+                |ui| {
+                    for kind in missing {
+                        card_row(ui, false, |ui| {
+                            row(ui, |ui| {
+                                ui.set_min_height(30.0);
+                                icons::logo(ui, kind, 20.0, strong);
+                                ui.add_space(space::TINY);
+                                lbl(ui, kind.name(), size::BODY, strong);
+                                far(ui, |ui| {
+                                    let Some(page) = programs::download_page(kind) else {
+                                        return;
+                                    };
+                                    let link = if kind == ServerKind::Vllm {
+                                        t!("settings-program-guide")
+                                    } else {
+                                        t!("settings-program-download")
+                                    };
+                                    let r = ui.link(txt(&link, size::CONTROL, None));
+                                    if tip(r, page).clicked() {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab(page));
+                                    }
+                                    if kind == ServerKind::Vllm {
+                                        lbl(ui, &t!("settings-program-vllm"), size::SMALL, weak);
+                                    }
+                                });
+                            });
+                        });
+                    }
+                },
+            );
         });
+        if waiting {
+            self.local_servers.look_every(ui.ctx(), PROGRAM_WAIT);
+        }
+        if let Some(text) = copy {
+            self.run(Command::CopyText(text));
+        }
+        if let Some((server, (model, search))) = used {
+            self.use_found_model(d, (&server, &model), search, ui.ctx());
+        }
         if let Some(found) = add {
-            let mut server = found_server(d, &found);
-            // Its search models to start with; the editor adds the others.
-            server.models.retain(is_search);
+            // Its models for both jobs; the editor adds the others.
+            let server = found_server(d, &found);
             self.server_editor = Some(ServerEditor::new(server, true));
             self.settings_page = SettingsPage::Servers;
         }
@@ -1223,6 +1493,12 @@ impl App {
                             });
                         });
                     });
+                    // The test of a model a Use put in use, under its server.
+                    let tested = self.use_test.as_ref().map(|used| used.at);
+                    let tested = tested.filter(|at| at.server == server.id);
+                    if tested.is_some() {
+                        self.use_test_line(ui, tested);
+                    }
                 });
             }
             card_row(ui, false, |ui| {
@@ -1532,6 +1808,16 @@ impl App {
             return;
         };
         let ctx = ui.ctx().clone();
+        // Where llama-server is on this PC, for its command.
+        if editor.server.kind == ServerKind::LlamaCpp {
+            self.local_servers.look(&ctx);
+        }
+        let llama_found = self
+            .local_servers
+            .programs
+            .iter()
+            .find(|p| p.kind == ServerKind::LlamaCpp)
+            .cloned();
         let mut close = false;
         let mut save = false;
         let mut delete = false;
@@ -1732,7 +2018,8 @@ impl App {
                 server.allows_data_collection = !private;
             }
             if server.kind == ServerKind::LlamaCpp {
-                if let Some(command) = launch_settings(ui, server) {
+                let found = llama_found.as_ref();
+                if let Some(command) = launch_settings(ui, server, found) {
                     copy = Some(command);
                 }
             }
@@ -2323,14 +2610,20 @@ fn llama_role(server: &Server) -> (crate::llama::Role, bool) {
     (role, has(true) && has(false))
 }
 
-/// The command that starts llama-server for a saved llama.cpp server.
-pub(in crate::app) fn llama_command(server: &Server, role: crate::llama::Role) -> String {
+/// The command that starts llama-server for a saved llama.cpp server: the
+/// program from its settings, else the one `found` on this PC, else by its
+/// name.
+pub(in crate::app) fn llama_command(
+    server: &Server,
+    role: crate::llama::Role,
+    found: Option<&crate::embed::programs::Program>,
+) -> String {
     let launch = server.launch.clone().unwrap_or_default();
-    let program = match launch.llama_server.as_os_str() {
-        path if path.is_empty() || is_bare_program(&launch.llama_server) => {
-            PathBuf::from("llama-server")
-        }
-        _ => launch.llama_server.clone(),
+    let chosen = &launch.llama_server;
+    let program = if !chosen.as_os_str().is_empty() && !is_bare_program(chosen) {
+        chosen.clone()
+    } else {
+        found.map_or_else(|| PathBuf::from("llama-server"), |p| p.command_name())
     };
     let port = crate::llama::port_of(&server.base_url);
     crate::llama::command(role, &launch, port, &program)
@@ -2346,7 +2639,11 @@ fn is_bare_program(path: &std::path::Path) -> bool {
 /// llama.cpp only, closed until opened: the command that starts
 /// llama-server with the server's model (D113), and the choices behind it.
 /// The command, when its Copy button was clicked.
-fn launch_settings(ui: &mut Ui, server: &mut Server) -> Option<String> {
+fn launch_settings(
+    ui: &mut Ui,
+    server: &mut Server,
+    found: Option<&crate::embed::programs::Program>,
+) -> Option<String> {
     let (role, both) = llama_role(server);
     let mut copied = None;
     let name = t!("settings-server-command");
@@ -2355,13 +2652,17 @@ fn launch_settings(ui: &mut Ui, server: &mut Server) -> Option<String> {
             warning(ui, &t!("settings-server-one-model"));
         }
         let mut l = server.launch.clone().unwrap_or_default();
-        plain_setting(
-            ui,
-            &t!("settings-server-program"),
-            &t!("settings-server-program-hint"),
-            "",
-            |ui| path_field(ui, &mut l.llama_server, &["exe"]),
-        );
+        // PATH finds it: the command names it alone.
+        let on_path = found.is_some_and(|p| p.on_path);
+        if !on_path || !is_bare_program(&l.llama_server) {
+            plain_setting(
+                ui,
+                &t!("settings-server-program"),
+                &t!("settings-server-program-hint"),
+                "",
+                |ui| path_field(ui, &mut l.llama_server, &["exe"]),
+            );
+        }
         plain_setting(ui, &t!("settings-server-model-file"), "", "", |ui| {
             path_field(ui, &mut l.gguf, &["gguf"])
         });
@@ -2414,7 +2715,7 @@ fn launch_settings(ui: &mut Ui, server: &mut Server) -> Option<String> {
         server.launch = chosen.then_some(LaunchConfig { port, ..l });
         note(ui, &t!("settings-server-command-note"));
         card_row(ui, false, |ui| {
-            let command = llama_command(server, role);
+            let command = llama_command(server, role, found);
             if command_box(ui, &command) {
                 copied = Some(command);
             }

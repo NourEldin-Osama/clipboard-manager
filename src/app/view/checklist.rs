@@ -124,7 +124,7 @@ impl App {
         }
         if let Some((server, model)) = found.filter(|_| turn_on) {
             let mut cfg = self.cfg.clone();
-            crate::app::settings::use_found(&mut cfg, &server, &model);
+            crate::app::settings::use_found(&mut cfg, &server, &model, true);
             self.apply_settings(cfg, ui.ctx(), false);
         }
         if close {

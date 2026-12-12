@@ -62,13 +62,22 @@ enum BackendState {
     Ready { key: String, images: bool },
 }
 
-/// Model servers found on this PC (D66), asked again at most every 30
-/// seconds while a screen that offers them shows.
+/// What `LocalServers` finds: the model servers that answer, and the
+/// model programs installed.
+type FoundLocally = (
+    Vec<crate::embed::local::LocalServer>,
+    Vec<crate::embed::programs::Program>,
+);
+
+/// Model servers found on this PC (D66), and the model programs installed
+/// on it (D113), asked again at most every 30 seconds while a screen that
+/// offers them shows, or more often while one waits for a server.
 #[derive(Default)]
 struct LocalServers {
     found: Vec<crate::embed::local::LocalServer>,
+    programs: Vec<crate::embed::programs::Program>,
     asked: Option<Instant>,
-    pending: Option<Receiver<Vec<crate::embed::local::LocalServer>>>,
+    pending: Option<Receiver<FoundLocally>>,
 }
 
 impl LocalServers {
@@ -76,7 +85,18 @@ impl LocalServers {
 
     /// Looks for them, unless that is running or was done just now.
     fn look(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() || self.asked.is_some_and(|t| t.elapsed() < Self::AGAIN) {
+        self.look_every(ctx, Self::AGAIN);
+    }
+
+    /// Looks for them unless that is running or was done less than `every`
+    /// ago, and draws again then, to look again.
+    fn look_every(&mut self, ctx: &egui::Context, every: Duration) {
+        // The thread wakes the window when it is done.
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(asked) = self.asked.filter(|t| t.elapsed() < every) {
+            ctx.request_repaint_after(every.saturating_sub(asked.elapsed()));
             return;
         }
         let (tx, rx) = channel();
@@ -84,7 +104,10 @@ impl LocalServers {
         let started = std::thread::Builder::new()
             .name("local-servers".into())
             .spawn(move || {
-                let _ = tx.send(crate::embed::local::find());
+                let servers = crate::embed::local::find();
+                let places = crate::embed::programs::Places::from_env();
+                let programs = crate::embed::programs::find(&places);
+                let _ = tx.send((servers, programs));
                 wake.request_repaint();
             });
         if started.is_ok() {
@@ -96,8 +119,9 @@ impl LocalServers {
     fn poll(&mut self) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok(found) => {
+                Ok((found, programs)) => {
                     self.found = found;
+                    self.programs = programs;
                     self.pending = None;
                 }
                 Err(TryRecvError::Disconnected) => self.pending = None,
@@ -969,6 +993,8 @@ pub struct App {
     /// A choice that would send to a server outside this PC, waiting for
     /// the user's yes.
     pending_send: Option<PendingSend>,
+    /// The test of the model the last Use on a found server put in use.
+    use_test: Option<settings::UseTest>,
     /// Scroll offset and visible height of the list, from the last frame.
     list_view: (f32, f32),
     /// The same for the list in the popup.
@@ -1232,6 +1258,7 @@ impl App {
             server_editor: None,
             server_drafts: HashMap::new(),
             pending_send: None,
+            use_test: None,
             list_view: (0.0, 0.0),
             popup_list_view: (0.0, 0.0),
             popup_at: None,
@@ -3694,7 +3721,7 @@ fn write_clipboard(
 fn launcher_gone(toast: &mut Toast, launched: &[(crate::config::Server, crate::llama::Role)]) {
     let commands: Vec<String> = launched
         .iter()
-        .map(|(server, role)| settings::llama_command(server, *role))
+        .map(|(server, role)| settings::llama_command(server, *role, None))
         .collect();
     let commands = commands.join("\n");
     toast.text = t!("toast-launcher-gone");

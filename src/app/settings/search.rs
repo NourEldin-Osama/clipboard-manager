@@ -78,7 +78,7 @@ impl App {
                 d.search_model = models_for(d, true).first().copied();
             }
             if !in_use {
-                self.found_rows(ui, d);
+                self.found_rows(ui, d, true);
             }
             // While it is on: how close its matches must be, then the model
             // in use under Advanced, as most people keep the model they set
@@ -131,6 +131,7 @@ impl App {
                 );
                 if model_in_use {
                     advanced(ui, "search-model", |ui| self.model_menu(ui, d, true));
+                    self.use_test_line(ui, d.search_model);
                 }
             }
             self.send_question(ui, d);
@@ -191,7 +192,10 @@ impl App {
                 ReadEngine::Server if models_for(d, false).is_empty() => {
                     self.no_models(ui, d, &t!("settings-model-none-read"))
                 }
-                ReadEngine::Server => self.model_menu(ui, d, false),
+                ReadEngine::Server => {
+                    self.model_menu(ui, d, false);
+                    self.use_test_line(ui, d.read_model);
+                }
             }
         });
     }
