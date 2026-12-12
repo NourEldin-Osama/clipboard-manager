@@ -257,9 +257,9 @@ mod tests {
 
     /// The sheet in a window too short for all its rows, so that its list
     /// scrolls: nothing a row paints, its words or its key caps, comes
-    /// within the scroll handle's width and 4 points of the list's edge,
-    /// where the handle floats in every language; Arabic words as laid
-    /// out, their letters drawn at most a point further.
+    /// within `space::SMALL` of the scroll handle, which floats at the
+    /// list's edge in every language; Arabic words as laid out, their
+    /// letters drawn at most a point further.
     fn check_sheet_clear_of_the_handle() {
         let ctx = egui::Context::default();
         add_fonts(&ctx);
@@ -342,7 +342,7 @@ mod tests {
             .collect();
         assert_eq!(handles.len(), 1, "rtl {rtl}: {handles:?}");
         let handle = handles[0];
-        let room = handle.width() + space::TINY;
+        let room = handle.width() + space::SMALL;
         // Each part as laid out, a text as its line, and as drawn.
         let rows: Vec<(Rect, Rect)> = shapes
             .iter()

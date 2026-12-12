@@ -113,11 +113,12 @@ pub(super) fn sheet_with(
                 });
             });
             ui.add_space(space::MEDIUM);
-            // The scroll bar's handle floats on the right in every language.
-            // Content that reads from the right moves right by the handle's
-            // room, so its reading start lines up with the title's and the
-            // handle floats in the sheet's margin.
-            let handle_room = super::list::handle_room(ui);
+            // The scroll bar's handle floats on the right in every language,
+            // with a clear gap before it: the handle's width at rest and
+            // `space::SMALL`. Content that reads from the right moves right
+            // by that room, so its reading start lines up with the title's
+            // and the handle floats in the sheet's margin.
+            let handle_room = ui.spacing().scroll.floating_width + space::SMALL;
             let place = ui.available_rect_before_wrap();
             let shift = if content_from_right { handle_room } else { 0.0 };
             let mut list = ui.new_child(

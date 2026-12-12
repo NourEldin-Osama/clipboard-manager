@@ -37,6 +37,7 @@ the notes here before a push that makes a release.
   for screen readers.
 - The keys sheet (F1) looks like the other sheets: what each key does
   stands on the line of its key caps, and the keys start at one edge.
+  Its list keeps a clear gap before the scroll bar, also in Arabic.
 - The note at the corner of the screen has a close button; a right-click
   on it closes it too.
 - Menus, pills, margins and gaps are evened out across the window, the
