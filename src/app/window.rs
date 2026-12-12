@@ -258,7 +258,7 @@ impl App {
         // Opening the window starts at the top: the newest item, or the best
         // match for the search. The next results select it.
         if self.win.opened.swap(false, Ordering::SeqCst) {
-            self.selected = None;
+            self.list.selected = None;
             self.dirty = true;
             self.item_menu = None;
             self.menu_by_key = false;

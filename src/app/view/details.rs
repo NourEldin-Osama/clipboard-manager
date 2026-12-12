@@ -392,7 +392,7 @@ fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
 impl App {
     /// Opens the tag field of an item in the details pane.
     pub(super) fn start_tagging(&mut self, id: u64) {
-        self.selected = Some(id);
+        self.list.selected = Some(id);
         self.tag_input = Some((id, String::new()));
         self.tag_focus = true;
         self.details_open = true;
@@ -590,7 +590,7 @@ impl App {
             self.run(Command::AddTags(it.id, t));
         }
         if let Some(t) = filter {
-            self.tag_filter = Some(t);
+            self.list.tag_filter = Some(t);
             self.dirty = true;
         }
     }
@@ -598,7 +598,12 @@ impl App {
     /// The selected item in full. `closeable` when it is a side pane in Grid or
     /// List view, which gets a back button.
     pub(super) fn details(&mut self, ui: &mut Ui, closeable: bool) {
-        let Some(it) = self.selected.and_then(|id| self.library.get(id)).cloned() else {
+        let Some(it) = self
+            .list
+            .selected
+            .and_then(|id| self.library.get(id))
+            .cloned()
+        else {
             self.empty_details(ui);
             return;
         };

@@ -1029,6 +1029,7 @@ impl App {
         if self.scroll_to_selected && view_h > 0.0 {
             self.scroll_to_selected = false;
             if let Some(i) = self
+                .list
                 .selected
                 .and_then(|id| self.results.iter().position(|h| h.id == id))
             {
@@ -1041,7 +1042,7 @@ impl App {
             }
         }
 
-        let terms = search_words(&self.query);
+        let terms = search_words(&self.list.query);
         let mut actions = Vec::new();
         // A right-click, or Shift+F10 on the selected card, opens a menu.
         let mut open_menu = None;
@@ -1064,10 +1065,10 @@ impl App {
             &self.results,
             &self.thumbs,
             &mut self.loader,
-            self.selected,
+            self.list.selected,
             &mut self.thumb_seen,
             &mut self.programs,
-            &self.marked,
+            &self.list.marked,
         );
         let (code_colors, color_code) = (&mut self.code_colors, self.cfg.code_colors);
         let out = sa.show_viewport(ui, |ui, viewport| {
@@ -1223,7 +1224,7 @@ impl App {
         });
         self.list_view = (out.state.clamped_offset().y, out.inner_rect.height());
         let (offset, view) = self.list_view;
-        self.view_anchor = anchor_among(card_places(), self.selected, offset, view);
+        self.view_anchor = anchor_among(card_places(), self.list.selected, offset, view);
         self.apply_actions(actions);
         self.after_rows(open_menu, false);
         self.item_menu(ui, false);

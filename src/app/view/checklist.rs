@@ -136,7 +136,7 @@ impl App {
     /// The checklist above the rows or cards, `offset` from the left and
     /// `width` wide, as they are, while it is open and nothing is searched.
     pub(super) fn checklist_above(&mut self, ui: &mut Ui, offset: f32, width: f32) {
-        if self.cfg.checklist.closed || !self.query.trim().is_empty() {
+        if self.cfg.checklist.closed || !self.list.query.trim().is_empty() {
             return;
         }
         ui.horizontal(|ui| {

@@ -1094,7 +1094,7 @@ impl App {
         let compact = self.cfg.density == Density::Compact || in_popup;
         let row_h = if compact { 40.0 } else { 58.0 };
         let header_h = 30.0;
-        let searching = !self.query.trim().is_empty();
+        let searching = !self.list.query.trim().is_empty();
         // The details pane is always beside the list in Detail view, so rows
         // there don't need an "open" button; the popup has no details pane.
         let can_open = self.cfg.view != ViewMode::Detail && !in_popup;
@@ -1166,7 +1166,7 @@ impl App {
         } else {
             self.list_view
         };
-        let terms = search_words(&self.query);
+        let terms = search_words(&self.list.query);
         // Until the list has been drawn once, its height is unknown and every
         // row would seem to be below it: the scroll waits for that frame.
         let scrolling = self.scroll_to_selected && view_h > 0.0;
@@ -1178,7 +1178,9 @@ impl App {
         let selected_row = (scrolling || in_popup)
             .then(|| {
                 lines.iter().enumerate().find_map(|(i, l)| match l {
-                    Line::Row(r) if Some(self.results[*r].id) == self.selected => Some((i, *r)),
+                    Line::Row(r) if Some(self.results[*r].id) == self.list.selected => {
+                        Some((i, *r))
+                    }
                     _ => None,
                 })
             })
@@ -1280,10 +1282,10 @@ impl App {
             &self.results,
             &self.thumbs,
             &mut self.loader,
-            self.selected,
+            self.list.selected,
             &mut self.thumb_seen,
             &mut self.programs,
-            &self.marked,
+            &self.list.marked,
         );
         let out = sa.show_viewport(ui, |ui, viewport| {
             ui.set_height(total);
@@ -1503,7 +1505,7 @@ impl App {
         } else {
             self.list_view = view;
             let rows = row_places(&lines, &ys, &self.results, row_h);
-            self.view_anchor = anchor_among(rows, self.selected, view.0, view.1);
+            self.view_anchor = anchor_among(rows, self.list.selected, view.0, view.1);
         }
         self.apply_actions(actions);
         if picked {
@@ -1536,10 +1538,10 @@ impl App {
                         self.checklist(ui);
                     });
                 }
-            } else if !self.query.trim().is_empty() {
+            } else if !self.list.query.trim().is_empty() {
                 icons::glyph(ui, Icon::Search, EMPTY_ICON, weak);
                 ui.add_space(space::SMALL);
-                let none = t!("list-no-matches", query = self.query.trim());
+                let none = t!("list-no-matches", query = self.list.query.trim());
                 ui.label(txt(&none, size::BODY, Some(strong)));
                 ui.add_space(space::TINY);
                 match (&self.backend, self.cfg.search_mode) {
@@ -1567,18 +1569,18 @@ impl App {
                         lbl(ui, &t!("list-try-other-words"), size::BODY, weak);
                     }
                 }
-                if self.filter != Filter::All
+                if self.list.filter != Filter::All
                     && ui
-                        .link(txt(&search_all_instead(self.filter), size::BODY, None))
+                        .link(txt(&search_all_instead(self.list.filter), size::BODY, None))
                         .clicked()
                 {
-                    self.filter = Filter::All;
+                    self.list.filter = Filter::All;
                     self.dirty = true;
                 }
                 self.every_tag_link(ui);
                 self.every_program_link(ui);
             } else {
-                ui.label(txt(&none_yet(self.filter), size::BODY, Some(weak)));
+                ui.label(txt(&none_yet(self.list.filter), size::BODY, Some(weak)));
                 self.every_tag_link(ui);
                 self.every_program_link(ui);
             }
@@ -1587,24 +1589,24 @@ impl App {
 
     /// The link that leaves the tag filter, under an empty list.
     fn every_tag_link(&mut self, ui: &mut Ui) {
-        let Some(tag) = self.tag_filter.clone() else {
+        let Some(tag) = self.list.tag_filter.clone() else {
             return;
         };
         let text = t!("list-search-all-tags", tag = tag);
         if ui.link(txt(&text, size::BODY, None)).clicked() {
-            self.tag_filter = None;
+            self.list.tag_filter = None;
             self.dirty = true;
         }
     }
 
     /// The link that leaves the program filter, under an empty list.
     fn every_program_link(&mut self, ui: &mut Ui) {
-        if !self.program_filter.is_empty()
+        if !self.list.program_filter.is_empty()
             && ui
                 .link(txt(&t!("list-show-all-programs"), size::BODY, None))
                 .clicked()
         {
-            self.program_filter.clear();
+            self.list.program_filter.clear();
             self.dirty = true;
         }
     }

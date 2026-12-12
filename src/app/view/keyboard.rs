@@ -427,7 +427,7 @@ impl App {
         if self
             .tag_input
             .as_ref()
-            .is_some_and(|(id, _)| Some(*id) != self.selected || !pane_shown)
+            .is_some_and(|(id, _)| Some(*id) != self.list.selected || !pane_shown)
         {
             self.tag_input = None;
         }
@@ -481,7 +481,7 @@ impl App {
         // has no text to delete.
         let del = del
             || (!typing
-                && self.query.is_empty()
+                && self.list.query.is_empty()
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)));
         // Ctrl+1 to Ctrl+9 paste one of the first nine items shown.
         let quick = if typing { None } else { quick_paste(ctx) };
@@ -503,7 +503,7 @@ impl App {
         }
         // Shift+F10 opens the selected item's menu, as in other programs.
         let menu = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::F10));
-        if menu && self.selected.is_some() {
+        if menu && self.list.selected.is_some() {
             self.menu_by_key = true;
             self.scroll_to_selected = true;
         }
@@ -568,12 +568,12 @@ impl App {
             // it can't go: on from the end of the text, and both once the
             // selection left the first card. The keys the cards take don't
             // reach the field.
-            let (takes_forward, takes_back) = if self.query.is_empty() {
+            let (takes_forward, takes_back) = if self.list.query.is_empty() {
                 (true, true)
             } else {
                 let focused = ctx.memory(|m| m.focused()) == Some(search_id());
-                let on_first = self.selected == self.results.first().map(|hit| hit.id);
-                let at_end = cursor_at_end(ctx, &self.query);
+                let on_first = self.list.selected == self.results.first().map(|hit| hit.id);
+                let at_end = cursor_at_end(ctx, &self.list.query);
                 cards_take_arrows(focused, on_first, at_end)
             };
             let pressed = |key| if key == Key::ArrowRight { right } else { left };
@@ -621,7 +621,7 @@ impl App {
             if tag {
                 self.group_tag = Some(String::new());
             }
-        } else if let Some(id) = self.selected {
+        } else if let Some(id) = self.list.selected {
             if let Some(paste) = copy {
                 self.run_by_key(Command::Copy(id, paste));
             }
@@ -639,7 +639,7 @@ impl App {
                 self.run_by_key(Command::Open(id));
             }
         }
-        if let Some(id) = self.selected.filter(|_| full_screen) {
+        if let Some(id) = self.list.selected.filter(|_| full_screen) {
             self.view_full_screen(id);
         }
         if esc {
@@ -648,17 +648,17 @@ impl App {
                 self.focus_search.store(true, Ordering::SeqCst);
             } else if self.group_tag.is_some() {
                 self.group_tag = None;
-            } else if !in_popup && !self.marked.is_empty() {
+            } else if !in_popup && !self.list.marked.is_empty() {
                 self.clear_marks();
             } else if self.tag_input.is_some() {
                 self.tag_input = None;
             } else if !in_popup && self.details_open && self.cfg.view != ViewMode::Detail {
                 self.details_open = false;
-            } else if self.query.is_empty() {
+            } else if self.list.query.is_empty() {
                 self.win.hide();
             } else {
-                self.query.clear();
-                self.query_vec = None;
+                self.list.query.clear();
+                self.list.query_vec = None;
                 self.dirty = true;
             }
         }
@@ -668,17 +668,17 @@ impl App {
     /// the selection started to where it lands are selected together;
     /// without, one item is selected again.
     fn step_or_extend(&mut self, shift: bool, step: impl FnOnce(&mut Self)) {
-        let from = self.anchor.or(self.selected);
+        let from = self.list.anchor.or(self.list.selected);
         if !shift {
             self.clear_marks();
         }
         step(self);
-        match (shift, self.selected) {
+        match (shift, self.list.selected) {
             (true, Some(to)) => {
-                self.anchor = from;
+                self.list.anchor = from;
                 self.mark_range(to);
             }
-            _ => self.anchor = self.selected,
+            _ => self.list.anchor = self.list.selected,
         }
     }
 }

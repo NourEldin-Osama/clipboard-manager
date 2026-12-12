@@ -147,7 +147,7 @@ impl App {
                     };
                     // Arabic shows in reading order, with the cursor where
                     // typing goes (`Field`).
-                    let te = Field::singleline(&mut self.query)
+                    let te = Field::singleline(&mut self.list.query)
                         .id(search_id())
                         .frame(Frame::NONE)
                         .hint_text(txt(
@@ -180,7 +180,7 @@ impl App {
                         self.query_changed = Some(Instant::now());
                         self.dirty = true;
                         // New words: the selection goes to their best match.
-                        self.auto_selected = self.selected;
+                        self.list.auto_selected = self.list.selected;
                     }
                     far(ui, |ui| {
                         // Search mode, quiet until needed.
@@ -218,7 +218,7 @@ impl App {
                                 });
                             }
                         });
-                        if !self.query.is_empty()
+                        if !self.list.query.is_empty()
                             && icon_button_ex(
                                 ui,
                                 Icon::Close,
@@ -230,8 +230,8 @@ impl App {
                             )
                             .clicked()
                         {
-                            self.query.clear();
-                            self.query_vec = None;
+                            self.list.query.clear();
+                            self.list.query_vec = None;
                             self.dirty = true;
                         }
                     });
@@ -258,7 +258,7 @@ impl App {
         );
         end.add_space(space::TINY);
         self.sort_menu(&mut end);
-        if !self.query.trim().is_empty() {
+        if !self.list.query.trim().is_empty() {
             let text = t!("top-results", count = self.results.len());
             end.label(txt(&text, size::SMALL, Some(end.visuals().text_color())));
         }
@@ -275,7 +275,7 @@ impl App {
         const DIMMED: f32 = 0.45;
         for f in Filter::ALL {
             let total = self.library.items().iter().filter(|i| f.accepts(i)).count();
-            let selected = self.filter == f;
+            let selected = self.list.filter == f;
             // Empty categories add noise; keep them out unless selected.
             if total == 0 && f != Filter::All && !selected {
                 continue;
@@ -304,7 +304,7 @@ impl App {
             let pill = icons::pill(ui, filter_icon(f), job, accent(), selected);
             ui.set_opacity(opacity);
             if pill.clicked() {
-                self.filter = f;
+                self.list.filter = f;
                 self.dirty = true;
             }
         }
@@ -316,7 +316,7 @@ impl App {
     pub(super) fn sort_menu(&mut self, ui: &mut Ui) {
         let current = self.sort();
         let b = tip(mode_button(ui, &current.label(), false), &t!("top-sort-by"));
-        let searching = !self.query.trim().is_empty();
+        let searching = !self.list.query.trim().is_empty();
         let mut pick = None;
         egui::Popup::menu(&b).show(|ui| {
             ui.set_width(MENU_W);
@@ -349,7 +349,7 @@ impl App {
         }
         ui.add_space(space::SMALL);
         let chosen_icon;
-        let (label, lead) = match self.program_filter.as_slice() {
+        let (label, lead) = match self.list.program_filter.as_slice() {
             [] => (t!("filter-programs-all"), Lead::Icon(Icon::AppGeneric)),
             [key] => {
                 let key = key.clone();
@@ -366,7 +366,7 @@ impl App {
                 Lead::Icon(Icon::AppGeneric),
             ),
         };
-        let chosen = !self.program_filter.is_empty();
+        let chosen = !self.list.program_filter.is_empty();
         let button = lead_mode_button(ui, Some(lead), &label, chosen);
         set_choice_name(&button, &t!("filter-programs"), &label);
         let button = tip(button, &t!("filter-programs-tip"));
@@ -398,7 +398,7 @@ impl App {
                     && check_row(
                         ui,
                         &t!("filter-programs-all"),
-                        self.program_filter.is_empty(),
+                        self.list.program_filter.is_empty(),
                     )
                     .clicked()
                 {
@@ -412,7 +412,7 @@ impl App {
                     .max_height(PROGRAM_LIST_HEIGHT)
                     .show(ui, |ui| {
                         for p in shown {
-                            let picked = self.program_filter.contains(&p.key);
+                            let picked = self.list.program_filter.contains(&p.key);
                             let row = ui
                                 .scope(|ui| {
                                     // A program choosing would show
@@ -431,15 +431,15 @@ impl App {
                     });
             });
         if every {
-            self.program_filter.clear();
+            self.list.program_filter.clear();
             self.dirty = true;
         }
         if let Some(key) = toggled {
-            match self.program_filter.iter().position(|k| *k == key) {
+            match self.list.program_filter.iter().position(|k| *k == key) {
                 Some(at) => {
-                    self.program_filter.remove(at);
+                    self.list.program_filter.remove(at);
                 }
-                None => self.program_filter.push(key),
+                None => self.list.program_filter.push(key),
             }
             self.dirty = true;
         }
@@ -514,7 +514,7 @@ impl App {
         const SHOWN: usize = 6;
         let mut clicked: Option<String> = None;
         let mut delete: Option<String> = None;
-        let active = self.tag_filter.clone();
+        let active = self.list.tag_filter.clone();
         let is_active = |t: &str| active.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(t));
         // The active tag always shows, even when it isn't among the most used.
         let mut shown: Vec<&(String, usize)> = tags.iter().take(SHOWN).collect();
@@ -625,7 +625,7 @@ impl App {
                 });
         }
         if let Some(t) = clicked {
-            self.tag_filter = if is_active(&t) { None } else { Some(t) };
+            self.list.tag_filter = if is_active(&t) { None } else { Some(t) };
             self.dirty = true;
         }
         if let Some(t) = delete {

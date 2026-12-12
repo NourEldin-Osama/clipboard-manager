@@ -184,7 +184,7 @@ impl App {
     /// The details pane shows beside the list or the grid: always in
     /// Detail, and after Open details in the other two.
     fn pane_shown(&self) -> bool {
-        self.cfg.view == ViewMode::Detail || (self.details_open && self.selected.is_some())
+        self.cfg.view == ViewMode::Detail || (self.details_open && self.list.selected.is_some())
     }
 
     /// Shows `view` with the details pane `open` beside it or not, as the
@@ -202,11 +202,11 @@ impl App {
             return;
         }
         // With none selected, the pane shows the first item shown.
-        if self.selected.is_none() {
-            self.selected = self.results.first().map(|hit| hit.id);
+        if self.list.selected.is_none() {
+            self.list.selected = self.results.first().map(|hit| hit.id);
             self.scroll_to_selected = true;
         }
-        self.details_open = self.selected.is_some();
+        self.details_open = self.list.selected.is_some();
     }
 
     /// A file dialog took the keyboard focus away: the search box gets it

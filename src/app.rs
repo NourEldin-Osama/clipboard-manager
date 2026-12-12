@@ -320,23 +320,17 @@ pub struct App {
     /// How reading the text in images went since the reader was chosen.
     read_state: ReadState,
 
-    query: String,
+    /// What the list shows and what is selected in it; the popup has its
+    /// own while it is open (`main_list`).
+    list: ListState,
     query_changed: Option<Instant>,
     query_seq: u64,
-    query_vec: Option<(String, Arc<Embedding>)>,
-    filter: Filter,
     results: Vec<Hit>,
     /// How many results each filter, tag and program would show if chosen;
     /// none until the first search is back.
     filter_counts: Option<search::Counts>,
     /// Weaker matches, folded under their link below the results.
     weaker: Vec<Hit>,
-    /// The item the app selected by itself for the results: until another
-    /// is picked, a better ranking that comes later moves the selection to
-    /// the best match.
-    auto_selected: Option<u64>,
-    /// For which search text the weaker matches are open below their link.
-    weaker_link: WeakerLink,
     /// The history or the query changed: search again.
     dirty: bool,
     searcher: Searcher,
@@ -345,7 +339,6 @@ pub struct App {
     /// The newest search sent, and whether its results are still to come.
     search_seq: u64,
     searching: bool,
-    selected: Option<u64>,
     scroll_to_selected: bool,
     /// The item the list or the grid keeps in its place when the view
     /// changes, and how far its top is below the top of what shows: the
@@ -477,21 +470,10 @@ pub struct App {
     /// `update::WORKING_AFTER` after its window was made. A frame then (the
     /// first one has drawn by then) removes the previous version.
     update_works_at: Option<Instant>,
-    /// Only items carrying this tag are listed.
-    tag_filter: Option<String>,
-    /// Only items copied from these programs are listed, by
-    /// `search::program_key`; all when empty.
-    program_filter: Vec<String>,
     /// The tag being typed in the details pane, for that item.
     tag_input: Option<(u64, String)>,
     /// The open menu of an item.
     item_menu: Option<ItemMenu>,
-    /// Items selected together with the selected one, in the full window:
-    /// Ctrl+click, Shift+click, Shift+arrows or Ctrl+A. Fewer than two
-    /// shown means one item is selected (see `group`).
-    marked: HashSet<u64>,
-    /// Where a Shift range starts.
-    anchor: Option<u64>,
     /// The field for a tag for every item selected together, while open.
     group_tag: Option<String>,
     /// Shift+F10 was pressed: the selected row or card opens its menu the
@@ -626,16 +608,12 @@ impl App {
             ocr_failed: HashSet::new(),
             search_error: None,
             read_state: ReadState::NotYet,
-            query: String::new(),
+            list: ListState::fresh(),
             query_changed: None,
             query_seq: 0,
-            query_vec: None,
-            filter: Filter::All,
             results: Vec::new(),
             filter_counts: None,
             weaker: Vec::new(),
-            auto_selected: None,
-            weaker_link: WeakerLink::default(),
             dirty: true,
             searcher: {
                 let c = ctx.clone();
@@ -647,7 +625,6 @@ impl App {
             },
             search_seq: 0,
             searching: false,
-            selected: None,
             scroll_to_selected: false,
             view_anchor: None,
             place_anchor: false,
@@ -706,12 +683,8 @@ impl App {
             // A little after start, so launching stays quick.
             next_update_check: Instant::now() + Duration::from_secs(10),
             update_works_at: is_update_pending.then(|| Instant::now() + update::WORKING_AFTER),
-            tag_filter: None,
-            program_filter: Vec::new(),
             tag_input: None,
             item_menu: None,
-            marked: HashSet::new(),
-            anchor: None,
             group_tag: None,
             menu_by_key: false,
             keys_sheet: None,
@@ -828,7 +801,7 @@ impl App {
 
     fn set_backend(&mut self, b: EmbedBackend) {
         self.library.clear_embeddings();
-        self.query_vec = None;
+        self.list.query_vec = None;
         // A new choice starts fresh; the worker says if this one fails too.
         self.search_retry = None;
         self.search_error = None;
@@ -926,8 +899,8 @@ impl App {
     fn run(&mut self, command: Command) {
         match command {
             Command::Select(id) => {
-                self.selected = Some(id);
-                self.anchor = Some(id);
+                self.list.selected = Some(id);
+                self.list.anchor = Some(id);
                 self.clear_marks();
             }
             Command::ToggleMark(id) => self.toggle_mark(id),
@@ -936,7 +909,7 @@ impl App {
             Command::DeleteGroup(ids) => self.delete_group(&ids),
             Command::CopyTogether(ids, paste) => self.copy_together(&ids, paste),
             Command::Copy(id, paste) => {
-                self.selected = Some(id);
+                self.list.selected = Some(id);
                 let k = &self.cfg.keys;
                 let keys = match paste {
                     Paste::Yes => &k.paste,
@@ -961,7 +934,7 @@ impl App {
                 }
             }
             Command::Open(id) => {
-                self.selected = Some(id);
+                self.list.selected = Some(id);
                 self.details_open = true;
             }
             Command::AddTags(id, tags) => self.add_tags(id, &tags),
@@ -1659,7 +1632,7 @@ impl App {
                     if self.ready_key() == Some(key.as_str()) {
                         if let Some(e) = embedding {
                             self.library.set_embedding(id, e);
-                            self.research_pending |= !self.query.trim().is_empty();
+                            self.research_pending |= !self.list.query.trim().is_empty();
                         }
                     }
                 }
@@ -1669,7 +1642,7 @@ impl App {
                     embedding,
                 } => {
                     if seq == self.query_seq && self.ready_key() == Some(key.as_str()) {
-                        self.query_vec = Some((self.query.clone(), Arc::new(embedding)));
+                        self.list.query_vec = Some((self.list.query.clone(), Arc::new(embedding)));
                         self.dirty = true;
                     }
                 }
@@ -1709,7 +1682,7 @@ impl App {
                 }
                 Size::Preview => {
                     // A preview for an item the user already moved past is dropped.
-                    if self.selected == Some(l.id) {
+                    if self.list.selected == Some(l.id) {
                         self.preview = Some((l.id, tex));
                     }
                     self.loader.forget(l.id, Size::Preview);
@@ -1831,7 +1804,7 @@ impl App {
         let row = self.results.iter().position(|h| h.id == id);
         self.drop_removed(&[id]);
         if let Some(i) = row {
-            self.selected = self
+            self.list.selected = self
                 .results
                 .get(i.min(self.results.len().saturating_sub(1)))
                 .map(|h| h.id);
@@ -1901,7 +1874,7 @@ impl App {
         };
         self.glide();
         // The first in the list was taken last, so it went back first.
-        self.selected = ids.first().copied();
+        self.list.selected = ids.first().copied();
         self.name_undo_keys();
         self.dirty = true;
     }
@@ -1955,7 +1928,7 @@ impl App {
         self.drop_stale_program_filter();
         self.drop_removed(&ids);
         self.clear_marks();
-        self.selected = self.results.first().map(|h| h.id);
+        self.list.selected = self.results.first().map(|h| h.id);
         let count = removed.len();
         self.keep_for_undo(t!("toast-cleared", count = count), removed);
         self.dirty = true;

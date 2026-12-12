@@ -16,11 +16,11 @@ impl App {
     /// The items selected together, in list order; empty while only one
     /// item is selected.
     pub(crate) fn group(&self) -> Vec<u64> {
-        if self.marked.len() < 2 {
+        if self.list.marked.len() < 2 {
             return Vec::new();
         }
         let shown = self.results.iter().map(|h| h.id);
-        let group: Vec<u64> = shown.filter(|id| self.marked.contains(id)).collect();
+        let group: Vec<u64> = shown.filter(|id| self.list.marked.contains(id)).collect();
         if group.len() < 2 {
             return Vec::new();
         }
@@ -29,38 +29,38 @@ impl App {
 
     /// Back to one item selected.
     pub(super) fn clear_marks(&mut self) {
-        self.marked.clear();
+        self.list.marked.clear();
         self.group_tag = None;
     }
 
     pub(super) fn toggle_mark(&mut self, id: u64) {
-        if self.marked.is_empty() {
-            self.marked.extend(self.selected);
+        if self.list.marked.is_empty() {
+            self.list.marked.extend(self.list.selected);
         }
-        if !self.marked.remove(&id) {
-            self.marked.insert(id);
+        if !self.list.marked.remove(&id) {
+            self.list.marked.insert(id);
         }
-        self.selected = Some(id);
-        self.anchor = Some(id);
+        self.list.selected = Some(id);
+        self.list.anchor = Some(id);
     }
 
     /// Selects every item from where the range starts to `id`, in list order.
     pub(super) fn mark_range(&mut self, id: u64) {
-        let from = self.anchor.or(self.selected).unwrap_or(id);
+        let from = self.list.anchor.or(self.list.selected).unwrap_or(id);
         let place = |x: u64| self.results.iter().position(|h| h.id == x);
         if let (Some(a), Some(b)) = (place(from), place(id)) {
             let range = &self.results[a.min(b)..=a.max(b)];
-            self.marked = range.iter().map(|h| h.id).collect();
+            self.list.marked = range.iter().map(|h| h.id).collect();
         }
-        self.anchor = Some(from);
-        self.selected = Some(id);
+        self.list.anchor = Some(from);
+        self.list.selected = Some(id);
     }
 
     /// Ctrl+A: every item shown.
     pub(super) fn mark_all(&mut self) {
-        self.marked = self.results.iter().map(|h| h.id).collect();
-        if self.selected.is_none() {
-            self.selected = self.results.first().map(|h| h.id);
+        self.list.marked = self.results.iter().map(|h| h.id).collect();
+        if self.list.selected.is_none() {
+            self.list.selected = self.results.first().map(|h| h.id);
         }
     }
 
@@ -119,7 +119,7 @@ impl App {
         // Keep the selection on the row that takes the first one's place.
         if let Some(i) = row {
             let last = self.results.len().saturating_sub(1);
-            self.selected = self.results.get(i.min(last)).map(|h| h.id);
+            self.list.selected = self.results.get(i.min(last)).map(|h| h.id);
         }
         let count = removed.len();
         self.keep_for_undo(t!("toast-deleted-group", count = count), removed);
@@ -172,6 +172,7 @@ impl App {
             return;
         }
         let cur = self
+            .list
             .selected
             .and_then(|id| self.results.iter().position(|h| h.id == id));
         // Going on from the last result shows the weaker matches below it.
@@ -182,7 +183,7 @@ impl App {
             Some(c) => (c as i32 + delta).clamp(0, self.results.len() as i32 - 1) as usize,
             None => 0,
         };
-        self.selected = Some(self.results[next].id);
+        self.list.selected = Some(self.results[next].id);
         self.scroll_to_selected = true;
     }
 
@@ -214,7 +215,7 @@ impl App {
             self.show_weaker();
         }
         if let Some(id) = next {
-            self.selected = Some(id);
+            self.list.selected = Some(id);
             self.scroll_to_selected = true;
         }
     }
@@ -236,14 +237,14 @@ impl App {
             })
             .map(|(id, _)| *id);
         if let Some(id) = next {
-            self.selected = Some(id);
+            self.list.selected = Some(id);
             self.scroll_to_selected = true;
         }
     }
 
     /// Where the selected card was drawn, with cards stacked in columns.
     pub(super) fn selected_place(&self) -> Option<egui::Rect> {
-        let id = self.selected?;
+        let id = self.list.selected?;
         self.grid_places
             .iter()
             .find(|(i, _)| *i == id)

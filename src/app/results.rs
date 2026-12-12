@@ -42,18 +42,32 @@ impl WeakerLink {
 }
 
 /// What a list shows and what is selected in it: the search, the filters
-/// and the selection. The popup starts with a fresh one each time it opens,
-/// while the full window's own waits aside (`App::main_list`).
+/// and the selection (`App::list`). The popup starts with a fresh one each
+/// time it opens, while the full window's own waits aside
+/// (`App::main_list`).
 pub(super) struct ListState {
+    /// The search text, as typed.
     pub(super) query: String,
+    /// The vector the search model gave for a search text, with that text.
     pub(super) query_vec: Option<(String, Arc<Embedding>)>,
     pub(super) filter: Filter,
+    /// Only items carrying this tag are listed.
     pub(super) tag_filter: Option<String>,
+    /// Only items copied from these programs are listed, by
+    /// `search::program_key`; all when empty.
     pub(super) program_filter: Vec<String>,
+    /// For which search text the weaker matches are open below their link.
     pub(super) weaker_link: WeakerLink,
     pub(super) selected: Option<u64>,
+    /// The item the app selected by itself for the results: until another
+    /// is picked, a better ranking that comes later moves the selection to
+    /// the best match.
     pub(super) auto_selected: Option<u64>,
+    /// Items selected together with the selected one, in the full window:
+    /// Ctrl+click, Shift+click, Shift+arrows or Ctrl+A. Fewer than two
+    /// shown means one item is selected (see `App::group`).
     pub(super) marked: HashSet<u64>,
+    /// Where a Shift range starts.
     pub(super) anchor: Option<u64>,
 }
 
@@ -73,6 +87,33 @@ impl ListState {
             anchor: None,
         }
     }
+
+    /// The vector for the search text, once the one that came is for the
+    /// text as it is now.
+    fn vector(&self) -> Option<Arc<Embedding>> {
+        let (text, vector) = self.query_vec.as_ref()?;
+        (*text == self.query).then(|| vector.clone())
+    }
+
+    /// New `results` show: the selection stays on an item still listed.
+    /// When it left the list, or while a search's selection is still the
+    /// app's own, the first result gets it, also when a ranking by meaning
+    /// comes after the one by words. Says whether the selection moved.
+    fn follow_results(&mut self, results: &[Hit]) -> bool {
+        let still_there = self
+            .selected
+            .is_some_and(|id| results.iter().any(|h| h.id == id));
+        let searching = !self.query.trim().is_empty();
+        let untouched = searching && self.selected.is_some() && self.selected == self.auto_selected;
+        if still_there && !untouched {
+            return false;
+        }
+        let best = results.first().map(|h| h.id);
+        let moved = best != self.selected;
+        self.selected = best;
+        self.auto_selected = best;
+        moved
+    }
 }
 
 impl App {
@@ -83,11 +124,11 @@ impl App {
                 self.query_changed = None;
                 if self.ready_key().is_some()
                     && self.cfg.search_mode != SearchMode::Keyword
-                    && !self.query.trim().is_empty()
+                    && !self.list.query.trim().is_empty()
                 {
                     self.query_seq += 1;
                     self.worker
-                        .query(self.query_seq, self.query.trim().to_string());
+                        .query(self.query_seq, self.list.query.trim().to_string());
                 }
             }
         }
@@ -98,24 +139,19 @@ impl App {
         if self.dirty {
             self.dirty = false;
             self.last_search = Instant::now();
-            let vector = self
-                .query_vec
-                .as_ref()
-                .filter(|(q, _)| *q == self.query)
-                .map(|(_, v)| v.clone());
             let query = search::Query {
-                text: self.query.clone(),
-                vector,
+                text: self.list.query.clone(),
+                vector: self.list.vector(),
                 mode: self.cfg.search_mode,
-                filter: self.filter,
-                tag: self.tag_filter.clone(),
-                programs: self.program_filter.clone(),
+                filter: self.list.filter,
+                tag: self.list.tag_filter.clone(),
+                programs: self.list.program_filter.clone(),
                 min_similarity: self.cfg.min_similarity,
                 image_vectors: matches!(self.backend, BackendState::Ready { images: true, .. }),
                 sort: self.sort(),
                 // While searching, the best matches lead even when pinned items
                 // don't match as well.
-                pinned_first: self.cfg.pinned_first && self.query.trim().is_empty(),
+                pinned_first: self.cfg.pinned_first && self.list.query.trim().is_empty(),
             };
             self.search_seq += 1;
             self.searching = true;
@@ -150,28 +186,16 @@ impl App {
         self.filter_counts = Some(counts);
         // Weaker matches wait under their link, unless it was opened for
         // this search text.
-        (self.results, self.weaker) = self.weaker_link.fold(self.query.trim(), hits);
-        let still_there = self
-            .selected
-            .is_some_and(|id| self.results.iter().any(|h| h.id == id));
-        // Until another item is picked, the selection follows the best match,
-        // also when a ranking by meaning comes after the one by words.
-        let searching = !self.query.trim().is_empty();
-        let untouched = searching && self.selected.is_some() && self.selected == self.auto_selected;
-        if !still_there || untouched {
-            let best = self.results.first().map(|h| h.id);
-            if best != self.selected {
-                self.scroll_to_selected = true;
-            }
-            self.selected = best;
-            self.auto_selected = best;
+        (self.results, self.weaker) = self.list.weaker_link.fold(self.list.query.trim(), hits);
+        if self.list.follow_results(&self.results) {
+            self.scroll_to_selected = true;
         }
     }
 
     /// Whether the weaker matches of this search wait folded under their
     /// link.
     pub(super) fn weaker_folded(&self) -> bool {
-        !self.weaker_link.is_open(self.query.trim())
+        !self.list.weaker_link.is_open(self.list.query.trim())
     }
 
     /// Takes removed items out of the list at once, before the next search
@@ -199,7 +223,7 @@ impl App {
     /// The popup has no Sort by: it lists the newest copies first, and a
     /// search's best matches first.
     pub(super) fn sort(&self) -> SortOrder {
-        let searching = !self.query.trim().is_empty();
+        let searching = !self.list.query.trim().is_empty();
         if self.main_list.is_some() {
             return if searching {
                 SortOrder::BestMatch
@@ -218,7 +242,7 @@ impl App {
     }
 
     pub(super) fn set_sort(&mut self, s: SortOrder) {
-        if self.query.trim().is_empty() {
+        if self.list.query.trim().is_empty() {
             self.cfg.sort = s;
         } else {
             self.cfg.search_sort = s;
@@ -228,49 +252,37 @@ impl App {
     }
 
     pub(super) fn drop_stale_tag_filter(&mut self) {
-        if let Some(t) = &self.tag_filter {
+        if let Some(t) = &self.list.tag_filter {
             if !self.library.any_has_tag(t) {
-                self.tag_filter = None;
+                self.list.tag_filter = None;
             }
         }
     }
 
     /// Puts `state` in place of the list's search, filters and selection,
     /// and gives back the ones it replaced.
-    pub(super) fn swap_list_state(&mut self, mut state: ListState) -> ListState {
-        std::mem::swap(&mut self.query, &mut state.query);
-        std::mem::swap(&mut self.query_vec, &mut state.query_vec);
-        std::mem::swap(&mut self.filter, &mut state.filter);
-        std::mem::swap(&mut self.tag_filter, &mut state.tag_filter);
-        std::mem::swap(&mut self.program_filter, &mut state.program_filter);
-        std::mem::swap(&mut self.weaker_link, &mut state.weaker_link);
-        std::mem::swap(&mut self.selected, &mut state.selected);
-        std::mem::swap(&mut self.auto_selected, &mut state.auto_selected);
-        std::mem::swap(&mut self.marked, &mut state.marked);
-        std::mem::swap(&mut self.anchor, &mut state.anchor);
+    pub(super) fn swap_list_state(&mut self, state: ListState) -> ListState {
+        let replaced = std::mem::replace(&mut self.list, state);
         self.group_tag = None;
         // A query vector still on its way belongs to the search replaced.
         self.query_seq += 1;
         // A search put back without its vector asks for it at once.
-        let has_vector = self
-            .query_vec
-            .as_ref()
-            .is_some_and(|(query, _)| *query == self.query);
-        let needs_vector = !self.query.trim().is_empty() && !has_vector;
+        let needs_vector = !self.list.query.trim().is_empty() && self.list.vector().is_none();
         self.query_changed = needs_vector.then(|| Instant::now() - QUERY_DEBOUNCE);
         self.dirty = true;
-        state
+        replaced
     }
 
     /// Leaves out of the program filter the programs no item came from any
     /// more, after a delete: their entries left the menu, so they couldn't
     /// be taken out there.
     pub(super) fn drop_stale_program_filter(&mut self) {
-        let before = self.program_filter.len();
+        let before = self.list.program_filter.len();
         let items = self.library.items();
-        self.program_filter
+        self.list
+            .program_filter
             .retain(|key| items.iter().any(|it| search::program_key(it) == *key));
-        if self.program_filter.len() != before {
+        if self.list.program_filter.len() != before {
             self.dirty = true;
         }
     }
@@ -278,7 +290,7 @@ impl App {
     /// Opens the weaker matches below their link, while the search text
     /// stays the same.
     pub(super) fn show_weaker(&mut self) {
-        self.weaker_link.choose(self.query.trim(), true);
+        self.list.weaker_link.choose(self.list.query.trim(), true);
         self.results.append(&mut self.weaker);
     }
 
@@ -286,16 +298,17 @@ impl App {
     /// text stays the same. A weaker match that was selected gives the
     /// selection to the last strong one, beside the link.
     pub(super) fn hide_weaker(&mut self) {
-        self.weaker_link.choose(self.query.trim(), false);
+        self.list.weaker_link.choose(self.list.query.trim(), false);
         let (strong, weak): (Vec<Hit>, Vec<Hit>) = std::mem::take(&mut self.results)
             .into_iter()
             .partition(|h| !h.weak);
         (self.results, self.weaker) = (strong, weak);
         let hidden = self
+            .list
             .selected
             .is_some_and(|id| self.weaker.iter().any(|h| h.id == id));
         if hidden {
-            self.selected = self.results.last().map(|h| h.id);
+            self.list.selected = self.results.last().map(|h| h.id);
             self.scroll_to_selected = true;
         }
     }
@@ -332,6 +345,77 @@ mod tests {
         assert!(shown.iter().all(|h| !h.weak) && folded.iter().all(|h| h.weak));
         assert_eq!((shown.len(), folded.len()), (2, 14));
         assert!(!link.is_open("total"));
+    }
+
+    /// A list with `query` typed and item `selected` selected by the user.
+    fn list(query: &str, selected: Option<u64>) -> ListState {
+        ListState {
+            query: query.into(),
+            selected,
+            ..ListState::fresh()
+        }
+    }
+
+    /// The ids `ids` as results, the best first.
+    fn results(ids: &[u64]) -> Vec<Hit> {
+        ids.iter()
+            .map(|&id| Hit {
+                id,
+                closeness: None,
+                weak: false,
+                by_meaning: false,
+            })
+            .collect()
+    }
+
+    /// While browsing, a new copy at the top takes nothing from the item
+    /// the user is on.
+    #[test]
+    fn a_new_copy_leaves_the_selection_where_it_is() {
+        let mut browsing = list("", Some(7));
+        assert!(!browsing.follow_results(&results(&[9, 8, 7])));
+        assert_eq!(browsing.selected, Some(7));
+    }
+
+    /// The selected item left the list (deleted, filtered out): the first
+    /// result is selected, and nothing when the list is empty.
+    #[test]
+    fn the_first_result_is_selected_when_the_selected_item_left() {
+        let mut browsing = list("", Some(7));
+        assert!(browsing.follow_results(&results(&[9, 8])));
+        assert_eq!(browsing.selected, Some(9));
+        assert!(browsing.follow_results(&[]));
+        assert_eq!(browsing.selected, None);
+    }
+
+    /// A search selects its best match. The ranking by meaning comes after
+    /// the one by words and may put another item first: the selection goes
+    /// there, until the user picks an item.
+    #[test]
+    fn a_search_s_selection_follows_the_best_match_until_the_user_picks() {
+        let mut searching = list("invoice", None);
+        assert!(searching.follow_results(&results(&[3, 4, 5])));
+        assert_eq!(searching.selected, Some(3));
+        assert!(searching.follow_results(&results(&[5, 3, 4])));
+        assert_eq!(searching.selected, Some(5), "a better ranking came");
+        assert!(!searching.follow_results(&results(&[5, 3, 4])));
+
+        searching.selected = Some(4);
+        assert!(!searching.follow_results(&results(&[3, 5, 4])));
+        assert_eq!(searching.selected, Some(4), "the user's pick stays");
+    }
+
+    /// The vector that came counts only for the search text it was asked
+    /// for: more typing since then searches by words until the new one comes.
+    #[test]
+    fn a_vector_counts_only_for_its_own_search_text() {
+        let vector = Arc::new(Embedding::Dense(vec![1.0]));
+        let mut searching = list("invoice", None);
+        assert!(searching.vector().is_none());
+        searching.query_vec = Some(("invoice".into(), vector));
+        assert!(searching.vector().is_some());
+        searching.query.push('s');
+        assert!(searching.vector().is_none());
     }
 
     #[test]
