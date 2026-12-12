@@ -398,14 +398,6 @@ details-no-text = لا نص فيها
 details-reading-text = جارٍ قراءة النص…
 details-read-failed = تعذرت قراءة النص
 details-read-again = حاول مجددًا
-details-files-count =
-    { $count ->
-        [one] عنصر واحد
-        [two] عنصران
-        [few] { $count } عناصر
-        [many] { $count } عنصرًا
-       *[other] { $count } عنصر
-    }
 details-image-missing = ملف الصورة مفقود.
 details-text-in-image = النص في الصورة
 details-copy-text = نسخ النص

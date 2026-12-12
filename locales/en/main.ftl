@@ -349,11 +349,6 @@ details-no-text = no text found
 details-reading-text = reading text…
 details-read-failed = couldn't read the text
 details-read-again = Try again
-details-files-count =
-    { $count ->
-        [one] 1 item
-       *[other] { $count } items
-    }
 details-image-missing = The image file is missing.
 details-text-in-image = TEXT IN IMAGE
 details-copy-text = Copy text

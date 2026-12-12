@@ -892,7 +892,7 @@ impl App {
                 }
             }
             Kind::Link => parts.push(domain(&it.text).to_string()),
-            Kind::Files => parts.push(t!("details-files-count", count = it.text.lines().count())),
+            Kind::Files => parts.push(t!("item-files-count", count = it.text.lines().count())),
         }
         if let Some(src) = &it.source {
             parts.push(src.display().to_string());
