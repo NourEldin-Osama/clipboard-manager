@@ -680,6 +680,9 @@ pub struct Config {
     /// Servers outside this PC that the user agreed to send the history to,
     /// so applying one of them asks only once.
     pub allowed_servers: Vec<String>,
+    /// The model programs on this PC the user turned off: the app doesn't
+    /// look for their servers by itself (D114).
+    pub programs_off: Vec<ServerKind>,
     /// Copies that aren't recorded (see `rules`).
     pub rules: Vec<crate::rules::Rule>,
     /// The version that ran last: the first start of a newer one says what
@@ -752,6 +755,7 @@ impl Default for Config {
             rolled_back_update: String::new(),
             servers: Vec::new(),
             allowed_servers: Vec::new(),
+            programs_off: Vec::new(),
             rules: Vec::new(),
             last_version: String::new(),
             checklist: Checklist::default(),
@@ -774,6 +778,21 @@ impl Config {
             checklist: self.checklist.clone(),
             launcher_moved: self.launcher_moved,
             ..Config::default()
+        }
+    }
+
+    /// Whether the app looks by itself for a server of the program `kind`
+    /// on this PC (D114).
+    pub fn looks_for(&self, kind: ServerKind) -> bool {
+        !self.programs_off.contains(&kind)
+    }
+
+    /// Turns looking for a server of the program `kind` on this PC on or
+    /// off. A saved server of that program stays as it is.
+    pub fn set_looking_for(&mut self, kind: ServerKind, on: bool) {
+        self.programs_off.retain(|off| *off != kind);
+        if !on {
+            self.programs_off.push(kind);
         }
     }
 
@@ -1138,6 +1157,28 @@ mod tests {
         server.name = "Other".into();
         server.base_url = "http://127.0.0.1:8080/v1".into();
         server
+    }
+
+    /// The app looks for every model program until the user turns one off;
+    /// turning it on again looks for it again. Settings saved by an older
+    /// version have no such list and look for all of them.
+    #[test]
+    fn a_program_turned_off_is_not_looked_for_until_turned_on() {
+        let mut config: Config = serde_json::from_str("{}").expect("empty settings");
+        assert!(config.looks_for(ServerKind::LlamaCpp));
+
+        config.set_looking_for(ServerKind::LlamaCpp, false);
+        config.set_looking_for(ServerKind::LlamaCpp, false);
+        assert_eq!(config.programs_off, [ServerKind::LlamaCpp]);
+        assert!(!config.looks_for(ServerKind::LlamaCpp));
+        assert!(config.looks_for(ServerKind::Ollama));
+
+        let saved = serde_json::to_string(&config).expect("settings as text");
+        let read: Config = serde_json::from_str(&saved).expect("the saved settings");
+        assert!(!read.looks_for(ServerKind::LlamaCpp));
+
+        config.set_looking_for(ServerKind::LlamaCpp, true);
+        assert!(config.programs_off.is_empty());
     }
 
     #[test]

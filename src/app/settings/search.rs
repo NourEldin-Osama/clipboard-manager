@@ -87,7 +87,7 @@ impl App {
         // Without a search model in use, the ones found on this PC come first.
         let in_use =
             d.search_engine == SearchEngine::Server && d.is_model_for(d.search_model, true);
-        self.local_servers.look(ui.ctx());
+        self.local_servers.look(ui.ctx(), &d.programs_off);
         let failing = state.0 == RED;
         // The model programs show in one section only: search's first.
         let mut programs_shown = false;

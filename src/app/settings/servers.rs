@@ -947,10 +947,25 @@ fn test_result(ui: &mut Ui, result: &Result<Tested, String>) {
 /// waits for it to start (D113).
 const PROGRAM_WAIT: Duration = Duration::from_secs(2);
 
-/// A model server found running on this PC: its logo, that it runs, and
-/// its address at the far end.
-fn running_heading(ui: &mut Ui, server: &LocalServer) {
+/// The switch that turns looking for the program `kind` on this PC on or
+/// off (D114), named for screen readers and in its tip. Whether it was
+/// switched.
+fn look_switch(ui: &mut Ui, kind: ServerKind, on: &mut bool) -> bool {
+    let name = t!(
+        "settings-program-look",
+        server = super::bidi::isolate(kind.name())
+    );
+    let switch = toggle(ui, on);
+    set_name(&switch, &name);
+    tip(switch, &name).changed()
+}
+
+/// A model server found running on this PC: its logo, that it runs, and at
+/// the far end the switch that stops looking for it and its address.
+/// Whether the switch was turned off.
+fn running_heading(ui: &mut Ui, server: &LocalServer) -> bool {
     let v = ui.visuals().clone();
+    let mut looks = true;
     row(ui, |ui| {
         icons::logo(ui, server.kind, 20.0, v.strong_text_color());
         let running = t!(
@@ -959,10 +974,29 @@ fn running_heading(ui: &mut Ui, server: &LocalServer) {
         );
         title_lbl(ui, &running, size::BODY, v.strong_text_color());
         far(ui, |ui| {
+            look_switch(ui, server.kind, &mut looks);
             let host = crate::net::host(&server.base_url);
             lbl(ui, host, size::SMALL, v.weak_text_color());
         });
     });
+    !looks
+}
+
+/// A model program the user turned off: its logo and name, that the app
+/// doesn't look for its server, and the switch that turns it on again.
+/// Whether it was turned on.
+fn off_row(ui: &mut Ui, kind: ServerKind) -> bool {
+    let weak = ui.visuals().weak_text_color();
+    let mut looks = false;
+    row(ui, |ui| {
+        ui.set_min_height(30.0);
+        icons::logo(ui, kind, 20.0, weak);
+        ui.add_space(space::TINY);
+        lbl(ui, kind.name(), size::BODY, ui.visuals().text_color());
+        lbl(ui, &t!("settings-program-off-note"), size::SMALL, weak);
+        far(ui, |ui| look_switch(ui, kind, &mut looks));
+    });
+    looks
 }
 
 /// The `models` a found server lists for searching, or for reading when
@@ -1019,6 +1053,7 @@ fn installed_card(
     kind: ServerKind,
     program: &crate::embed::programs::Program,
     role: crate::llama::Role,
+    looks: &mut bool,
 ) -> Option<String> {
     let strong = ui.visuals().strong_text_color();
     let weak = ui.visuals().weak_text_color();
@@ -1026,19 +1061,26 @@ fn installed_card(
     let port = crate::embed::local::local_address(kind)
         .map(|address| crate::llama::port_of(&address))
         .unwrap_or(crate::llama::USUAL_PORT);
-    super::view::row_wrapped(ui, |ui| {
-        ui.set_min_height(30.0);
-        icons::logo(ui, kind, 20.0, strong);
-        let installed = t!("settings-program-installed", server = name.as_str());
-        title_lbl(ui, &installed, size::BODY, strong);
-        // In the color of the gray words beside it.
-        super::view::slow_spinner(ui, 12.0, Some(weak));
-        lbl(
-            ui,
-            &t!("settings-program-waiting", port = port),
-            size::SMALL,
-            weak,
-        );
+    row_of(ui, 30.0, |ui| {
+        far(ui, |ui| {
+            look_switch(ui, kind, looks);
+            // The words take the rest of the line and wrap in it.
+            let rest = Vec2::new(ui.available_width(), 30.0);
+            let wrapped = super::view::row_layout().with_main_wrap(true);
+            ui.allocate_ui_with_layout(rest, wrapped, |ui| {
+                icons::logo(ui, kind, 20.0, strong);
+                let installed = t!("settings-program-installed", server = name.as_str());
+                title_lbl(ui, &installed, size::BODY, strong);
+                // In the color of the gray words beside it.
+                super::view::slow_spinner(ui, 12.0, Some(weak));
+                lbl(
+                    ui,
+                    &t!("settings-program-waiting", port = port),
+                    size::SMALL,
+                    weak,
+                );
+            });
+        });
     });
     let command = match kind {
         ServerKind::LlamaCpp => {
@@ -1069,6 +1111,8 @@ enum Stands {
     Running(LocalServer),
     Installed(crate::embed::programs::Program),
     Missing,
+    /// The user turned it off: the app doesn't look for its server (D114).
+    Off,
 }
 
 impl App {
@@ -1139,7 +1183,7 @@ impl App {
             self.server_editor_page(ui, d);
             return;
         }
-        self.local_servers.look(ui.ctx());
+        self.local_servers.look(ui.ctx(), &d.programs_off);
         self.programs_section(ui, d);
         self.servers_section(ui, d);
     }
@@ -1220,9 +1264,12 @@ impl App {
             .filter(|f| f.models.iter().any(fits))
             .collect();
         let mut used = None;
+        let mut turned_off = None;
         for server in &found {
             card_row(ui, false, |ui| {
-                running_heading(ui, server);
+                if running_heading(ui, server) {
+                    turned_off = Some(server.kind);
+                }
                 let models: Vec<&String> = server.models.iter().filter(|id| fits(id)).collect();
                 if let Some(model) = found_model_rows(ui, &models, search) {
                     used = Some((server.clone(), model));
@@ -1232,13 +1279,25 @@ impl App {
         if let Some((server, model)) = used {
             self.use_found_model(d, (&server, &model), search, ui.ctx());
         }
+        if let Some(kind) = turned_off {
+            self.look_for_program(d, kind, false);
+        }
+    }
+
+    /// Turns looking for the program `kind` on this PC on or off (D114):
+    /// off, its server found by itself leaves the screens at once; on, the
+    /// app looks for it in the next frame.
+    fn look_for_program(&mut self, d: &mut Config, kind: ServerKind, on: bool) {
+        d.set_looking_for(kind, on);
+        self.local_servers.switched(kind);
     }
 
     /// Settings, Servers: the model programs on this PC that aren't saved
     /// yet, each as it stands (D113): running, with its models to use and
     /// Add, which opens the editor filled in with it; installed, with the
     /// command that starts it, while the app asks its port every 2 seconds;
-    /// or not installed, with where to get it, in a closed row.
+    /// turned off, in one line with the switch that turns it on again
+    /// (D114); or not installed, with where to get it, in a closed row.
     fn programs_section(&mut self, ui: &mut Ui, d: &mut Config) {
         let cards = self.program_stands(d, None);
         if cards.is_empty() {
@@ -1276,7 +1335,8 @@ impl App {
 
     /// The model programs on this PC that aren't saved yet, as each stands.
     /// For a `job`, searching when true, a running one with a model for it
-    /// is left out, as `found_rows` shows it.
+    /// is left out, as `found_rows` shows it, and so is one the user
+    /// turned off: it waits on the Servers page only.
     fn program_stands(&self, d: &Config, job: Option<bool>) -> Vec<(ServerKind, Stands)> {
         let unsaved = self.unsaved_local(d);
         let fits = |id: &String| match job {
@@ -1287,16 +1347,19 @@ impl App {
         crate::embed::programs::KINDS
             .iter()
             .filter_map(|&kind| {
+                let saved = d
+                    .servers
+                    .iter()
+                    .any(|s| s.kind == kind && crate::net::is_on_this_pc(&s.base_url));
+                if !d.looks_for(kind) {
+                    return (job.is_none() && !saved).then_some((kind, Stands::Off));
+                }
                 if let Some(found) = unsaved.iter().find(|f| f.kind == kind) {
                     let shown_above = found.models.iter().any(fits);
                     return (!shown_above).then(|| (kind, Stands::Running(found.clone())));
                 }
                 // A saved one has its own row below.
                 let running = self.local_servers.found.iter().any(|f| f.kind == kind);
-                let saved = d
-                    .servers
-                    .iter()
-                    .any(|s| s.kind == kind && crate::net::is_on_this_pc(&s.base_url));
                 if running || saved {
                     return None;
                 }
@@ -1324,12 +1387,16 @@ impl App {
         let mut used = None;
         let mut copy = None;
         let mut waiting = false;
+        // The program whose switch was clicked, and what it is now.
+        let mut switched = None;
         let strong = ui.visuals().strong_text_color();
         let weak = ui.visuals().weak_text_color();
         for (kind, stands) in cards {
             match stands {
                 Stands::Running(server) => card_row(ui, false, |ui| {
-                    running_heading(ui, server);
+                    if running_heading(ui, server) {
+                        switched = Some((*kind, false));
+                    }
                     let models: Vec<&String> = server
                         .models
                         .iter()
@@ -1366,12 +1433,23 @@ impl App {
                 Stands::Installed(program) => {
                     waiting = true;
                     card_row(ui, false, |ui| {
-                        if let Some(command) = installed_card(ui, *kind, program, role) {
+                        let mut looks = true;
+                        if let Some(command) = installed_card(ui, *kind, program, role, &mut looks)
+                        {
                             copy = Some(command);
+                        }
+                        if !looks {
+                            switched = Some((*kind, false));
                         }
                     });
                 }
-                Stands::Missing => {}
+                Stands::Missing | Stands::Off => {}
+            }
+        }
+        // The ones turned off wait in a line each, after the ones in use.
+        for (kind, stands) in cards {
+            if matches!(stands, Stands::Off) && card_row(ui, false, |ui| off_row(ui, *kind)) {
+                switched = Some((*kind, true));
             }
         }
         let missing: Vec<ServerKind> = cards
@@ -1415,8 +1493,12 @@ impl App {
                 },
             );
         }
+        if let Some((kind, on)) = switched {
+            self.look_for_program(d, kind, on);
+        }
         if waiting {
-            self.local_servers.look_every(ui.ctx(), PROGRAM_WAIT);
+            self.local_servers
+                .look_every(ui.ctx(), PROGRAM_WAIT, &d.programs_off);
         }
         if let Some(text) = copy {
             self.run(Command::CopyText(text));
@@ -1846,7 +1928,7 @@ impl App {
         let ctx = ui.ctx().clone();
         // Where llama-server is on this PC, for its command.
         if editor.server.kind == ServerKind::LlamaCpp {
-            self.local_servers.look(&ctx);
+            self.local_servers.look(&ctx, &d.programs_off);
         }
         let llama_found = self
             .local_servers

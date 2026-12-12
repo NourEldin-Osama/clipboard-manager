@@ -24,14 +24,24 @@ pub(super) struct LocalServers {
 impl LocalServers {
     const AGAIN: Duration = Duration::from_secs(30);
 
-    /// Looks for them, unless that is running or was done just now.
-    pub(super) fn look(&mut self, ctx: &egui::Context) {
-        self.look_every(ctx, Self::AGAIN);
+    /// Looks for them, unless that is running or was done just now. The
+    /// programs turned `off` are left alone (D114).
+    pub(super) fn look(&mut self, ctx: &egui::Context, off: &[ServerKind]) {
+        self.look_every(ctx, Self::AGAIN, off);
+    }
+
+    /// The user turned looking for the program `kind` on or off: what was
+    /// found of it goes, an answer still on its way is dropped, as it was
+    /// asked the old way, and the next look starts at once.
+    pub(super) fn switched(&mut self, kind: ServerKind) {
+        self.found.retain(|found| found.kind != kind);
+        self.pending = None;
+        self.asked = None;
     }
 
     /// Looks for them unless that is running or was done less than `every`
     /// ago, and draws again then, to look again.
-    pub(super) fn look_every(&mut self, ctx: &egui::Context, every: Duration) {
+    pub(super) fn look_every(&mut self, ctx: &egui::Context, every: Duration, off: &[ServerKind]) {
         // The thread wakes the window when it is done.
         if self.pending.is_some() {
             return;
@@ -42,10 +52,11 @@ impl LocalServers {
         }
         let (tx, rx) = channel();
         let wake = ctx.clone();
+        let off = off.to_vec();
         let started = std::thread::Builder::new()
             .name("local-servers".into())
             .spawn(move || {
-                let servers = crate::embed::local::find();
+                let servers = crate::embed::local::find(&off);
                 let places = crate::embed::programs::Places::from_env();
                 let programs = crate::embed::programs::find(&places);
                 let _ = tx.send((servers, programs));
@@ -246,5 +257,38 @@ impl ModelList {
             self.typed = None;
             self.fetch(url, api_key, kind, ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::embed::local::LocalServer;
+
+    fn running(kind: ServerKind) -> LocalServer {
+        LocalServer {
+            kind,
+            base_url: kind.address().to_string(),
+            models: vec!["a-model".into()],
+            needs_key: false,
+        }
+    }
+
+    /// Turning a program off takes its running server out of what was found
+    /// at once, and an answer asked before the switch never shows it again:
+    /// the next frame looks anew.
+    #[test]
+    fn a_switched_program_s_server_goes_at_once() {
+        let (_sender, answer_on_its_way) = channel();
+        let mut local = LocalServers {
+            found: vec![running(ServerKind::LlamaCpp), running(ServerKind::Ollama)],
+            programs: Vec::new(),
+            asked: Some(Instant::now()),
+            pending: Some(answer_on_its_way),
+        };
+        local.switched(ServerKind::LlamaCpp);
+        let left: Vec<ServerKind> = local.found.iter().map(|found| found.kind).collect();
+        assert_eq!(left, [ServerKind::Ollama]);
+        assert!(local.pending.is_none() && local.asked.is_none());
     }
 }
