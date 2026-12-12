@@ -1127,10 +1127,11 @@ pub(super) fn command_box(ui: &mut Ui, command: &str) -> bool {
                 let line = ui.fonts_mut(|f| f.row_height(&font));
                 let button = Vec2::splat(24.0);
                 let room = (ui.available_width() - button.x - space::SMALL).max(0.0);
+                let shown = flags_with_values(command);
                 ui.allocate_ui_with_layout(
                     Vec2::new(room, line),
                     row_layout().with_cross_align(egui::Align::Min),
-                    |ui| super::bidi::paragraph(ui, command, font.clone(), color),
+                    |ui| super::bidi::paragraph(ui, &shown, font.clone(), color),
                 );
                 copy = icons::icon_button_ex(
                     ui,
@@ -1145,6 +1146,32 @@ pub(super) fn command_box(ui: &mut Ui, command: &str) -> bool {
             });
         });
     copy
+}
+
+/// `command` as `command_box` shows it: each flag joined to its value by a
+/// space that doesn't break, so a line never ends between `-hf` and the
+/// model's name. Quoted values keep their own spaces.
+fn flags_with_values(command: &str) -> String {
+    const JOINED: char = '\u{a0}';
+    let mut shown = String::with_capacity(command.len());
+    let mut word_start = 0;
+    let mut in_quotes = false;
+    for (index, letter) in command.char_indices() {
+        if letter == '"' {
+            in_quotes = !in_quotes;
+        }
+        if letter != ' ' || in_quotes {
+            shown.push(letter);
+            continue;
+        }
+        let word = &command[word_start..index];
+        let next = &command[index + 1..];
+        let is_flag = word.starts_with('-');
+        let has_value = !next.is_empty() && !next.starts_with('-') && !next.starts_with(' ');
+        shown.push(if is_flag && has_value { JOINED } else { ' ' });
+        word_start = index + 1;
+    }
+    shown
 }
 
 pub(super) fn path_field(ui: &mut Ui, p: &mut PathBuf, ext: &[&str]) {
@@ -1196,6 +1223,45 @@ mod tests {
             .expect("a switch");
         assert_eq!(switch.label(), Some("Read text in images"));
         assert_eq!(switch.toggled(), Some(egui::accesskit::Toggled::True));
+    }
+
+    #[test]
+    fn a_command_keeps_each_flag_with_its_value() {
+        let command = r#""C:\Program Files\llama\llama-server.exe" -hf ggml-org/model:Q8_0 --embedding --pooling mean --port 8080"#;
+        let shown = flags_with_values(command);
+        assert_eq!(
+            shown,
+            "\"C:\\Program Files\\llama\\llama-server.exe\" -hf\u{a0}ggml-org/model:Q8_0 \
+             --embedding --pooling\u{a0}mean --port\u{a0}8080"
+        );
+        // Only the spaces change.
+        assert_eq!(shown.replace('\u{a0}', " "), command);
+        // Laid out in a narrow box, no line ends on a flag that has a value.
+        let ctx = window();
+        let mut lines = Vec::new();
+        frame(&ctx, egui::RawInput::default(), |ui| {
+            let font = FontId::monospace(size::SMALL);
+            let color = Color32::BLACK;
+            for width in [120.0, 200.0, 260.0] {
+                lines.extend(super::super::bidi::lines(
+                    ui,
+                    &shown,
+                    &[],
+                    font.clone(),
+                    color,
+                    Color32::TRANSPARENT,
+                    width,
+                    usize::MAX,
+                    None,
+                ));
+            }
+        });
+        for (galley, _) in &lines {
+            let line = galley.text().trim_end();
+            for flag in ["-hf", "--pooling", "--port"] {
+                assert!(!line.ends_with(flag), "{line:?} in {lines:?}");
+            }
+        }
     }
 
     /// Runs the test `name` of this module again with Arabic on.

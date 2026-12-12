@@ -1070,7 +1070,8 @@ fn installed_card(
         icons::logo(ui, kind, 20.0, strong);
         let installed = t!("settings-program-installed", server = name.as_str());
         title_lbl(ui, &installed, size::BODY, strong);
-        super::view::slow_spinner(ui, 12.0, None);
+        // In the color of the gray words beside it.
+        super::view::slow_spinner(ui, 12.0, Some(weak));
         lbl(
             ui,
             &t!("settings-program-waiting", port = port),
@@ -1229,8 +1230,8 @@ impl App {
         if used.test.running.is_some() {
             card_row(ui, false, |ui| {
                 row(ui, |ui| {
-                    super::view::slow_spinner(ui, 12.0, None);
                     let weak = ui.visuals().weak_text_color();
+                    super::view::slow_spinner(ui, 12.0, Some(weak));
                     lbl(ui, &t!("settings-model-testing"), size::SMALL, weak);
                 });
             });
