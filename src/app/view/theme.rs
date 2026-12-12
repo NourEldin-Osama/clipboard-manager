@@ -792,6 +792,15 @@ mod tests {
             for n in raw_numbers_in_arguments(code, ".corner_radius(") {
                 found.push(format!("{}:{}: {}", path.display(), n, lines[n - 1].trim()));
             }
+            // Margins and the gaps between items; no room at all is no size.
+            for call in ["Margin::same(", "Margin::symmetric(", "Margin {"] {
+                for n in sizes_in_arguments(code, call) {
+                    found.push(format!("{}:{}: {}", path.display(), n, lines[n - 1].trim()));
+                }
+            }
+            for n in sizes_set_to(code, "item_spacing") {
+                found.push(format!("{}:{}: {}", path.display(), n, lines[n - 1].trim()));
+            }
         }
         assert!(
             found.is_empty(),
@@ -862,6 +871,93 @@ mod tests {
             }
         }
         found
+    }
+
+    /// Where the arguments of the call that starts at `rest` end: at its
+    /// closing bracket.
+    fn arguments_end(rest: &str) -> usize {
+        let mut depth = 0;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth == 0 => return i,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        rest.len()
+    }
+
+    /// Whether `text` has a plain number other than zero, as `6.0` in
+    /// `Vec2::new(6.0, 0.0)`. Digits inside a name, as in `i8`, or after a
+    /// dot, as in `pair.0`, don't count.
+    fn has_size(text: &str) -> bool {
+        let mut previous = ' ';
+        let mut number = String::new();
+        let mut numbers = Vec::new();
+        for c in text.chars() {
+            let in_name = previous.is_alphanumeric() || previous == '_' || previous == '.';
+            let goes_on = !number.is_empty() && (c.is_ascii_digit() || c == '.');
+            if goes_on || (c.is_ascii_digit() && !in_name) {
+                number.push(c);
+            } else if !number.is_empty() {
+                numbers.push(std::mem::take(&mut number));
+            }
+            previous = c;
+        }
+        numbers.push(number);
+        numbers
+            .iter()
+            .any(|n| n.chars().any(|c| c.is_ascii_digit() && c != '0'))
+    }
+
+    /// The lines (counted from 1) of the calls to `call` in `code` with a
+    /// plain number other than zero in their arguments, as in
+    /// `Margin::symmetric(12, 0)` or `Margin { left: 8, .. }`.
+    fn sizes_in_arguments(code: &str, call: &str) -> Vec<usize> {
+        code.match_indices(call)
+            .filter(|(at, _)| {
+                let rest = &code[at + call.len()..];
+                has_size(&rest[..arguments_end(rest)])
+            })
+            .map(|(at, _)| code[..at].matches('\n').count() + 1)
+            .collect()
+    }
+
+    /// The lines (counted from 1) where `field` is set to a plain number
+    /// other than zero, as in `item_spacing.y = 2.0;`; reading it, as in
+    /// `let gap = item_spacing.x;`, doesn't count.
+    fn sizes_set_to(code: &str, field: &str) -> Vec<usize> {
+        code.match_indices(field)
+            .filter(|(at, _)| {
+                let rest = &code[at + field.len()..];
+                let statement = &rest[..rest.find(';').unwrap_or(rest.len())];
+                statement
+                    .split_once(" = ")
+                    .is_some_and(|(_, value)| has_size(value))
+            })
+            .map(|(at, _)| code[..at].matches('\n').count() + 1)
+            .collect()
+    }
+
+    #[test]
+    fn a_raw_margin_or_gap_is_found() {
+        let code = "f.inner_margin(Margin::same(space::HUGE as i8));\n\
+                    f.inner_margin(Margin::symmetric(12, 0));\n\
+                    f.inner_margin(Margin {\n    left: space::SMALL as i8,\n    right: 4,\n    ..Default::default()\n});\n\
+                    f.inner_margin(Margin::symmetric(side, 0));";
+        assert_eq!(
+            sizes_in_arguments(code, "Margin::same("),
+            Vec::<usize>::new()
+        );
+        assert_eq!(sizes_in_arguments(code, "Margin::symmetric("), [2]);
+        assert_eq!(sizes_in_arguments(code, "Margin {"), [3]);
+        let code = "ui.spacing_mut().item_spacing.y = 0.0;\n\
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);\n\
+                    let gap = ui.spacing().item_spacing.x;\n\
+                    ui.spacing_mut().item_spacing.x = space::SMALL;\n\
+                    ui.spacing_mut().item_spacing.y = 2.0;";
+        assert_eq!(sizes_set_to(code, "item_spacing"), [2, 5]);
     }
 
     #[test]
