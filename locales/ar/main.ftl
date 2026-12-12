@@ -331,6 +331,7 @@ viewer-previous = الصورة السابقة
 viewer-next = الصورة التالية
 viewer-close = إغلاق ملء الشاشة
 viewer-image-missing = ملف الصورة مفقود.
+viewer-count = { $at } من { $count }
 checklist-title = ابدأ من هنا
 checklist-copy = انسخ أي شيء في أي برنامج
 checklist-paste = اضغط { $keys } في برنامج آخر، ثم الصق عنصرًا

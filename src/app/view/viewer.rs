@@ -20,6 +20,9 @@ const CLOSE_BUTTON: f32 = 40.0;
 /// Between those buttons and the screen's edges.
 const EDGE_ROOM: f32 = space::LARGE;
 
+/// The room around the count of pictures ("3 of 12") inside its backing.
+const COUNT_PADDING: Vec2 = Vec2::new(space::MEDIUM, space::SMALL);
+
 /// A picture shown full screen.
 pub(crate) struct Viewer {
     id: u64,
@@ -151,6 +154,22 @@ fn neighbour_picture(
             .map(|hit| hit.id)
             .find(|&id| is_picture(id))
     }
+}
+
+/// Where `current` is among the pictures of the items `shown`, from 1, and
+/// how many pictures they hold: "3 of 12". None when it isn't shown.
+fn place_among_pictures(
+    shown: &[Hit],
+    current: u64,
+    is_picture: impl Fn(u64) -> bool,
+) -> Option<(usize, usize)> {
+    let pictures: Vec<u64> = shown
+        .iter()
+        .map(|hit| hit.id)
+        .filter(|&id| is_picture(id))
+        .collect();
+    let at = pictures.iter().position(|&id| id == current)?;
+    Some((at + 1, pictures.len()))
 }
 
 /// Whether an arrow key, the right one or else the left, goes to the next
@@ -316,8 +335,14 @@ impl App {
     }
 
     /// The viewer's keys: the arrows go to another picture, Esc and F11
-    /// close it. No key reaches the list behind it.
+    /// close it, and the keys to paste, copy and delete act on the picture
+    /// shown. No key reaches the list behind it.
     pub(super) fn viewer_keys(&mut self, ctx: &egui::Context) {
+        let keys = self.cfg.keys.clone();
+        let [paste, copy, delete] =
+            shortcut::pressed_each(ctx, [&keys.paste, &keys.copy_only, &keys.delete]);
+        // Delete on its own too, as in the list while the search is empty.
+        let delete = delete || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete));
         let (close, left, right) = ctx.input_mut(|i| {
             let close = i.consume_key(egui::Modifiers::NONE, Key::Escape)
                 || i.consume_key(egui::Modifiers::NONE, Key::F11);
@@ -337,10 +362,40 @@ impl App {
             });
             (close, left, right)
         });
-        if close {
+        let shown = self.viewer.as_ref().map(|viewer| viewer.id);
+        if let Some(id) = shown.filter(|_| paste || copy || delete) {
+            self.act_on_viewed(id, paste, copy, delete);
+        } else if close {
             self.close_viewer();
         } else if left != right {
             self.step_picture(goes_forward(right, i18n::rtl()));
+        }
+    }
+
+    /// Pastes, copies or deletes picture `id`, shown full screen. Pasting
+    /// into a program ends full screen as the window hides; a delete goes
+    /// on to the next picture, or the one before, or ends full screen when
+    /// it was the last.
+    fn act_on_viewed(&mut self, id: u64, paste: bool, copy: bool, delete: bool) {
+        if paste {
+            if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+                self.close_viewer();
+            }
+            self.run_by_key(Command::Copy(id, Paste::Yes));
+        } else if copy {
+            self.run_by_key(Command::Copy(id, Paste::No));
+        } else if delete {
+            let is_picture = |other| self.is_picture(other);
+            let next = neighbour_picture(&self.results, id, true, is_picture)
+                .or_else(|| neighbour_picture(&self.results, id, false, is_picture));
+            self.run_by_key(Command::Delete(id));
+            match next {
+                Some(next) => {
+                    self.viewer = Some(Viewer::new(next));
+                    self.select_viewed(next);
+                }
+                None => self.close_viewer(),
+            }
         }
     }
 
@@ -391,6 +446,7 @@ impl App {
         let is_picture = |other| self.is_picture(other);
         let has_previous = neighbour_picture(&self.results, id, false, is_picture).is_some();
         let has_next = neighbour_picture(&self.results, id, true, is_picture).is_some();
+        let place = place_among_pictures(&self.results, id, is_picture);
         let mut view = self
             .viewer
             .as_ref()
@@ -456,6 +512,20 @@ impl App {
                 let name = hint(&t!("viewer-close"), "Escape");
                 let id = egui::Id::unique("viewer-close");
                 close = button_on_picture(ui, close_place, id, Icon::Close, false, &name).clicked();
+                // On a dark backing, so it reads on any picture; level with
+                // Close.
+                if let Some((at, count)) = place {
+                    let text = t!("viewer-count", at = at, count = count);
+                    let font = FontId::proportional(size::BODY);
+                    let galley = line_galley(ui, &text, font, ON_BLACK_TEXT);
+                    let middle = Pos2::new(screen.center().x, close_place.center().y);
+                    let backing =
+                        Rect::from_center_size(middle, galley.size() + 2.0 * COUNT_PADDING);
+                    let corner = CornerRadius::same((backing.height() / 2.0) as u8);
+                    ui.painter().rect_filled(backing, corner, PICTURE_BUTTON);
+                    let text_at = Align2::CENTER_CENTER.anchor_size(middle, galley.size()).min;
+                    ui.painter().galley(text_at, galley, ON_BLACK_TEXT);
+                }
             });
         if let Some(viewer) = &mut self.viewer {
             viewer.view = view;
@@ -471,6 +541,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The count names the picture's place among the pictures shown, and
+    /// passes over the items that aren't pictures.
+    #[test]
+    fn the_count_passes_over_items_that_arent_pictures() {
+        let shown: Vec<Hit> = (1..=6)
+            .map(|id| Hit {
+                id,
+                closeness: None,
+                weak: false,
+                by_meaning: false,
+            })
+            .collect();
+        let is_picture = |id: u64| id.is_multiple_of(2);
+        assert_eq!(place_among_pictures(&shown, 2, is_picture), Some((1, 3)));
+        assert_eq!(place_among_pictures(&shown, 6, is_picture), Some((3, 3)));
+        assert_eq!(place_among_pictures(&shown, 9, is_picture), None);
+    }
 
     const SCREEN: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1920.0, 1080.0));
 

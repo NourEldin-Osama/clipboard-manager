@@ -291,6 +291,7 @@ viewer-previous = Previous image
 viewer-next = Next image
 viewer-close = Close full screen
 viewer-image-missing = The image file is missing.
+viewer-count = { $at } of { $count }
 checklist-title = Get started
 checklist-copy = Copy something in any program
 checklist-paste = Press { $keys } in another program, then paste an item
