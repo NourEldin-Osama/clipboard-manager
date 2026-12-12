@@ -49,7 +49,8 @@ the notes here before a push that makes a release.
 - Settings, Servers shows each model program on this PC: running, with
   its models to use; installed, with the command that starts it while
   the app waits for it; or where to download it. The app only looks for
-  the program's files in their usual places and on PATH.
+  the program's files in their usual places and on PATH. AI & Search
+  shows them too while search or reading has no model yet.
 - Reading models are all treated the same: the Model type menu is gone,
   every model gets one prompt that you can change, and every answer
   loses the model's thinking, special tokens and lines it repeated over

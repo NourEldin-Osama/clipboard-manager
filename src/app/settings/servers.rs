@@ -1105,6 +1105,13 @@ fn installed_card(
     command_box(ui, &command).then_some(command)
 }
 
+/// How a model program on this PC stands, for its card.
+enum Stands {
+    Running(LocalServer),
+    Installed(crate::embed::programs::Program),
+    Missing,
+}
+
 impl App {
     /// Offers the address where Unsloth Studio runs now, in a message with a
     /// button, when a saved Unsloth server is at `from` and the message isn't
@@ -1274,18 +1281,38 @@ impl App {
     /// command that starts it, while the app asks its port every 2 seconds;
     /// or not installed, with where to get it, in a closed row.
     fn programs_section(&mut self, ui: &mut Ui, d: &mut Config) {
-        use crate::embed::programs::{self, Program};
-        enum Stands {
-            Running(LocalServer),
-            Installed(Program),
-            Missing,
+        let cards = self.program_stands(d, true);
+        if cards.is_empty() {
+            return;
         }
+        section(ui, &t!("settings-found-title"), |ui| {
+            self.program_cards(ui, d, &cards);
+        });
+    }
+
+    /// Where AI & Search has no model for a job: the model programs on
+    /// this PC as Settings, Servers shows them, installed or to download,
+    /// so the way on is there too. The running ones are left out: the
+    /// found servers' rows above them offer their models. Whether any
+    /// showed.
+    pub(super) fn program_cards_for_a_job(&mut self, ui: &mut Ui, d: &mut Config) -> bool {
+        let cards = self.program_stands(d, false);
+        if cards.is_empty() {
+            return false;
+        }
+        self.program_cards(ui, d, &cards);
+        true
+    }
+
+    /// The model programs on this PC that aren't saved yet, as each stands,
+    /// the running ones only `with_running`.
+    fn program_stands(&self, d: &Config, with_running: bool) -> Vec<(ServerKind, Stands)> {
         let unsaved = self.unsaved_local(d);
-        let cards: Vec<(ServerKind, Stands)> = programs::KINDS
+        crate::embed::programs::KINDS
             .iter()
             .filter_map(|&kind| {
                 if let Some(found) = unsaved.iter().find(|f| f.kind == kind) {
-                    return Some((kind, Stands::Running(found.clone())));
+                    return with_running.then(|| (kind, Stands::Running(found.clone())));
                 }
                 // A saved one has its own row below.
                 let running = self.local_servers.found.iter().any(|f| f.kind == kind);
@@ -1302,73 +1329,73 @@ impl App {
                     None => (kind, Stands::Missing),
                 })
             })
-            .collect();
-        if cards.is_empty() {
-            return;
-        }
+            .collect()
+    }
+
+    /// The `cards` of `program_stands`, a row of the card each, the
+    /// programs to download in a closed row at the end.
+    fn program_cards(&mut self, ui: &mut Ui, d: &mut Config, cards: &[(ServerKind, Stands)]) {
+        use crate::embed::programs;
         let mut add = None;
         let mut used = None;
         let mut copy = None;
         let mut waiting = false;
         let strong = ui.visuals().strong_text_color();
         let weak = ui.visuals().weak_text_color();
-        section(ui, &t!("settings-found-title"), |ui| {
-            for (kind, stands) in &cards {
-                match stands {
-                    Stands::Running(server) => card_row(ui, false, |ui| {
-                        running_heading(ui, server);
-                        let models: Vec<&String> = server
-                            .models
-                            .iter()
-                            .filter(|id| catalog::is_search_model(id))
-                            .chain(
-                                server
-                                    .models
-                                    .iter()
-                                    .filter(|id| !catalog::is_search_model(id))
-                                    .filter(|id| catalog::is_reading_model(id)),
-                            )
-                            .collect();
-                        let search = models.iter().map(|id| catalog::is_search_model(id));
-                        let jobs: Vec<bool> = search.collect();
-                        if let Some(model) = found_model_rows_of_both(ui, &models, &jobs) {
-                            used = Some((server.clone(), model));
-                        }
-                        row(ui, |ui| {
-                            ui.add_space(space::HUGE + space::TINY);
-                            let what = if server.needs_key {
-                                t!("settings-found-needs-key")
-                            } else {
-                                t!("settings-server-models-count", count = server.models.len())
-                            };
-                            lbl(ui, &what, size::SMALL, weak);
-                            far(ui, |ui| {
-                                let text = t!("settings-found-add");
-                                if ui.button(txt(&text, size::CONTROL, None)).clicked() {
-                                    add = Some(server.clone());
-                                }
-                            });
-                        });
-                    }),
-                    Stands::Installed(program) => {
-                        waiting = true;
-                        card_row(ui, false, |ui| {
-                            if let Some(command) = installed_card(ui, *kind, program) {
-                                copy = Some(command);
+        for (kind, stands) in cards {
+            match stands {
+                Stands::Running(server) => card_row(ui, false, |ui| {
+                    running_heading(ui, server);
+                    let models: Vec<&String> = server
+                        .models
+                        .iter()
+                        .filter(|id| catalog::is_search_model(id))
+                        .chain(
+                            server
+                                .models
+                                .iter()
+                                .filter(|id| !catalog::is_search_model(id))
+                                .filter(|id| catalog::is_reading_model(id)),
+                        )
+                        .collect();
+                    let search = models.iter().map(|id| catalog::is_search_model(id));
+                    let jobs: Vec<bool> = search.collect();
+                    if let Some(model) = found_model_rows_of_both(ui, &models, &jobs) {
+                        used = Some((server.clone(), model));
+                    }
+                    row(ui, |ui| {
+                        ui.add_space(space::HUGE + space::TINY);
+                        let what = if server.needs_key {
+                            t!("settings-found-needs-key")
+                        } else {
+                            t!("settings-server-models-count", count = server.models.len())
+                        };
+                        lbl(ui, &what, size::SMALL, weak);
+                        far(ui, |ui| {
+                            let text = t!("settings-found-add");
+                            if ui.button(txt(&text, size::CONTROL, None)).clicked() {
+                                add = Some(server.clone());
                             }
                         });
-                    }
-                    Stands::Missing => {}
+                    });
+                }),
+                Stands::Installed(program) => {
+                    waiting = true;
+                    card_row(ui, false, |ui| {
+                        if let Some(command) = installed_card(ui, *kind, program) {
+                            copy = Some(command);
+                        }
+                    });
                 }
+                Stands::Missing => {}
             }
-            let missing: Vec<ServerKind> = cards
-                .iter()
-                .filter(|(_, stands)| matches!(stands, Stands::Missing))
-                .map(|(kind, _)| *kind)
-                .collect();
-            if missing.is_empty() {
-                return;
-            }
+        }
+        let missing: Vec<ServerKind> = cards
+            .iter()
+            .filter(|(_, stands)| matches!(stands, Stands::Missing))
+            .map(|(kind, _)| *kind)
+            .collect();
+        if !missing.is_empty() {
             fold(
                 ui,
                 "programs-to-download",
@@ -1403,7 +1430,7 @@ impl App {
                     }
                 },
             );
-        });
+        }
         if waiting {
             self.local_servers.look_every(ui.ctx(), PROGRAM_WAIT);
         }

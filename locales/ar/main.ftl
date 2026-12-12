@@ -734,7 +734,6 @@ settings-program-vllm = يعمل في Linux أو WSL
 settings-model-add-server = إضافة خادم…
 settings-model-show-all = عرض كل النماذج
 settings-model-show-fitting = عرض نماذج هذه المهمة فقط
-settings-model-none-search = لا يوجد نموذج بحث بعد. أضف خادمًا، ثم نموذج بحث عليه.
 settings-model-none-read = لا يوجد نموذج قراءة بعد. أضف خادمًا، ثم نموذج قراءة عليه.
 settings-model-off-note = البحث بالكلمات فقط. فعّل نموذجًا على خادم لتجد العناصر بالمعنى أيضًا، مثلًا «رحلة» تجد «طيران إلى جدة».
 settings-read-off-note = لا يُقرأ النص في الصور، لذا تُوجد الصور بالمعنى فقط، إن كان نموذج البحث يقبل الصور.

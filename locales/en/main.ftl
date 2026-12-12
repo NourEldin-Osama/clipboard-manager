@@ -667,7 +667,6 @@ settings-program-vllm = Runs in Linux or WSL
 settings-model-add-server = Add a server…
 settings-model-show-all = Show all models
 settings-model-show-fitting = Show only the models for this job
-settings-model-none-search = No search model yet. Add a server, then a search model on it.
 settings-model-none-read = No reading model yet. Add a server, then a reading model on it.
 settings-model-off-note = Searching by words only. Turn on a server's model to also find items by meaning, e.g. “trip” finds “flight to Jeddah”.
 settings-read-off-note = Text in images is not read, so images are found only by meaning, when the search model takes images.

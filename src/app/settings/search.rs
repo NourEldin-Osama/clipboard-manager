@@ -89,6 +89,8 @@ impl App {
             d.search_engine == SearchEngine::Server && is_model_for(d, d.search_model, true);
         self.local_servers.look(ui.ctx());
         let failing = state.0 == RED;
+        // The model programs show in one section only: search's first.
+        let mut programs_shown = false;
         section(ui, &t!("settings-meaning-section"), |ui| {
             let engine = d.search_engine;
             meaning_switch(ui, &mut d.search_engine, state);
@@ -113,7 +115,9 @@ impl App {
                 note(ui, &t!("settings-model-off-note"));
             } else {
                 if models_for(d, true).is_empty() && !self.servers_list_models(d) {
-                    self.no_models(ui, d, &t!("settings-model-none-search"));
+                    // The state under the switch already says there is no
+                    // model yet.
+                    programs_shown = self.no_models(ui, d, None, true);
                 } else if !model_in_use {
                     self.model_menu(ui, d, true);
                 }
@@ -228,7 +232,8 @@ impl App {
                 ReadEngine::Server
                     if models_for(d, false).is_empty() && !self.servers_list_models(d) =>
                 {
-                    self.no_models(ui, d, &t!("settings-model-none-read"))
+                    let note = t!("settings-model-none-read");
+                    self.no_models(ui, d, Some(&note), !programs_shown);
                 }
                 ReadEngine::Server => {
                     self.model_menu(ui, d, false);
@@ -261,9 +266,20 @@ impl App {
         }
     }
 
-    /// The engine is a server, but no server has a model for it yet.
-    fn no_models(&mut self, ui: &mut Ui, d: &Config, text: &str) {
-        note(ui, text);
+    /// The engine is a server, but no server has a model for it yet: the
+    /// `text` that says so, the model programs on this PC `with_programs`,
+    /// and Add server. Whether the programs showed.
+    fn no_models(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Config,
+        text: Option<&str>,
+        with_programs: bool,
+    ) -> bool {
+        if let Some(text) = text {
+            note(ui, text);
+        }
+        let shown = with_programs && self.program_cards_for_a_job(ui, d);
         card_row(ui, false, |ui| {
             row(ui, |ui| {
                 if ui
@@ -274,6 +290,7 @@ impl App {
                 }
             });
         });
+        shown
     }
 }
 
