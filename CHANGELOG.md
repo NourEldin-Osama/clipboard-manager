@@ -64,6 +64,26 @@ the notes here before a push that makes a release.
 - Search by meaning and reading text in images say why they don't work,
   with the error and Try again. The question before sending to a server
   outside this PC shows in the section it is about.
+- Clear history can be undone, as a delete can. So can adding files,
+  restoring a backup, removing a tag from every item and deleting a
+  privacy rule: their messages have Undo.
+- In the grid, the arrow keys move between cards while you search: Right
+  at the end of the search text goes to the next card, and then both
+  arrows move between cards.
+- Delete on its own deletes the selected item while the search is empty.
+- A message of more than two words stays 4 seconds. A "Not saved"
+  message forgets the copy's text after a minute that no window shows
+  it. With "hide the window after copying" on, no old "Copied" message
+  waits for the next open.
+- A picture shown full screen can be pasted, copied and deleted with the
+  usual keys, and a count such as "3 of 12" shows at the top.
+- The quick button on a row or card pastes when there is a program to
+  paste into.
+- The privacy rules name their fields; Change beside the key that skips
+  the next copy opens its shortcut, ready for the new keys; an empty
+  list with a tag chosen offers to search all items.
+- A running backup or restore can be stopped. A stopped backup leaves no
+  file; a stopped restore keeps what it added, with Undo.
 
 ## 0.12.5
 
