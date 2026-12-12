@@ -1,7 +1,11 @@
 //! Reading text with a vision model on a server: any server with an
 //! OpenAI-style `/chat/completions` that takes images, such as llama.cpp,
-//! vLLM or Ollama. The models the app knows (`ReaderModel`) get the prompt
-//! and settings that suit them, and their answer is made plain text.
+//! vLLM or Ollama. Every model is asked the same way, with its thinking
+//! turned off, and every answer is cleaned the same way: thinking, special
+//! tokens and layout boxes go, and a line repeated over and over is kept
+//! once. Only DeepSeek's OCR models (`ReaderModel`, told by the model's
+//! name) also get vLLM's repetition guard, which works only with their own
+//! logits processor (D37).
 
 use std::io::Cursor;
 use std::sync::LazyLock;
@@ -27,57 +31,24 @@ const MAX_SIDE: u32 = 2048;
 const MAX_TOKENS: u32 = 4096;
 
 impl ReaderModel {
-    /// In the order Settings offers them.
-    pub const ALL: [ReaderModel; 5] = [
-        ReaderModel::DeepSeekOcr2,
-        ReaderModel::UnlimitedOcr2,
-        ReaderModel::MiniCpmOcr,
-        ReaderModel::GlmOcr,
-        ReaderModel::Other,
-    ];
+    pub const ALL: [ReaderModel; 2] = [ReaderModel::DeepSeekOcr2, ReaderModel::UnlimitedOcr2];
 
-    /// The model's name; empty for another model.
-    pub fn name(self) -> &'static str {
-        match self {
-            ReaderModel::DeepSeekOcr2 => "DeepSeek-OCR-2",
-            ReaderModel::UnlimitedOcr2 => "Unlimited-OCR-2",
-            ReaderModel::MiniCpmOcr => "MiniCPM-OCR",
-            ReaderModel::GlmOcr => "GLM-OCR",
-            ReaderModel::Other => "",
-        }
-    }
-
-    /// The name the model's own guide serves it under; a server that runs
-    /// one model ignores it.
+    /// The name the model's own guide serves it under, which its name on a
+    /// server contains.
     pub fn served_name(self) -> &'static str {
         match self {
             ReaderModel::DeepSeekOcr2 => "deepseek-ai/DeepSeek-OCR-2",
             ReaderModel::UnlimitedOcr2 => "Unlimited-OCR-2",
-            ReaderModel::MiniCpmOcr => "minicpm-ocr",
-            // llama.cpp serves it as `llama-server -hf ggml-org/GLM-OCR-GGUF`.
-            ReaderModel::GlmOcr => "zai-org/GLM-OCR",
-            ReaderModel::Other => "",
         }
     }
 
-    /// The prompt each model is made for, for plain text (from its model
-    /// page).
-    pub fn prompt(self) -> &'static str {
-        match self {
-            ReaderModel::DeepSeekOcr2 => "Free OCR.",
-            ReaderModel::UnlimitedOcr2 => "Multi page parsing.",
-            ReaderModel::MiniCpmOcr | ReaderModel::GlmOcr => "Text Recognition:",
-            ReaderModel::Other => ReaderServer::PROMPT,
-        }
-    }
-
-    /// What the model's guide adds to each request. A server that doesn't
+    /// What the model's guide adds to each request: vLLM's repetition guard,
+    /// which needs the model's own logits processor (vLLM must be started
+    /// with it), and the special tokens kept, as the table cell tags <td>
+    /// and </td> are special tokens for these models. A server that doesn't
     /// know a setting ignores it.
     fn request_settings(self) -> Value {
         match self {
-            // DeepSeek's models: vLLM's repetition guard (vLLM must be
-            // started with it), and their special tokens kept, as the table
-            // cell tags <td> and </td> are special tokens.
             ReaderModel::DeepSeekOcr2 => json!({
                 "skip_special_tokens": false,
                 "vllm_xargs": {
@@ -90,13 +61,17 @@ impl ReaderModel {
                 "skip_special_tokens": false,
                 "vllm_xargs": { "ngram_size": 35, "window_size": 128 }
             }),
-            // Its guides turn its thinking off: it would only slow the answer.
-            ReaderModel::MiniCpmOcr => json!({
-                "chat_template_kwargs": { "enable_thinking": false }
-            }),
-            ReaderModel::GlmOcr | ReaderModel::Other => json!({}),
         }
     }
+}
+
+/// Whether servers of type `kind` are asked to leave the model's thinking
+/// out (`chat_template_kwargs`), which llama.cpp, vLLM and SGLang take and
+/// a chat template without thinking ignores. OpenRouter passes requests on
+/// to providers whose servers may refuse a field they don't know, so it
+/// isn't asked.
+fn asks_without_thinking(kind: ServerKind) -> bool {
+    kind != ServerKind::OpenRouter
 }
 
 /// The image the tests send to a model: "Clipboard Manager" and a line with
@@ -148,7 +123,13 @@ impl ServerReader {
             "max_tokens": MAX_TOKENS,
             "stream": false
         });
-        if let Value::Object(settings) = self.cfg.kind.request_settings() {
+        // Thinking would only slow the answer down.
+        if asks_without_thinking(self.cfg.server_kind) {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+        }
+        // Told by the model's name each time.
+        let known = crate::catalog::reader_kind(&self.cfg.model);
+        if let Some(Value::Object(settings)) = known.map(ReaderModel::request_settings) {
             for (key, value) in settings {
                 body[&key] = value;
             }
@@ -192,17 +173,20 @@ impl ServerReader {
             .map_err(anyhow::Error::from)
             .and_then(|reply| reply_text(&reply))
             .map_err(|e| explain(kind, ServerError::bad_answer(&url, e), program))?;
-        Ok(match self.cfg.kind {
-            ReaderModel::Other => answer,
-            _ => plain_text(&answer),
-        })
+        Ok(plain_text(&answer))
     }
 }
 
-/// A known model's answer as plain text, so the read text is words to
-/// search: its thinking, layout tags, boxes and page markers go, table
-/// cells are separated by spaces and rows by lines, and formulas stay as
-/// written.
+/// How many times in a row the same line may come before the rest of the
+/// run is taken for a model repeating itself.
+const MOST_REPEATS: usize = 3;
+
+/// A model's answer as the text it read, the same for every model: its
+/// thinking, layout boxes with the kind of block each marks, special tokens
+/// such as <|ref|> and page markers go; HTML and Markdown in the text stay;
+/// a line that comes more than `MOST_REPEATS` times in a row, as from a
+/// model stuck repeating itself, is kept once; and runs of empty lines
+/// shrink to one.
 fn plain_text(answer: &str) -> String {
     static THINKING: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<think>.*?</think>").unwrap());
@@ -215,52 +199,30 @@ fn plain_text(answer: &str) -> String {
     // DeepSeek writes its own.
     static TOKENS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"<[|\x{FF5C}]/?[^|\x{FF5C}<>]{1,40}[|\x{FF5C}]>").unwrap());
-    static CELL_ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</t[dh]>").unwrap());
-    // Table rows, line breaks, and Unlimited-OCR's page markers.
-    static ROW_ENDS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)</tr>|<br\s*/?>|</?PAGE>").unwrap());
-    static TABLE_TAGS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)</?(table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\b[^>]*>")
-            .unwrap()
-    });
+    // Unlimited-OCR's page markers: pages don't run together.
+    static PAGES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?PAGE>").unwrap());
     let text = THINKING.replace_all(answer, "");
     let text = BOXES.replace_all(&text, "");
     let text = TOKENS.replace_all(&text, "");
-    let html_table = TABLE_TAGS.is_match(&text);
-    let text = CELL_ENDS.replace_all(&text, " ");
-    let text = ROW_ENDS.replace_all(&text, "\n");
-    let mut text = TABLE_TAGS.replace_all(&text, "").into_owned();
-    if html_table {
-        for (entity, plain) in [
-            ("&lt;", "<"),
-            ("&gt;", ">"),
-            ("&quot;", "\""),
-            ("&#39;", "'"),
-            ("&nbsp;", " "),
-            ("&amp;", "&"),
-        ] {
-            text = text.replace(entity, plain);
-        }
-    }
-    let mut lines: Vec<String> = Vec::new();
+    let text = PAGES.replace_all(&text, "\n");
+    let mut lines: Vec<&str> = Vec::new();
+    let mut run = 0;
     for line in text.lines() {
-        let row = line.trim();
-        if row.len() > 1 && row.starts_with('|') && row.ends_with('|') {
-            // A markdown table row; the line under its header goes.
-            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
-            let rule =
-                |cell: &&str| !cell.is_empty() && cell.chars().all(|c| matches!(c, '-' | ':'));
-            if !cells.iter().all(rule) {
-                lines.push(cells.join(" "));
-            }
-            continue;
-        }
         let line = line.trim_end();
+        let same = lines.last() == Some(&line);
+        run = if same { run + 1 } else { 1 };
         // At most one empty line in a row.
-        if line.trim().is_empty() && lines.last().is_some_and(|l| l.trim().is_empty()) {
+        if same && line.trim().is_empty() {
             continue;
         }
-        lines.push(line.to_string());
+        lines.push(line);
+        if run == MOST_REPEATS + 1 {
+            // Stuck: the run keeps one copy, and its next lines are dropped.
+            let keep = lines.len() - MOST_REPEATS;
+            lines.truncate(keep);
+        } else if run > MOST_REPEATS + 1 {
+            lines.pop();
+        }
     }
     lines.join("\n").trim().to_string()
 }
@@ -351,37 +313,38 @@ mod tests {
         (url, rx)
     }
 
-    fn reader_for(kind: ReaderModel, url: String) -> ServerReader {
+    fn reader_for(model: &str, url: String) -> ServerReader {
         ServerReader::new(ReaderServer {
             base_url: url,
-            model: kind.served_name().to_string(),
-            kind,
-            prompt: kind.prompt().to_string(),
+            model: model.to_string(),
             ..Default::default()
         })
     }
 
     #[test]
-    fn each_known_model_is_asked_as_its_guide_says() {
-        let known = [
-            ReaderModel::DeepSeekOcr2,
-            ReaderModel::UnlimitedOcr2,
-            ReaderModel::MiniCpmOcr,
-            ReaderModel::GlmOcr,
-        ];
-        for kind in known {
+    fn every_model_is_asked_and_answered_the_same_way() {
+        let models = ["minicpm-ocr", "ggml-org/GLM-OCR-GGUF", ""];
+        for model in ReaderModel::ALL
+            .map(ReaderModel::served_name)
+            .into_iter()
+            .chain(models)
+        {
             let (url, request) =
-                serve_once("<|ref|>title<|/ref|><|det|>[[10, 20, 300, 40]]<|/det|>\nInvoice 42");
-            let text = reader_for(kind, url)
+                serve_once("<think>A title.</think><|ref|>title<|/ref|><|det|>[[10, 20, 300, 40]]<|/det|>\nInvoice 42");
+            let text = reader_for(model, url)
                 .recognize(&image::DynamicImage::new_rgb8(8, 8))
                 .unwrap();
-            assert_eq!(text, "Invoice 42");
+            assert_eq!(text, "Invoice 42", "{model}");
             let body = request.recv().unwrap();
-            assert_eq!(body["model"], kind.served_name());
-            assert_eq!(body["messages"][0]["content"][1]["text"], kind.prompt());
+            // The prompt every model gets, with its thinking off.
+            assert_eq!(
+                body["messages"][0]["content"][1]["text"],
+                ReaderServer::PROMPT
+            );
             assert_eq!(body["max_tokens"], MAX_TOKENS);
-            match kind {
-                ReaderModel::DeepSeekOcr2 => {
+            assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+            match crate::catalog::reader_kind(model) {
+                Some(ReaderModel::DeepSeekOcr2) => {
                     assert_eq!(body["skip_special_tokens"], false);
                     assert_eq!(body["vllm_xargs"]["ngram_size"], 30);
                     assert_eq!(
@@ -389,15 +352,14 @@ mod tests {
                         json!([128821, 128822])
                     );
                 }
-                ReaderModel::UnlimitedOcr2 => {
+                Some(ReaderModel::UnlimitedOcr2) => {
                     assert_eq!(body["skip_special_tokens"], false);
                     assert_eq!(body["vllm_xargs"]["ngram_size"], 35);
                 }
-                ReaderModel::GlmOcr => {
+                None => {
                     assert!(body.get("vllm_xargs").is_none());
-                    assert!(body.get("chat_template_kwargs").is_none());
+                    assert!(body.get("skip_special_tokens").is_none());
                 }
-                _ => assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false),
             }
         }
     }
@@ -453,10 +415,11 @@ mod tests {
     }
 
     #[test]
-    fn another_model_gets_the_prompt_as_written_and_its_answer_as_it_came() {
-        let (url, request) = serve_once("| a | b |");
+    fn a_model_gets_the_prompt_as_written_and_its_text_as_it_came() {
+        let (url, request) = serve_once("<think>\nA table.\n</think>\n| a | b |");
         let reader = ServerReader::new(ReaderServer {
             base_url: url,
+            model: "ggml-org/GLM-OCR-GGUF".into(),
             prompt: "Read it.".into(),
             ..Default::default()
         });
@@ -467,26 +430,26 @@ mod tests {
         let body = request.recv().unwrap();
         assert_eq!(body["messages"][0]["content"][1]["text"], "Read it.");
         assert_eq!(body["max_tokens"], MAX_TOKENS);
-        for setting in [
-            "model",
-            "vllm_xargs",
-            "skip_special_tokens",
-            "chat_template_kwargs",
-        ] {
+        assert_eq!(body["model"], "ggml-org/GLM-OCR-GGUF");
+        for setting in ["vllm_xargs", "skip_special_tokens"] {
             assert!(body.get(setting).is_none(), "{setting}");
         }
     }
 
     #[test]
-    fn each_known_model_has_its_name_and_prompt() {
-        for kind in ReaderModel::ALL {
-            let known = kind != ReaderModel::Other;
-            assert_eq!(!kind.name().is_empty(), known);
-            assert_eq!(!kind.served_name().is_empty(), known);
-            assert!(!kind.prompt().is_empty());
-        }
-        assert_eq!(ReaderModel::MiniCpmOcr.prompt(), "Text Recognition:");
-        assert_eq!(ReaderModel::UnlimitedOcr2.prompt(), "Multi page parsing.");
+    fn openrouter_is_not_asked_to_leave_thinking_out() {
+        let (url, request) = serve_once("Clipboard Manager");
+        test_read(ReaderServer {
+            server_kind: ServerKind::OpenRouter,
+            base_url: url,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(request
+            .recv()
+            .unwrap()
+            .get("chat_template_kwargs")
+            .is_none());
     }
 
     #[test]
@@ -509,20 +472,28 @@ mod tests {
             plain_text("<PAGE>First page<PAGE>Second page"),
             "First page\nSecond page"
         );
-        // An HTML table: cells with spaces, rows on lines, entities read.
-        assert_eq!(
-            plain_text("<table><tr><td>Item</td><td>Price</td></tr><tr><td>Tea &amp; milk</td><td>12</td></tr></table>"),
-            "Item Price\nTea & milk 12"
-        );
-        // A markdown table: the line under the header goes.
-        assert_eq!(
-            plain_text("| Item | Price |\n|---|:---:|\n| Tea | 12 |"),
-            "Item Price\nTea 12"
-        );
+        // HTML and Markdown in the text stay as they are.
+        let table = "<table><tr><td>Tea &amp; milk</td><td>12</td></tr></table>";
+        assert_eq!(plain_text(table), table);
+        let table = "| Item | Price |\n|---|:---:|\n| Tea | 12 |";
+        assert_eq!(plain_text(table), table);
         // Formulas and other text stay; empty lines shrink to one.
         assert_eq!(
             plain_text("E = mc^2\n\n\n\\frac{a}{b}"),
             "E = mc^2\n\n\\frac{a}{b}"
         );
+    }
+
+    #[test]
+    fn a_line_repeated_over_and_over_is_kept_once() {
+        let stuck = format!("Total: 12\n{}Thanks", "Item 4\n".repeat(40));
+        assert_eq!(plain_text(&stuck), "Total: 12\nItem 4\nThanks");
+        // Up to three in a row may be the text itself.
+        let column = "0.00\n0.00\n0.00\nSum";
+        assert_eq!(plain_text(column), column);
+        assert_eq!(plain_text("a\na\na\na"), "a");
+        // A run that comes back later is cut again.
+        let twice = format!("{}x\n{}", "a\n".repeat(5), "a\n".repeat(5));
+        assert_eq!(plain_text(&twice), "a\nx\na");
     }
 }

@@ -16,9 +16,7 @@ use super::view::{
     CHIP_SIDE, GREEN, PROGRESS_LINE, RED,
 };
 use super::*;
-use crate::config::{
-    CardHeight, DarkPanels, Density, Language, ReaderModel, TextReader, TimeFormat,
-};
+use crate::config::{CardHeight, DarkPanels, Density, Language, TextReader, TimeFormat};
 
 mod about;
 mod appearance;

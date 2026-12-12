@@ -72,17 +72,14 @@ pub enum TextReader {
     Server(ReaderServer),
 }
 
-/// A vision model the app knows, for a text reader server: each gets the
-/// prompt and request settings that suit it (see `ocr::server`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A reading model whose requests get vLLM's repetition guard, which only
+/// works with the model's own logits processor, told by its name
+/// (`catalog::reader_kind`, see `ocr::server`). Every other model is asked
+/// and answered the same way (D37).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReaderModel {
     DeepSeekOcr2,
     UnlimitedOcr2,
-    MiniCpmOcr,
-    GlmOcr,
-    /// Any other vision model, asked with the prompt as written.
-    #[default]
-    Other,
 }
 
 /// A reading model with its server, put together from a saved server and
@@ -97,8 +94,6 @@ pub struct ReaderServer {
     pub api_key: String,
     /// Empty for the server's default model.
     pub model: String,
-    /// Which known model the server runs, if any.
-    pub kind: ReaderModel,
     /// What the model is asked, with the image.
     pub prompt: String,
     /// OpenRouter: providers that keep or train on what they get may answer
@@ -107,8 +102,9 @@ pub struct ReaderServer {
 }
 
 impl ReaderServer {
-    pub const PROMPT: &'static str =
-        "Read all the text in this image. Reply with the text only, line by line.";
+    /// What every reading model is asked unless the user words it
+    /// otherwise.
+    pub const PROMPT: &'static str = "Read all the text in this image exactly as written, in its original language. Keep the line breaks. Output only the text, with no comments.";
 }
 
 impl Default for ReaderServer {
@@ -118,7 +114,6 @@ impl Default for ReaderServer {
             base_url: "http://127.0.0.1:8080/v1".into(),
             api_key: String::new(),
             model: String::new(),
-            kind: ReaderModel::Other,
             prompt: Self::PROMPT.into(),
             allows_data_collection: false,
         }
@@ -133,7 +128,6 @@ impl std::fmt::Debug for ReaderServer {
             .field("base_url", &self.base_url)
             .field("api_key", &hidden(&self.api_key))
             .field("model", &self.model)
-            .field("kind", &self.kind)
             .field("prompt", &self.prompt)
             .field("allows_data_collection", &self.allows_data_collection)
             .finish()
@@ -350,7 +344,6 @@ impl Server {
             base_url: self.base_url.clone(),
             api_key: self.api_key.clone(),
             model: model.model.clone(),
-            kind: r.kind,
             prompt: r.prompt.clone(),
             allows_data_collection: self.allows_data_collection,
         })
@@ -406,8 +399,6 @@ impl SearchSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadSettings {
-    /// Which known model it is, if any.
-    pub kind: ReaderModel,
     /// What the model is asked, with the image.
     pub prompt: String,
 }
@@ -415,7 +406,6 @@ pub struct ReadSettings {
 impl Default for ReadSettings {
     fn default() -> Self {
         Self {
-            kind: ReaderModel::Other,
             prompt: ReaderServer::PROMPT.into(),
         }
     }
@@ -1008,7 +998,6 @@ mod tests {
                     id: 2,
                     model: "vision".into(),
                     job: ModelJob::Read(ReadSettings {
-                        kind: ReaderModel::MiniCpmOcr,
                         prompt: "Text Recognition:".into(),
                     }),
                     ..Default::default()
@@ -1057,7 +1046,6 @@ mod tests {
                 base_url: "http://127.0.0.1:8888/v1".into(),
                 api_key: "unsloth-key".into(),
                 model: "vision".into(),
-                kind: ReaderModel::MiniCpmOcr,
                 prompt: "Text Recognition:".into(),
                 allows_data_collection: false,
             })
@@ -1219,6 +1207,51 @@ mod tests {
         let mut back = Config::parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
         assert_eq!(back, cfg);
         assert!(back.stop_launching().is_empty());
+    }
+
+    /// A reading model as 0.12.5 saved it, with the Model type menu's
+    /// choice, loads with its prompt as it was; a version before 0.13
+    /// reads the model this one saves, which has no type, as another model.
+    #[test]
+    fn reading_models_with_a_type_load_and_older_versions_read_them() {
+        let old = r#"{"servers": [{"id": 1, "kind": "Vllm",
+            "base_url": "http://127.0.0.1:8000/v1",
+            "models": [{"id": 3, "model": "deepseek-ai/DeepSeek-OCR-2", "name": "",
+                "job": {"Read": {"kind": "DeepSeekOcr2", "prompt": "Free OCR."}}}]}],
+            "read_engine": "Server", "read_model": {"server": 1, "model": 3}}"#;
+        let cfg = Config::parse(old).expect("old settings load");
+        let (_, model) = cfg.model(cfg.read_model.unwrap()).unwrap();
+        assert_eq!(
+            model.job,
+            ModelJob::Read(ReadSettings {
+                prompt: "Free OCR.".into()
+            })
+        );
+        let saved = serde_json::to_value(&cfg).unwrap();
+        let job = &saved["servers"][0]["models"][0]["job"]["Read"];
+        assert_eq!(job["prompt"], "Free OCR.");
+        // 0.12.5's settings for a reading model: a type that defaults to
+        // Other, and the prompt.
+        #[derive(Deserialize)]
+        #[serde(default)]
+        #[allow(dead_code)]
+        struct OldRead {
+            kind: String,
+            prompt: String,
+        }
+        impl Default for OldRead {
+            fn default() -> Self {
+                Self {
+                    kind: "Other".into(),
+                    prompt: String::new(),
+                }
+            }
+        }
+        let old: OldRead = serde_json::from_value(job.clone()).unwrap();
+        assert_eq!(
+            (old.kind.as_str(), old.prompt.as_str()),
+            ("Other", "Free OCR.")
+        );
     }
 
     /// A version before 0.13 reads what this one saves: the launcher's

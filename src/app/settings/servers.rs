@@ -97,8 +97,8 @@ pub(in crate::app) fn server_in_sentence(server: &Server) -> String {
 }
 
 /// A model `id` as a server's model for searching or reading, with the
-/// settings it is known to need: the prompts of a known embedding model,
-/// or the reader type and its prompt.
+/// settings it is known to need: the prompts of a known embedding model;
+/// a reading model gets the prompt every model gets.
 fn found_model(model_id: u32, id: &str, search: bool) -> Model {
     let job = if search {
         let (query, document) = catalog::known_prompts(id).unwrap_or(("", ""));
@@ -108,11 +108,7 @@ fn found_model(model_id: u32, id: &str, search: bool) -> Model {
             ..Default::default()
         })
     } else {
-        let kind = catalog::reader_kind(id).unwrap_or(ReaderModel::Other);
-        ModelJob::Read(ReadSettings {
-            kind,
-            prompt: kind.prompt().to_string(),
-        })
+        ModelJob::Read(ReadSettings::default())
     };
     Model {
         id: model_id,
@@ -778,18 +774,8 @@ fn start_fill(model: &mut Model, name: &str, kind: ServerKind, ctx: &egui::Conte
                 }
             }
         }
-        ModelJob::Read(r) => {
-            if let Some(known) = catalog::reader_kind(name) {
-                if r.kind != known {
-                    r.kind = known;
-                    r.prompt = known.prompt().into();
-                    said.push(t!(
-                        "settings-model-fill-kind",
-                        model = super::bidi::isolate(known.name())
-                    ));
-                }
-            }
-        }
+        // Every reading model gets the same prompt (D37).
+        ModelJob::Read(_) => {}
     }
     let provider = match kind {
         ServerKind::OpenRouter => Some("openrouter"),
@@ -2551,30 +2537,11 @@ fn search_settings(ui: &mut Ui, s: &mut SearchSettings, model: &str) {
 }
 
 fn read_settings(ui: &mut Ui, r: &mut ReadSettings) {
-    plain_setting(
-        ui,
-        &t!("settings-reader-kind"),
-        &t!("settings-reader-kind-hint"),
-        &t!("settings-reader-kind-help"),
-        |ui| {
-            field_look(ui);
-            let menu = egui::ComboBox::from_id_salt("reader-kind")
-                .icon(menu_arrow)
-                .selected_text(txt(&reader_kind_label(r.kind), size::BODY, None))
-                .width(170.0)
-                .show_ui(ui, |ui| {
-                    for kind in ReaderModel::ALL {
-                        let label = txt(&reader_kind_label(kind), size::BODY, None);
-                        if ui.selectable_label(r.kind == kind, label).clicked() && r.kind != kind {
-                            // Its usual prompt; it stays editable.
-                            r.kind = kind;
-                            r.prompt = kind.prompt().to_string();
-                        }
-                    }
-                });
-            set_choice_name(&menu.response, &row_title(ui), &reader_kind_label(r.kind));
-        },
-    );
+    read_prompt(ui, r);
+}
+
+/// What a reading model is asked, in a box of several lines.
+fn read_prompt(ui: &mut Ui, r: &mut ReadSettings) {
     plain_setting(
         ui,
         &t!("settings-reader-prompt"),
@@ -2589,13 +2556,6 @@ fn read_settings(ui: &mut Ui, r: &mut ReadSettings) {
             set_name(&field, &row_title(ui));
         },
     );
-}
-
-fn reader_kind_label(kind: ReaderModel) -> String {
-    match kind {
-        ReaderModel::Other => t!("reader-kind-other"),
-        known => known.name().to_string(),
-    }
 }
 
 /// What a llama.cpp server's models do, for the command that starts it:
@@ -3125,7 +3085,6 @@ mod tests {
     /// above it.
     fn prompt_row_height(ctx: &egui::Context, prompt: &str, frames: usize) -> f32 {
         let mut settings = ReadSettings {
-            kind: ReaderModel::Other,
             prompt: prompt.to_string(),
         };
         let mut inside = Rect::NOTHING;
@@ -3140,7 +3099,11 @@ mod tests {
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
                     card(ui, |ui| {
-                        nested(ui, |ui| read_settings(ui, &mut settings));
+                        nested(ui, |ui| {
+                            // The row before it in the editor.
+                            plain_setting(ui, &t!("settings-model-name"), "", "", |_| {});
+                            read_prompt(ui, &mut settings);
+                        });
                         inside = ui.min_rect();
                     });
                 });

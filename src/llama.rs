@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::catalog;
-use crate::config::{LaunchConfig, ReaderModel};
+use crate::config::LaunchConfig;
 
 /// What the llama-server is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,7 +64,7 @@ fn role_args(
         Role::Read => {
             let mut args = vec![("-c", Some("8192"))];
             // MiniCPM-OCR's own guide for llama.cpp.
-            if catalog::reader_kind(model) == Some(ReaderModel::MiniCpmOcr) {
+            if catalog::plain_name(model).contains("minicpm-ocr") {
                 args.extend([
                     ("--jinja", None),
                     ("--reasoning", Some("off")),
