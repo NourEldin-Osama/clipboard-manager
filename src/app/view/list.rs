@@ -364,7 +364,7 @@ pub(super) fn paint_row(
     let m = |r: Rect| flip(rect, r);
     let rtl = i18n::rtl();
     let fill = if selected {
-        Some(a.gamma_multiply(if v.dark_mode { 0.16 } else { 0.12 }))
+        Some(selected_row(a, v.dark_mode))
     } else if hot {
         Some(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6))
     } else {

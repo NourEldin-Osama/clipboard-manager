@@ -287,16 +287,16 @@ fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
     // Each part rounds only its outer corners.
     let (start, end) = (
         CornerRadius {
-            nw: 8,
-            sw: 8,
+            nw: radius::MEDIUM,
+            sw: radius::MEDIUM,
             ne: 0,
             se: 0,
         },
         CornerRadius {
             nw: 0,
             sw: 0,
-            ne: 8,
-            se: 8,
+            ne: radius::MEDIUM,
+            se: radius::MEDIUM,
         },
     );
     let (main_round, arrow_round) = match (others.is_empty(), i18n::rtl()) {

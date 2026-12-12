@@ -911,7 +911,7 @@ impl LayoutButton {
             // accent's edge, as a chosen setting has.
             let tint = accent().gamma_multiply(if v.dark_mode { 0.34 } else { 0.18 });
             let face = v.widgets.inactive.weak_bg_fill.blend(tint);
-            let edge = Stroke::new(1.0, accent().gamma_multiply(0.55));
+            let edge = Stroke::new(1.0, chosen_edge(accent()));
             ui.painter()
                 .rect(rect, round, face, edge, egui::StrokeKind::Inside);
             if self.is_toggle && (resp.hovered() || is_pressed) {

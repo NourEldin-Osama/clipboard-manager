@@ -308,11 +308,7 @@ fn kind_tile(
     let v = ui.visuals();
     let (fill, stroke, color) = if selected {
         let shade = text_shade(accent(), v.dark_mode);
-        (
-            accent().gamma_multiply(0.13),
-            Stroke::new(1.5, shade),
-            shade,
-        )
+        (chosen_page(accent()), Stroke::new(1.5, shade), shade)
     } else if resp.hovered() {
         (
             v.widgets.hovered.weak_bg_fill,

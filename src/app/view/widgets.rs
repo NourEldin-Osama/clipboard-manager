@@ -489,14 +489,21 @@ pub(super) fn lead_mode_button(
         Vec2::new(mode_button_width(g.size().x, lead.is_some()), 28.0),
         Sense::click(),
     );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let v = ui.visuals();
     if emphasised {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(radius::MEDIUM),
-            accent().gamma_multiply(0.12),
+            emphasised_button(accent()),
         );
-    } else if resp.hovered() || resp.is_pointer_button_down_on() {
+    } else if resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(radius::MEDIUM),
+            v.widgets.active.weak_bg_fill,
+        );
+    } else if resp.hovered() {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(radius::MEDIUM),

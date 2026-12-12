@@ -222,6 +222,48 @@ pub(crate) fn faint_tint(color: Color32) -> Color32 {
     color.gamma_multiply(0.14)
 }
 
+/// The tint of the selected row in the list.
+pub(crate) fn selected_row(accent: Color32, dark: bool) -> Color32 {
+    accent.gamma_multiply(if dark { 0.16 } else { 0.12 })
+}
+
+/// The tint of the chosen page in Settings and of the chosen server type:
+/// the same in both themes.
+pub(crate) fn chosen_page(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.13)
+}
+
+/// The tint of a setting's row whose value is not the default.
+pub(crate) fn changed_setting(accent: Color32, dark: bool) -> Color32 {
+    accent.gamma_multiply(if dark { 0.14 } else { 0.07 })
+}
+
+/// The tint of a shortcut's field while it takes the keys pressed.
+pub(crate) fn recording_field(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.10)
+}
+
+/// The tint of the search mode's button while it stands out.
+pub(crate) fn emphasised_button(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.12)
+}
+
+/// The face of a button tinted with `color`: stronger under the pointer,
+/// and a step more while it is pressed.
+pub(crate) fn tinted_button(color: Color32, hovered: bool, pressed: bool) -> Color32 {
+    let strength = match (pressed, hovered) {
+        (true, _) => 0.26,
+        (false, true) => 0.2,
+        (false, false) => 0.13,
+    };
+    color.gamma_multiply(strength)
+}
+
+/// The edge of a lit button and of a choice's chosen option.
+pub(crate) fn chosen_edge(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.55)
+}
+
 /// The tint of the chosen option in a list of options, such as a search
 /// mode or a model.
 pub(crate) fn chosen_option(accent: Color32, dark: bool) -> Color32 {
@@ -1199,7 +1241,7 @@ mod tests {
             let (panel, content, weak) = (v.panel_fill, v.extreme_bg_color, v.weak_text_color());
             let hovered_row = over(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6), panel);
             for a in ACCENTS {
-                let selected_row = over(a.gamma_multiply(if dark { 0.16 } else { 0.12 }), panel);
+                let selected_row = over(selected_row(a, dark), panel);
                 let backgrounds = [
                     ("panel", panel),
                     ("content", content),
@@ -1207,14 +1249,8 @@ mod tests {
                     ("menu", v.window_fill),
                     ("field", v.text_edit_bg_color()),
                     ("selected row", selected_row),
-                    (
-                        "selected settings page",
-                        over(a.gamma_multiply(0.13), panel),
-                    ),
-                    (
-                        "changed setting",
-                        over(a.gamma_multiply(if dark { 0.14 } else { 0.07 }), content),
-                    ),
+                    ("selected settings page", over(chosen_page(a), panel)),
+                    ("changed setting", over(changed_setting(a, dark), content)),
                     (
                         "chosen search mode",
                         over(chosen_option(a, dark), v.window_fill),
@@ -1317,7 +1353,7 @@ mod tests {
                 .chain([(weak, panel)])
                 .collect();
             for a in ACCENTS {
-                let selected = over(a.gamma_multiply(if dark { 0.16 } else { 0.12 }), panel);
+                let selected = over(selected_row(a, dark), panel);
                 for (state, row, chips) in [
                     ("at rest", panel, &at_rest),
                     ("under the pointer", hovered, &tinted),
@@ -1479,17 +1515,14 @@ mod tests {
             for a in ACCENTS {
                 let mut v = base.clone();
                 accent_visuals(&mut v, a);
-                let changed = over(a.gamma_multiply(if dark { 0.14 } else { 0.07 }), content);
+                let changed = over(changed_setting(a, dark), content);
                 let banner = panel.lerp_to_gamma(a, if dark { 0.18 } else { 0.10 });
                 let text = text_shade(a, dark);
                 for (place, background) in [
                     ("panel", panel),
                     ("content", content),
                     ("menu", v.window_fill),
-                    (
-                        "selected settings page",
-                        over(a.gamma_multiply(0.13), panel),
-                    ),
+                    ("selected settings page", over(chosen_page(a), panel)),
                     ("chosen preset", over(a.gamma_multiply(0.13), content)),
                     ("pinned chip", over(faint_tint(a), content)),
                     ("changed setting", changed),

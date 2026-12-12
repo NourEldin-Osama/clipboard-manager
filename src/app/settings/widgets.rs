@@ -109,7 +109,7 @@ pub(super) fn segmented<T: PartialEq + Copy, L: AsRef<str>>(
         let v = ui.visuals();
         let p = ui.painter();
         if chosen {
-            let edge = Stroke::new(1.0, accent().gamma_multiply(0.55));
+            let edge = Stroke::new(1.0, chosen_edge(accent()));
             let face = chosen_face(accent(), dark);
             p.rect(part, corners, face, edge, egui::StrokeKind::Inside);
         } else if resp.hovered() || resp.has_focus() {
@@ -390,7 +390,7 @@ pub(super) fn card_row<R>(ui: &mut Ui, changed: bool, add: impl FnOnce(&mut Ui) 
     let tint = changed.then(|| Tint {
         shape: background,
         rect,
-        color: accent().gamma_multiply(if ui.visuals().dark_mode { 0.14 } else { 0.07 }),
+        color: changed_setting(accent(), ui.visuals().dark_mode),
         first,
     });
     if let Some(tint) = tint {
@@ -1468,7 +1468,7 @@ mod tests {
             .expect("a card");
         assert_eq!(card.rect, inside.expand(1.0));
         // The first and last rows' tints, inside that edge, with its corners.
-        let tints = rects(accent().gamma_multiply(0.07));
+        let tints = rects(changed_setting(accent(), false));
         assert_eq!(tints.len(), 2);
         let corner = radius::LARGE - 1;
         let (first, last) = (&tints[0], &tints[1]);
@@ -3108,7 +3108,7 @@ mod tests {
         };
         let (note, tint) = (
             filled(note_fill(false)),
-            filled(accent().gamma_multiply(0.07)),
+            filled(changed_setting(accent(), false)),
         );
         assert_eq!((note.len(), tint.len()), (1, 1), "one note, one tint");
         let card = filled(Color32::WHITE)

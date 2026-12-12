@@ -7,14 +7,14 @@ use eframe::egui::{Frame, Margin, Pos2, Rect, Ui};
 use super::icons::{self, Icon};
 use super::shortcut;
 use super::view::{
-    accent, accent_name, button_fill, card_frame, chip, choice_track, chosen_face, cut_line,
-    divider, enter_in, faint_tint, far, far_layout, flip, lbl, line_color, matches,
-    menu_search_words, menus, note_fill, nothing_matches, paint_option_back, paint_progress,
-    paint_text, part_corners, primary_button, program_row, radius, reveal, row, row_layout, row_of,
-    search_hit, set_choice_name, set_name, size, slow_spinner, space, start_anchor, steady_list,
-    switch_edge, text_shade, tip, title_lbl, txt, warning_fill, Field, Reacts, ACCENTS,
-    ACTION_HEIGHT, AMBER, BACK_ARROW, BACK_BUTTON, CARD_CHIP_PADDING, CHIP_SIDE, GREEN,
-    PROGRESS_LINE, RED,
+    accent, accent_name, button_fill, card_frame, changed_setting, chip, choice_track, chosen_edge,
+    chosen_face, chosen_page, cut_line, divider, enter_in, faint_tint, far, far_layout, flip, lbl,
+    line_color, matches, menu_search_words, menus, note_fill, nothing_matches, paint_option_back,
+    paint_progress, paint_text, part_corners, primary_button, program_row, radius, reveal, row,
+    row_layout, row_of, search_hit, set_choice_name, set_name, size, slow_spinner, space,
+    start_anchor, steady_list, switch_edge, text_shade, tip, title_lbl, txt, warning_fill, Field,
+    Reacts, ACCENTS, ACTION_HEIGHT, AMBER, BACK_ARROW, BACK_BUTTON, CARD_CHIP_PADDING, CHIP_SIDE,
+    GREEN, PROGRESS_LINE, RED,
 };
 use super::*;
 use crate::config::{CardHeight, DarkPanels, Density, Language, TextReader, TimeFormat};
@@ -239,7 +239,7 @@ impl App {
                     ui.painter().rect_filled(
                         rect,
                         CornerRadius::same(radius::MEDIUM),
-                        accent().gamma_multiply(0.13),
+                        chosen_page(accent()),
                     );
                 } else if r.is_pointer_button_down_on() {
                     ui.painter().rect_filled(
