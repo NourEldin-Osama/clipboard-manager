@@ -315,7 +315,10 @@ impl App {
     /// "Sort by" button and menu. Best match is offered only while searching.
     pub(super) fn sort_menu(&mut self, ui: &mut Ui) {
         let current = self.sort();
-        let b = tip(mode_button(ui, &current.label(), false), &t!("top-sort-by"));
+        let chosen = current.label();
+        let b = mode_button(ui, &chosen, false);
+        set_choice_name(&b, &t!("top-sort-by"), &chosen);
+        let b = tip(b, &t!("top-sort-by"));
         let searching = !self.list.query.trim().is_empty();
         let mut pick = None;
         egui::Popup::menu(&b).show(|ui| {
