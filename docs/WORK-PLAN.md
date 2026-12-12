@@ -8,7 +8,7 @@ history (the last full version of this file is in commit `c880dca`). Versions an
 
 - Code signing with SignPath Foundation, after the application is approved (D7).
 - Remove the migration for llama-servers the app started (`Config::stop_launching`, `Config::launcher_moved` and its
-  message, `launcher_gone` in app.rs) in the version after the one that removed the launcher (D33, D113).
+  message, `launcher_gone` in app.rs) in the version after 0.13.0, which removed the launcher (D33, D113).
 - Remove the migration that seals the plain search vectors of a history from 0.11.0, in the version after 0.12.0 (D16,
   D33).
 

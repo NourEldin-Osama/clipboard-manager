@@ -4,7 +4,7 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
-## Unreleased
+## 0.13.0
 
 - New installs no longer start at sign-in, and keep a tray icon. Saved
   settings keep their own choices.
