@@ -279,14 +279,14 @@ impl App {
                 (ui.visuals().text_color(), ui.visuals().weak_text_color())
             };
             let job = pill_job(&f.label(), size::CONTROL, fg, Some((n.to_string(), weak)));
-            let pill = ui
-                .scope(|ui| {
-                    if dim {
-                        ui.multiply_opacity(DIMMED);
-                    }
-                    icons::pill(ui, filter_icon(f), job, accent(), selected)
-                })
-                .inner;
+            // Dimmed in this row itself: a child row of its own would place
+            // the chip without wrapping it onto the next row.
+            let opacity = ui.opacity();
+            if dim {
+                ui.multiply_opacity(DIMMED);
+            }
+            let pill = icons::pill(ui, filter_icon(f), job, accent(), selected);
+            ui.set_opacity(opacity);
             if pill.clicked() {
                 self.filter = f;
                 self.dirty = true;
