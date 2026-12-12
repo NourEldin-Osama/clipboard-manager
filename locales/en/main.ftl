@@ -623,6 +623,12 @@ settings-meaning-none = No search model yet
 settings-meaning-chip-not-working = Not working
 settings-meaning-unavailable = Check the search model's server
 settings-meaning-failing = The server isn't answering; the app tries again by itself
+settings-read-chip-on = On
+settings-read-not-yet = Reads the text in the next image you copy
+settings-read-chip-working = Working
+settings-read-works = Read the text in the last image
+settings-read-failing = The last image could not be read
+settings-try-again = Try again
 # Said by screen readers with the switch: the chip's words, then the gray line.
 settings-meaning-spoken = { $state }. { $line }
 settings-read-section = Read text in images

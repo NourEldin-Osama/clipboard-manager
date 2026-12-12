@@ -38,6 +38,15 @@ pub enum Event {
     Status(String),
     /// An error to show, in the interface language (the log has it in English).
     Error(String),
+    /// Search by meaning failed with this error, which `Error` shows too:
+    /// its part of Settings keeps it beside its state.
+    SearchFailed(String),
+    /// Reading the text in images failed with this error, which `Error`
+    /// shows too.
+    ReadFailed(String),
+    /// The reader read an image, for the first time since it was chosen or
+    /// since it failed.
+    ReadWorks,
     /// A request to an Unsloth server at `from` failed, and Unsloth Studio
     /// runs at `studio` (D112): the window offers that address.
     StudioElsewhere {
@@ -122,6 +131,7 @@ impl Worker {
                     ocr: None,
                     ocr_failed: false,
                     ocr_error_shown: false,
+                    ocr_worked: false,
                     embedder: None,
                     backend: None,
                     have: HashSet::new(),
@@ -265,6 +275,8 @@ struct State {
     ocr_failed: bool,
     /// A failure to read an image was shown since the reader was chosen.
     ocr_error_shown: bool,
+    /// The reader read an image since it was chosen or last failed.
+    ocr_worked: bool,
     embedder: Option<Box<dyn Embedder>>,
     /// The model last asked for, to load again if a panic loses it.
     backend: Option<EmbedBackend>,
@@ -299,6 +311,19 @@ impl State {
         if let Some((from, studio)) = crate::net::studio_elsewhere(e) {
             self.emit(Event::StudioElsewhere { from, studio });
         }
+    }
+
+    /// A search by meaning error, shown, and kept by its part of Settings.
+    fn search_error(&self, text: String, e: &anyhow::Error) {
+        self.server_error(text.clone(), e);
+        self.emit(Event::SearchFailed(text));
+    }
+
+    /// A reading error, shown, and kept by its part of Settings.
+    fn read_error(&mut self, text: String, e: &anyhow::Error) {
+        self.ocr_worked = false;
+        self.server_error(text.clone(), e);
+        self.emit(Event::ReadFailed(text));
     }
 
     fn run(&mut self, rx: Receiver<Message>) {
@@ -346,6 +371,7 @@ impl State {
                 self.ocr = None;
                 self.ocr_failed = false;
                 self.ocr_error_shown = false;
+                self.ocr_worked = false;
             }
             Next::Ocr(id) => self.read_image(id),
             Next::OcrAgain(id) => {
@@ -369,7 +395,7 @@ impl State {
                 log::warn!("reading the text in item {id} failed: {e:#}");
             } else {
                 self.ocr_error_shown = true;
-                self.server_error(log_server_error!("error-ocr-unavailable", &e), &e);
+                self.read_error(log_server_error!("error-ocr-unavailable", &e), &e);
             }
             self.emit(Event::OcrFailed { id });
         }
@@ -448,7 +474,7 @@ impl State {
                 log::debug!("search by meaning failed: {e:#}");
             }
             Err(e) => {
-                self.server_error(log_server_error!("error-query-embedding", &e), &e);
+                self.search_error(log_server_error!("error-query-embedding", &e), &e);
                 if server_down(&e) {
                     self.search_answered(false);
                 }
@@ -505,7 +531,7 @@ impl State {
             Ok(None) => self.emit(Event::BackendOff),
             Err(e) if quiet => log::debug!("the search model still doesn't load: {e:#}"),
             Err(e) => {
-                self.server_error(log_server_error!("error-model", &e), &e);
+                self.search_error(log_server_error!("error-model", &e), &e);
                 self.emit(Event::BackendOff);
                 // Only a server that doesn't answer may come back by itself;
                 // a wrong setting waits for the user.
@@ -530,7 +556,7 @@ impl State {
                 Ok(o) => self.ocr = Some(o),
                 Err(e) => {
                     self.ocr_failed = true;
-                    self.server_error(log_server_error!("error-ocr-unavailable", &e), &e);
+                    self.read_error(log_server_error!("error-ocr-unavailable", &e), &e);
                 }
             }
         }
@@ -560,6 +586,10 @@ impl State {
         };
         let started = Instant::now();
         let text = ocr.recognize(&img)?;
+        if !self.ocr_worked {
+            self.ocr_worked = true;
+            self.emit(Event::ReadWorks);
+        }
         log::info!(
             "read the text in item {id} in {:.1} s",
             started.elapsed().as_secs_f32()
@@ -734,7 +764,7 @@ impl State {
             }
             Err(e) => {
                 self.index_error_shown = true;
-                self.server_error(log_server_error!("error-indexing", &e), &e);
+                self.search_error(log_server_error!("error-indexing", &e), &e);
                 None
             }
         };
@@ -850,6 +880,7 @@ mod tests {
             ocr: None,
             ocr_failed: false,
             ocr_error_shown: false,
+            ocr_worked: false,
             embedder: None,
             backend: None,
             have: HashSet::new(),
@@ -1031,13 +1062,15 @@ mod tests {
             .map(|event| match event {
                 Event::Status(_) => "status",
                 Event::Error(_) => "error",
+                // Its part of Settings keeps the error.
+                Event::SearchFailed(_) => "kept",
                 Event::BackendOff => "off",
                 // The window asks it again later.
                 Event::SearchServer { answering: false } => "not answering",
                 _ => "other",
             })
             .collect();
-        assert_eq!(seen, ["status", "error", "off", "not answering"]);
+        assert_eq!(seen, ["status", "error", "kept", "off", "not answering"]);
         drop((st, store));
         std::fs::remove_dir_all(dir).ok();
     }

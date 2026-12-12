@@ -130,6 +130,7 @@ impl App {
         let reader = d.text_reader();
         if reader != self.cfg.text_reader() {
             self.worker.send(Job::SetTextReader(reader.clone()));
+            self.read_state = super::ReadState::NotYet;
             // Images not read yet get read now; images already read keep
             // their text.
             if reader != TextReader::Off {

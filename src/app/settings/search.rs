@@ -60,6 +60,24 @@ fn meaning_switch(
     });
 }
 
+/// Reading's state: a chip in the state's color (gray while nothing was
+/// read yet) and a line that says what it means, as a row of the card.
+fn reading_state_row(ui: &mut Ui, color: Color32, words: &str, line: &str) {
+    card_row(ui, false, |ui| {
+        super::view::row_wrapped(ui, |ui| {
+            let weak = ui.visuals().weak_text_color();
+            let shade = if color == Color32::GRAY {
+                weak
+            } else {
+                text_shade(color, ui.visuals().dark_mode)
+            };
+            let job = super::view::pill_job(words, size::SMALL, shade, None);
+            icons::state_pill(ui, Icon::Dot, job, shade);
+            lbl(ui, line, size::SMALL, weak);
+        });
+    });
+}
+
 impl App {
     pub(super) fn search_page(&mut self, ui: &mut Ui, d: &mut Config) {
         let def = Config::default();
@@ -70,9 +88,15 @@ impl App {
         let in_use =
             d.search_engine == SearchEngine::Server && is_model_for(d, d.search_model, true);
         self.local_servers.look(ui.ctx());
+        let failing = state.0 == RED;
         section(ui, &t!("settings-meaning-section"), |ui| {
             let engine = d.search_engine;
             meaning_switch(ui, &mut d.search_engine, state);
+            // Why it doesn't work, and Try again.
+            if failing && d.search_engine == SearchEngine::Server {
+                let error = self.search_error.clone();
+                self.failure_row(ui, error, Command::TrySearchAgain);
+            }
             // Turned on with no model picked yet: the first one there is.
             if d.search_engine != engine && !is_model_for(d, d.search_model, true) {
                 d.search_model = models_for(d, true).first().copied();
@@ -186,6 +210,14 @@ impl App {
             if d.read_engine != engine && !is_model_for(d, d.read_model, false) {
                 d.read_model = models_for(d, false).first().copied();
             }
+            // How reading goes with the reader in use, and why it fails.
+            let reading = self.reading_state().filter(|_| d.read_engine == engine);
+            if let Some((color, words, line)) = reading {
+                reading_state_row(ui, color, &words, &line);
+                if let ReadState::Failed(error) = self.read_state.clone() {
+                    self.failure_row(ui, Some(error), Command::TryReadingAgain);
+                }
+            }
             let model_in_use = is_model_for(d, d.read_model, false);
             if d.read_engine == ReadEngine::Server && !model_in_use {
                 self.found_rows(ui, d, false);
@@ -205,6 +237,28 @@ impl App {
             }
             self.send_question(ui, d, false);
         });
+    }
+
+    /// What went wrong, all of it and to copy, and Try again, which runs
+    /// `again`: a row of the card.
+    fn failure_row(&mut self, ui: &mut Ui, error: Option<String>, again: Command) {
+        let mut copy = false;
+        let mut retry = false;
+        card_row(ui, false, |ui| {
+            if let Some(error) = &error {
+                copy = error_note(ui, error);
+            }
+            row(ui, |ui| {
+                let text = t!("settings-try-again");
+                retry = ui.button(txt(&text, size::CONTROL, None)).clicked();
+            });
+        });
+        if let Some(error) = error.filter(|_| copy) {
+            self.run(Command::CopyText(error));
+        }
+        if retry {
+            self.run(again);
+        }
     }
 
     /// The engine is a server, but no server has a model for it yet.

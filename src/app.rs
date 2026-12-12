@@ -55,6 +55,16 @@ enum Preview {
     Ready(TextureHandle),
 }
 
+/// How reading the text in images went since the reader was chosen.
+#[derive(Clone, Debug, PartialEq)]
+enum ReadState {
+    /// No image was read yet.
+    NotYet,
+    Works,
+    /// The error the last failure showed.
+    Failed(String),
+}
+
 #[derive(PartialEq)]
 enum BackendState {
     Off,
@@ -594,6 +604,8 @@ pub(super) enum Command {
     StartRecordingAgain,
     /// Asks the search server again now, instead of at the next retry.
     TrySearchAgain,
+    /// Makes the reader again and reads the images that failed again.
+    TryReadingAgain,
     /// Puts the address where Unsloth Studio runs now, `studio`, in the saved
     /// Unsloth servers at `from`, and uses it (D112).
     UseStudioAddress {
@@ -894,6 +906,10 @@ pub struct App {
     search_retry: Option<Retry>,
     /// Images whose text couldn't be read; they offer Try again.
     ocr_failed: HashSet<u64>,
+    /// The last error of search by meaning, until it works again.
+    search_error: Option<String>,
+    /// How reading the text in images went since the reader was chosen.
+    read_state: ReadState,
 
     query: String,
     query_changed: Option<Instant>,
@@ -1196,6 +1212,8 @@ impl App {
             next_age_prune: None,
             search_retry: None,
             ocr_failed: HashSet::new(),
+            search_error: None,
+            read_state: ReadState::NotYet,
             query: String::new(),
             query_changed: None,
             query_seq: 0,
@@ -1399,6 +1417,7 @@ impl App {
         self.query_vec = None;
         // A new choice starts fresh; the worker says if this one fails too.
         self.search_retry = None;
+        self.search_error = None;
         self.backend = if b == EmbedBackend::None {
             BackendState::Off
         } else {
@@ -2285,6 +2304,14 @@ impl App {
                 self.worker.send(Job::Probe);
                 self.search_retry = Some(Retry::new(Instant::now()));
             }
+            Command::TryReadingAgain => {
+                self.read_state = ReadState::NotYet;
+                self.worker.send(Job::SetTextReader(self.cfg.text_reader()));
+                for id in std::mem::take(&mut self.ocr_failed) {
+                    self.worker.send(Job::OcrAgain(id));
+                }
+                self.dirty = true;
+            }
             Command::RestartExplorer => {
                 #[cfg(windows)]
                 self.restart_explorer();
@@ -2843,6 +2870,9 @@ impl App {
             match e {
                 Event::Status(s) => self.status = s,
                 Event::Error(s) => self.set_error(s),
+                Event::SearchFailed(s) => self.search_error = Some(s),
+                Event::ReadFailed(s) => self.read_state = ReadState::Failed(s),
+                Event::ReadWorks => self.read_state = ReadState::Works,
                 Event::StudioElsewhere { from, studio } => self.offer_studio(from, studio),
                 Event::Queue(n) => {
                     self.queue_total = run_total(self.queue_total, self.queue, n);
@@ -2885,6 +2915,7 @@ impl App {
                     }
                     self.library.set_embeddings(stored);
                     self.status.clear();
+                    self.search_error = None;
                     self.backend = BackendState::Ready { key, images };
                     // Loaded on a retry: this already sends what is missing.
                     self.search_retry = None;
@@ -2902,6 +2933,7 @@ impl App {
                     }
                 }
                 Event::SearchServer { answering: true } => {
+                    self.search_error = None;
                     // Items that failed or waited meanwhile go again.
                     if self.search_retry.take().is_some() {
                         self.index_missing();
