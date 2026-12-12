@@ -236,17 +236,6 @@ pub(super) fn is_model_for(d: &Config, at: Option<ModelRef>, search: bool) -> bo
         .is_some_and(|(_, m)| is_search(m) == search)
 }
 
-/// 12,345: numbers as the history size shows them.
-fn thousands(n: u64) -> String {
-    n.to_string()
-        .as_bytes()
-        .rchunks(3)
-        .rev()
-        .map(|c| std::str::from_utf8(c).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 /// A new type fills in its usual address and name, unless the user typed
 /// others: a server on another port keeps its port.
 fn choose_kind(server: &mut Server, kind: ServerKind) {
@@ -818,7 +807,7 @@ fn finish_fill(
                 t!(
                     "settings-model-fill-found",
                     name = super::bidi::isolate(&entry.name),
-                    tokens = thousands(entry.limit.context)
+                    tokens = crate::app::thousands(entry.limit.context)
                 )
             } else {
                 t!(
@@ -3351,12 +3340,5 @@ mod tests {
         assert_eq!(d.read_engine, ReadEngine::Server);
         assert_eq!(d.read_model, Some(at));
         assert_eq!(d.search_engine, SearchEngine::Off);
-    }
-
-    #[test]
-    fn big_numbers_get_commas() {
-        assert_eq!(thousands(7), "7");
-        assert_eq!(thousands(32768), "32,768");
-        assert_eq!(thousands(1_048_576), "1,048,576");
     }
 }

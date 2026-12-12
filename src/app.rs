@@ -3800,8 +3800,8 @@ fn run_total(total: usize, before: usize, left: usize) -> usize {
     }
 }
 
-/// `n` with commas between its thousands: "5,000".
-fn thousands(n: usize) -> String {
+/// A whole number with commas between its thousands: "5,000".
+fn thousands(n: impl std::fmt::Display) -> String {
     n.to_string()
         .as_bytes()
         .rchunks(3)
@@ -4248,6 +4248,13 @@ mod tests {
             forget_unseen_secret(&mut message(2, Duration::MAX), later(999), false),
             None
         );
+    }
+
+    #[test]
+    fn big_numbers_get_commas() {
+        assert_eq!(thousands(7_usize), "7");
+        assert_eq!(thousands(32768_u64), "32,768");
+        assert_eq!(thousands(1_048_576_u64), "1,048,576");
     }
 
     /// One or two words show for a glance; a sentence as long as a message
