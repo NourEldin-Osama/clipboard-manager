@@ -590,6 +590,16 @@ pub(super) fn pill_height(text_height: f32) -> f32 {
     text_height.max(PILL_ICON) + PILL_PAD.y * 2.0
 }
 
+/// How wide a pill with the label `job` is.
+pub(super) fn pill_width(ui: &Ui, job: egui::text::LayoutJob) -> f32 {
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    pill_galley_width(&g)
+}
+
+fn pill_galley_width(g: &egui::Galley) -> f32 {
+    PILL_ICON + ICON_GAP + g.size().x + PILL_PAD.x * 2.0
+}
+
 /// A pill button with an icon and a label; tinted while `selected`.
 pub(super) fn pill(
     ui: &mut Ui,
@@ -621,8 +631,7 @@ fn pill_with(
     icon_color: Option<Color32>,
 ) -> egui::Response {
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let width = PILL_ICON + ICON_GAP + g.size().x + PILL_PAD.x * 2.0;
-    let size = Vec2::new(width, pill_height(g.size().y));
+    let size = Vec2::new(pill_galley_width(&g), pill_height(g.size().y));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let v = ui.visuals();
     if selected {

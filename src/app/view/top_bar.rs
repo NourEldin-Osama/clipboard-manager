@@ -511,14 +511,6 @@ impl App {
         if tags.is_empty() {
             return;
         }
-        ui.add_space(space::SMALL);
-        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 18.0), Sense::hover());
-        ui.painter().rect_filled(
-            sep_rect,
-            CornerRadius::ZERO,
-            ui.visuals().weak_text_color().gamma_multiply(0.3),
-        );
-        ui.add_space(space::SMALL);
         const SHOWN: usize = 6;
         let mut clicked: Option<String> = None;
         let mut delete: Option<String> = None;
@@ -529,42 +521,42 @@ impl App {
         if let Some(a) = tags.iter().skip(SHOWN).find(|(t, _)| is_active(t)) {
             shown.push(a);
         }
+        // A tag counts what choosing it would show (D96).
+        let folded = self.weaker_folded();
+        let counts = self.filter_counts.as_ref();
+        let (text_color, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
+        let dark = ui.visuals().dark_mode;
+        let tag_job = |t: &str, all: usize| {
+            let sel = is_active(t);
+            let n = counts.map_or(all, |c| c.tag(t, folded));
+            let shade = tag_shade(tag_color(t), dark);
+            let (fg, count_color) = if sel {
+                (shade, shade)
+            } else {
+                (text_color, weak)
+            };
+            (
+                pill_job(t, size::CONTROL, fg, Some((n.to_string(), count_color))),
+                n,
+            )
+        };
+        let first_width = shown
+            .first()
+            .map_or(0.0, |(t, all)| icons::pill_width(ui, tag_job(t, *all).0));
+        tags_divider(ui, first_width);
         for (t, all) in &shown {
             let sel = is_active(t);
-            // A tag counts what choosing it would show (D96).
-            let folded = self.weaker_folded();
-            let n = self
-                .filter_counts
-                .as_ref()
-                .map_or(*all, |c| c.tag(t, folded));
+            let (job, n) = tag_job(t, *all);
             let dim = n == 0 && !sel;
             let c = tag_color(t);
-            let shade = tag_shade(c, ui.visuals().dark_mode);
-            let job = pill_job(
-                t,
-                size::CONTROL,
-                if sel {
-                    shade
-                } else {
-                    ui.visuals().text_color()
-                },
-                Some((
-                    n.to_string(),
-                    if sel {
-                        shade
-                    } else {
-                        ui.visuals().weak_text_color()
-                    },
-                )),
-            );
-            let pill = ui
-                .scope(|ui| {
-                    if dim {
-                        ui.multiply_opacity(DIMMED);
-                    }
-                    icons::pill(ui, Icon::Tag, job, c, sel)
-                })
-                .inner;
+            // Dimmed in this row itself, as the kind chips are: a child row
+            // would place the tag without wrapping it onto the next row.
+            let opacity = ui.opacity();
+            if dim {
+                ui.multiply_opacity(DIMMED);
+            }
+            let pill = icons::pill(ui, Icon::Tag, job, c, sel);
+            ui.set_opacity(opacity);
             let r = tip(
                 pill,
                 &if sel {
@@ -592,8 +584,6 @@ impl App {
             .filter(|(t, _)| !is_active(t))
             .collect();
         if !rest.is_empty() {
-            let folded = self.weaker_folded();
-            let counts = self.filter_counts.as_ref();
             let more = mode_button(ui, &t!("tags-more", count = rest.len()), false);
             let opened = more.clicked();
             // A long list gets a search at its top, as the programs' has; a
@@ -642,6 +632,31 @@ impl App {
             self.run(Command::DeleteTag(t));
         }
     }
+}
+
+/// The room on each side of the line between the filters and the tags.
+const TAGS_DIVIDER_ROOM: f32 = space::SMALL;
+
+/// The line between the filters and the tags, in the wrapping row of
+/// filters, kept on one row with the first tag, `first_width` wide. Where
+/// the two don't fit after the filters, the tags start the next row
+/// without the line, so it never stands alone at a row's end or start.
+fn tags_divider(ui: &mut Ui, first_width: f32) {
+    let line = Vec2::new(1.0, 18.0);
+    let gap = ui.spacing().item_spacing.x;
+    let needed = TAGS_DIVIDER_ROOM + line.x + gap + TAGS_DIVIDER_ROOM + first_width;
+    if ui.available_size_before_wrap().x < needed {
+        ui.end_row();
+        return;
+    }
+    ui.add_space(TAGS_DIVIDER_ROOM);
+    let (rect, _) = ui.allocate_exact_size(line, Sense::hover());
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::ZERO,
+        ui.visuals().weak_text_color().gamma_multiply(0.3),
+    );
+    ui.add_space(TAGS_DIVIDER_ROOM);
 }
 
 /// Up to this many tags in the "+N tags" menu, it has no search.
@@ -1105,6 +1120,84 @@ mod tests {
     fn the_filter_chips_stay_at_the_top_in_arabic() {
         if crate::i18n::arabic_run() {
             check_chips_stay_at_the_top();
+        }
+    }
+
+    /// The line before the tags stays on the row of the first tag, after
+    /// filters of any width; where both don't fit, the first tag starts the
+    /// next row without the line. The tag stays inside the filters' room.
+    fn check_tags_divider() {
+        let ctx = egui::Context::default();
+        let room = Rect::from_min_size(Pos2::new(16.0, 20.0), Vec2::new(400.0, 28.0));
+        let first = 80.0;
+        for filled in (30..=400).step_by(3).map(|n| n as f32) {
+            let mut tag = Rect::NOTHING;
+            let mut filler = Rect::NOTHING;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut row = filter_chips_ui(ui, room);
+                // Filters up to `filled` points wide, as chips of 60.
+                let mut left = filled;
+                while left > 0.0 {
+                    let width = left.min(60.0);
+                    filler = row
+                        .allocate_exact_size(Vec2::new(width, 28.0), Sense::hover())
+                        .0;
+                    left -= 60.0;
+                }
+                tags_divider(&mut row, first);
+                tag = row
+                    .allocate_exact_size(Vec2::new(first, 28.0), Sense::hover())
+                    .0;
+            });
+            output.textures_delta.clear();
+            let lines: Vec<Rect> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(shape) if shape.rect.width() <= 1.0 => Some(shape.rect),
+                    _ => None,
+                })
+                .collect();
+            let at = format!(
+                "rtl {}, filled {filled}: tag {tag:?}, lines {lines:?}",
+                i18n::rtl()
+            );
+            assert!(
+                tag.left() >= room.left() - 0.5 && tag.right() <= room.right() + 0.5,
+                "{at}"
+            );
+            let row_start = flip(room, Rect::from_min_size(room.min, tag.size()));
+            let starts_a_row = (tag.left() - row_start.left()).abs() < 0.5;
+            match lines.as_slice() {
+                [] => assert!(starts_a_row, "{at}"),
+                [line] => {
+                    assert!(!starts_a_row, "{at}");
+                    assert!((line.center().y - tag.center().y).abs() < 0.5, "{at}");
+                    assert!((filler.center().y - tag.center().y).abs() < 0.5, "{at}");
+                }
+                _ => panic!("{at}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_tags_line_stays_with_the_first_tag() {
+        check_tags_divider();
+    }
+
+    #[test]
+    fn the_tags_line_stays_with_the_first_tag_right_to_left() {
+        crate::i18n::passes_in_arabic(
+            module_path!(),
+            "the_tags_line_stays_with_the_first_tag_in_arabic",
+        );
+    }
+
+    #[test]
+    #[ignore = "run in a process of its own by the_tags_line_stays_with_the_first_tag_right_to_left"]
+    fn the_tags_line_stays_with_the_first_tag_in_arabic() {
+        if crate::i18n::arabic_run() {
+            check_tags_divider();
         }
     }
 
