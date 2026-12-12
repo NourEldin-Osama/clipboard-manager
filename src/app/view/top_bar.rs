@@ -18,15 +18,22 @@ impl App {
                     .fill(fill),
             )
             .show(ui, |ui| {
+                // The search field takes the room the buttons at the far end
+                // used last time, less its outline (up to 1.5 px on each
+                // side). When their width changes, a second pass of the same
+                // frame lays the bar out again. Where that room is too small
+                // for the field (a window narrowed below its least width or
+                // zoomed in), the buttons keep their row and the field takes
+                // the whole row under them.
+                let gap = ui.spacing().item_spacing.x;
+                let outline = 2.0 * SEARCH_FOCUS_EDGE;
+                let room = ui.available_width() - outline;
+                let beside = room - self.top_actions_w - gap;
+                let stacked = beside < search_field_least(ui, self.cfg.search_mode);
                 row(ui, |ui| {
-                    // The search field takes the room the buttons at the far
-                    // end used last time, less its outline (up to 1.5 px on
-                    // each side). When their width changes, a second pass of
-                    // the same frame lays the bar out again.
-                    let gap = ui.spacing().item_spacing.x;
-                    let outline = 2.0 * SEARCH_FOCUS_EDGE;
-                    let w = (ui.available_width() - self.top_actions_w - gap - outline).max(200.0);
-                    self.search_field(ui, w);
+                    if !stacked {
+                        self.search_field(ui, beside);
+                    }
                     let used = far(ui, |ui| {
                         // On the button background of the controls beside it.
                         let fill = Some(ui.visuals().widgets.inactive.weak_bg_fill);
@@ -64,6 +71,10 @@ impl App {
                             .request_discard("the top bar's buttons changed width");
                     }
                 });
+                if stacked {
+                    ui.add_space(space::SMALL);
+                    row(ui, |ui| self.search_field(ui, room));
+                }
                 ui.add_space(space::TINY);
                 self.filter_chips(ui);
             });
@@ -115,7 +126,12 @@ impl App {
                 ui.set_width(width - space::MEDIUM - SEARCH_END_ROOM);
                 ui.set_height(SEARCH_HEIGHT);
                 ui.with_layout(row_layout(), |ui| {
-                    icons::glyph(ui, Icon::Search, 16.0, ui.visuals().weak_text_color());
+                    icons::glyph(
+                        ui,
+                        Icon::Search,
+                        SEARCH_ICON,
+                        ui.visuals().weak_text_color(),
+                    );
                     let hint = match &self.backend {
                         BackendState::Ready { images: true, .. } => t!("search-hint-images"),
                         BackendState::Ready { .. } => t!("search-hint-meaning"),
@@ -148,7 +164,7 @@ impl App {
                         .text_color(ui.visuals().text_color())
                         .desired_width(
                             (ui.available_width() - search_buttons_width(ui, self.cfg.search_mode))
-                                .max(80.0),
+                                .max(SEARCH_TEXT_LEAST),
                         );
                     let resp = ui.add(te);
                     set_name(&resp, hint.trim_end_matches('…'));
@@ -679,6 +695,23 @@ const MODE_NOTE_MARGIN: Margin = Margin::symmetric(MODE_TEXT_START as i8, MODE_N
 
 /// The room above and below the note's text.
 const MODE_NOTE_DOWN: f32 = 6.0;
+
+/// How narrow the search field can be with its search mode `mode`: its
+/// margins, its icon, the least room for typing and its buttons.
+fn search_field_least(ui: &Ui, mode: SearchMode) -> f32 {
+    let gap = ui.spacing().item_spacing.x;
+    space::MEDIUM
+        + SEARCH_END_ROOM
+        + SEARCH_ICON
+        + gap
+        + SEARCH_TEXT_LEAST
+        + search_buttons_width(ui, mode)
+}
+
+/// How big the search field's icon is, and the least room it keeps for
+/// the typed words.
+const SEARCH_ICON: f32 = 16.0;
+const SEARCH_TEXT_LEAST: f32 = 80.0;
 
 /// The room the search field leaves after its text for its buttons, in any
 /// language: the gap, the button of search mode `mode` and the clear
