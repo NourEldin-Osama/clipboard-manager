@@ -849,8 +849,7 @@ fn layout_controls(
         let at = flip(switch, at);
         let button = LayoutButton {
             id: egui::Id::unique(("view", i)),
-            // A part of a choice of one.
-            role: egui::Role::RadioButton,
+            is_toggle: false,
             name: hint(&mode.label(), &keys.view),
             icon: view_icon(mode),
             lit: lit_view == mode,
@@ -862,8 +861,7 @@ fn layout_controls(
     }
     let button = LayoutButton {
         id: egui::Id::unique("details-pane-button"),
-        // A button that stays pressed while the pane is open.
-        role: egui::Role::Button,
+        is_toggle: true,
         name: hint(&t!("top-details-pane"), &keys.details),
         // Detail's icon, which `icons::paint` mirrors in Arabic.
         icon: Icon::Detail,
@@ -881,8 +879,10 @@ fn layout_controls(
 /// One button of the layout controls.
 struct LayoutButton {
     id: egui::Id,
-    /// What a screen reader calls it; it also hears whether it is lit.
-    role: egui::Role,
+    /// A button that stays lit while its pane is open, and that a click
+    /// turns off again. Otherwise a part of a choice of one, where a click
+    /// on the lit part does nothing.
+    is_toggle: bool,
     /// Its name and its tip.
     name: String,
     icon: Icon,
@@ -891,10 +891,18 @@ struct LayoutButton {
 
 impl LayoutButton {
     /// Draws the button in `rect` with `round` corners: tinted while lit,
-    /// lighter under the pointer, its icon in the middle.
+    /// lighter under the pointer, darker while pressed, its icon in the
+    /// middle. A lit one answers the pointer only when a click turns it off.
     fn show(&self, ui: &Ui, rect: Rect, round: CornerRadius) -> egui::Response {
         let resp = ui.interact(rect, self.id, Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(self.role, true, self.lit, &self.name));
+        // What a screen reader calls it; it also hears whether it is lit.
+        let role = if self.is_toggle {
+            egui::Role::Button
+        } else {
+            egui::Role::RadioButton
+        };
+        resp.widget_info(|| egui::WidgetInfo::selected(role, true, self.lit, &self.name));
+        let is_pressed = resp.is_pointer_button_down_on();
         let v = ui.visuals();
         if self.lit {
             // Stronger on a dark track, so the lit button stands out. Mixed
@@ -905,6 +913,12 @@ impl LayoutButton {
             let edge = Stroke::new(1.0, accent().gamma_multiply(0.55));
             ui.painter()
                 .rect(rect, round, face, edge, egui::StrokeKind::Inside);
+            if self.is_toggle && resp.hovered() {
+                ui.painter().rect_filled(rect, round, lit(is_pressed));
+            }
+        } else if is_pressed {
+            ui.painter()
+                .rect_filled(rect, round, v.widgets.active.weak_bg_fill);
         } else if resp.hovered() {
             ui.painter()
                 .rect_filled(rect, round, v.widgets.hovered.weak_bg_fill);
@@ -930,7 +944,9 @@ fn word_button(ui: &mut Ui, icon: Icon, word: &str) -> egui::Response {
     let v = ui.visuals();
     let p = ui.painter();
     // The view switcher's background, so it reads as a button.
-    let fill = if resp.hovered() {
+    let fill = if resp.is_pointer_button_down_on() {
+        v.widgets.active.weak_bg_fill
+    } else if resp.hovered() {
         v.widgets.hovered.weak_bg_fill
     } else {
         v.widgets.inactive.weak_bg_fill

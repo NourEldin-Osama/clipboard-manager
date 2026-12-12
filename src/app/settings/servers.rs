@@ -441,32 +441,13 @@ fn model_option(
         // The arrow keys move through the list; the row they reach shows.
         resp.scroll_to_me(None);
     }
+    let is_lit = resp.hovered() || resp.has_focus();
+    let is_pressed = resp.is_pointer_button_down_on();
+    paint_option_back(ui, rect, chosen, is_lit, is_pressed);
     let v = ui.visuals();
-    let a = accent();
-    let corners = CornerRadius::same(radius::MEDIUM);
     let p = ui.painter();
-    if chosen {
-        p.rect_filled(
-            rect,
-            corners,
-            a.gamma_multiply(if v.dark_mode { 0.16 } else { 0.10 }),
-        );
-        let bar = Rect::from_min_size(
-            rect.min + Vec2::new(0.0, 10.0),
-            Vec2::new(3.0, rect.height() - 20.0),
-        );
-        p.rect_filled(flip(rect, bar), CornerRadius::same(radius::SMALL), a);
-    }
-    if resp.hovered() || resp.has_focus() {
-        let fill = if chosen {
-            a.gamma_multiply(0.06)
-        } else {
-            v.widgets.hovered.weak_bg_fill
-        };
-        p.rect_filled(rect, corners, fill);
-    }
     let title = if chosen {
-        text_shade(a, v.dark_mode)
+        text_shade(accent(), v.dark_mode)
     } else {
         v.strong_text_color()
     };

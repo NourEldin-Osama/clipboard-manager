@@ -1027,6 +1027,33 @@ pub(super) fn mode_menu_width(ui: &Ui) -> f32 {
         .ceil()
 }
 
+/// The back of one option in a list of options, such as a search mode or a
+/// model: the chosen one tinted with the accent, with a bar where reading
+/// starts. A `lit` one (under the pointer, or holding the keyboard) is a
+/// step lighter, and a pressed one shows the press.
+pub(crate) fn paint_option_back(ui: &Ui, rect: Rect, chosen: bool, lit: bool, pressed: bool) {
+    let v = ui.visuals();
+    let p = ui.painter();
+    let a = accent();
+    let corners = CornerRadius::same(radius::MEDIUM);
+    if chosen {
+        p.rect_filled(rect, corners, chosen_option(a, v.dark_mode));
+        let bar = Rect::from_min_size(
+            rect.min + Vec2::new(0.0, 10.0),
+            Vec2::new(3.0, rect.height() - 20.0),
+        );
+        p.rect_filled(flip(rect, bar), CornerRadius::same(radius::SMALL), a);
+    }
+    if lit || pressed {
+        let fill = match (chosen, pressed) {
+            (true, _) => chosen_option_lit(a, pressed),
+            (false, true) => v.widgets.active.weak_bg_fill,
+            (false, false) => v.widgets.hovered.weak_bg_fill,
+        };
+        p.rect_filled(rect, corners, fill);
+    }
+}
+
 /// One search-mode choice, `width` wide: name and help in a single target,
 /// the active one tinted, edged and ticked.
 pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) -> egui::Response {
@@ -1034,41 +1061,12 @@ pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) 
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, mode_label(m))
     });
+    let is_pressed = resp.is_pointer_button_down_on();
+    paint_option_back(ui, rect, active, resp.hovered(), is_pressed);
     let v = ui.visuals();
     let p = ui.painter();
-    let a = accent();
-    let r = CornerRadius::same(radius::MEDIUM);
-    if active {
-        p.rect_filled(
-            rect,
-            r,
-            a.gamma_multiply(if v.dark_mode { 0.16 } else { 0.10 }),
-        );
-        p.rect_filled(
-            flip(
-                rect,
-                Rect::from_min_size(
-                    rect.min + Vec2::new(0.0, 10.0),
-                    Vec2::new(3.0, rect.height() - 20.0),
-                ),
-            ),
-            CornerRadius::same(radius::SMALL),
-            a,
-        );
-    }
-    if resp.hovered() {
-        p.rect_filled(
-            rect,
-            r,
-            if active {
-                a.gamma_multiply(0.06)
-            } else {
-                v.widgets.hovered.weak_bg_fill
-            },
-        );
-    }
     let title = if active {
-        text_shade(a, v.dark_mode)
+        text_shade(accent(), v.dark_mode)
     } else {
         v.strong_text_color()
     };

@@ -215,6 +215,18 @@ pub(crate) fn faint_tint(color: Color32) -> Color32 {
     color.gamma_multiply(0.14)
 }
 
+/// The tint of the chosen option in a list of options, such as a search
+/// mode or a model.
+pub(crate) fn chosen_option(accent: Color32, dark: bool) -> Color32 {
+    accent.gamma_multiply(if dark { 0.16 } else { 0.10 })
+}
+
+/// Laid over the chosen option: faint under the pointer, stronger while it
+/// is pressed.
+pub(crate) fn chosen_option_lit(accent: Color32, pressed: bool) -> Color32 {
+    accent.gamma_multiply(if pressed { 0.12 } else { 0.06 })
+}
+
 /// The face of a choice's chosen option, tinted with the accent so the
 /// chosen one is the colored one: on the light face in the light theme, on
 /// the darker track in dark, where the accent's light shade stays readable.
@@ -1187,10 +1199,7 @@ mod tests {
                     ),
                     (
                         "chosen search mode",
-                        over(
-                            a.gamma_multiply(if dark { 0.16 } else { 0.10 }),
-                            v.window_fill,
-                        ),
+                        over(chosen_option(a, dark), v.window_fill),
                     ),
                     // Also search by meaning's state while it has no color.
                     ("gray chip", over(faint_tint(weak), content)),
@@ -1472,10 +1481,7 @@ mod tests {
                     ("search mode button", over(a.gamma_multiply(0.12), panel)),
                     (
                         "chosen search mode",
-                        over(
-                            a.gamma_multiply(if dark { 0.16 } else { 0.10 }),
-                            v.window_fill,
-                        ),
+                        over(chosen_option(a, dark), v.window_fill),
                     ),
                     (
                         "shortcut being recorded",
