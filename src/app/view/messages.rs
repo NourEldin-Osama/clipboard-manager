@@ -46,6 +46,9 @@ const SPACE: f32 = 10.0;
 const CLOSE: f32 = 13.0;
 const CLOSE_AT: f32 = 10.0;
 const CLOSE_ROOM: f32 = 19.0;
+/// How far the close button's target reaches past its icon: 24 points
+/// across, easier to hit than it looks.
+const CLOSE_REACH: f32 = 5.5;
 /// Around the download's progress line, which sits under the title.
 const PROGRESS_ABOVE: f32 = 7.0;
 const PROGRESS_BELOW: f32 = 4.0;
@@ -777,15 +780,29 @@ pub(super) fn paint_content(
         icons::paint(ui.painter(), icon_at, icon, color);
         left += ICON + SPACE;
     }
+    // The title and the second line, read out as one message.
+    let text_rect = m(Rect::from_min_size(
+        Pos2::new(left, mid - text_h / 2.0),
+        Vec2::new(laid.text_w, text_h),
+    ));
+    let spoken = match &toast.detail {
+        Some(detail) => format!("{}\n{detail}", toast.text),
+        None => toast.text.clone(),
+    };
+    let text_node = ui.interact(
+        text_rect,
+        egui::Id::unique(("toast-text", toast.id)),
+        Sense::hover(),
+    );
+    text_node.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
     let closes = app_icon.is_none();
     if closes {
         let at = m(Rect::from_min_size(
             Pos2::new(card.right() - CLOSE_AT - CLOSE, card.top() + CLOSE_AT),
             Vec2::splat(CLOSE),
         ));
-        // Easier to hit than it looks.
         let r = ui.interact(
-            at.expand(4.0),
+            at.expand(CLOSE_REACH),
             egui::Id::unique(("toast-close", toast.id)),
             Sense::click(),
         );
@@ -1370,10 +1387,11 @@ mod tests {
                 card.right() - at.right()
             };
             assert!(
-                (from_end - (CLOSE_AT - 4.0)).abs() < 0.5,
+                (from_end - (CLOSE_AT - CLOSE_REACH)).abs() < 0.5,
                 "{at:?} in {card:?}"
             );
-            assert!((at.top() - card.top() - (CLOSE_AT - 4.0)).abs() < 0.5);
+            assert!((at.top() - card.top() - (CLOSE_AT - CLOSE_REACH)).abs() < 0.5);
+            assert!((at.width() - 24.0).abs() < 0.5, "{at:?}");
             for (name, other) in buttons.iter().filter(|(name, _)| *name != close) {
                 assert!(
                     !other.intersects(at),

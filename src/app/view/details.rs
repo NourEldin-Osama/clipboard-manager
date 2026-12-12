@@ -494,11 +494,9 @@ impl App {
                 if enter {
                     // Enter adds and keeps the field open for the next tag.
                     add = Some(std::mem::take(text));
-                } else if r.lost_focus() {
-                    // Clicking away keeps what was typed and closes the field.
-                    add = Some(std::mem::take(text));
-                    close_input = true;
                 }
+                let lost_focus = !enter && r.lost_focus();
+                let mut on_suggestion = false;
                 let mut suggestions = known
                     .iter()
                     .filter(|(k, _)| {
@@ -509,20 +507,28 @@ impl App {
                     .peekable();
                 if suggestions.peek().is_some() {
                     for (k, _) in suggestions {
-                        if ui
-                            .add(
-                                egui::Button::new(txt(
-                                    &format!("+ {k}"),
-                                    size::SMALL,
-                                    Some(tag_shade(tag_color(k), ui.visuals().dark_mode)),
-                                ))
-                                .frame_when_inactive(false),
-                            )
-                            .clicked()
-                        {
+                        let button = ui.add(
+                            egui::Button::new(txt(
+                                &format!("+ {k}"),
+                                size::SMALL,
+                                Some(tag_shade(tag_color(k), ui.visuals().dark_mode)),
+                            ))
+                            .frame_when_inactive(false),
+                        );
+                        // egui takes the focus from the field when the mouse
+                        // is pressed, before the button's click on release.
+                        on_suggestion |= button.contains_pointer();
+                        if button.clicked() {
                             add = Some(k.clone());
+                            text.clear();
+                            self.tag_focus = true;
                         }
                     }
+                }
+                if lost_focus && !on_suggestion {
+                    // Clicking away keeps what was typed and closes the field.
+                    add = Some(std::mem::take(text));
+                    close_input = true;
                 }
             } else {
                 let job = pill_job(

@@ -87,6 +87,8 @@ pub(super) enum Done {
     /// Explorer restarted for Win+V, or why it didn't (D109).
     #[cfg(windows)]
     ExplorerRestarted(Result<(), crate::win_v::RestartRefused>),
+    /// Pressing Ctrl+V in the program didn't work; the item is copied.
+    PasteFailed,
     /// A task crashed; the ones after it still run.
     Crashed,
 }
@@ -134,6 +136,18 @@ impl Background {
     /// Runs `task` after the tasks sent before it.
     pub(super) fn run(&self, task: impl FnOnce() -> Done + Send + 'static) {
         let _ = self.tasks.send(Box::new(task));
+    }
+
+    /// Brings `target` to the front and presses Ctrl+V in it, on a thread of
+    /// its own; says when that fails.
+    pub(super) fn paste_into(&self, target: crate::paste::Window) {
+        let reply = self.reply.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::paste::paste_into(target) {
+                log::warn!("pasting failed, the item is copied: {e:#}");
+                reply.send(Done::PasteFailed);
+            }
+        });
     }
 
     /// Reads the files and folders on a new thread, sending them in batches.

@@ -169,10 +169,18 @@ impl App {
                     self.backup_dialog = Some(dialog);
                     self.start_restore(file, password);
                 }
-                None => {
-                    self.close_backup_dialog();
-                    self.save_backup(dialog.password);
-                }
+                // A cancelled file window leaves the password window open
+                // with what was typed.
+                None => match self.pick_backup_file() {
+                    Some(file) => {
+                        self.close_backup_dialog();
+                        self.save_backup(file, dialog.password);
+                    }
+                    None => {
+                        dialog.focus = true;
+                        self.backup_dialog = Some(dialog);
+                    }
+                },
             },
         }
     }
@@ -189,9 +197,8 @@ impl App {
         self.after_dialog();
     }
 
-    /// Asks where to save a new backup locked with `password`, then writes
-    /// it on a thread of its own.
-    fn save_backup(&mut self, password: String) {
+    /// Asks where to save a new backup; `None` when the user cancelled.
+    fn pick_backup_file(&self) -> Option<PathBuf> {
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
         let name = t!("backup-file-name", date = date);
         let picked = rfd::FileDialog::new()
@@ -199,9 +206,12 @@ impl App {
             .add_filter(t!("backup-file-type"), &[EXTENSION])
             .save_file();
         self.after_dialog();
-        let Some(file) = picked else {
-            return;
-        };
+        picked
+    }
+
+    /// Writes a new backup locked with `password` to `file`, on a thread of
+    /// its own.
+    fn save_backup(&mut self, file: PathBuf, password: String) {
         let items = self.library.items().to_vec();
         let progress = Arc::new(BackupProgress::default());
         progress.total.store(items.len(), Ordering::Relaxed);
@@ -291,7 +301,8 @@ impl App {
                 let text = t!("toast-backup-restored", count = restored.added);
                 let toast = self.toast_with(text, DONE_FOR);
                 toast.icon = Some(Icon::Check);
-                toast.detail = Some(t!("toast-backup-skipped", count = restored.skipped));
+                toast.detail = (restored.skipped > 0)
+                    .then(|| t!("toast-backup-skipped", count = restored.skipped));
                 // The history's limit and age apply to the items it brought.
                 self.prune(true);
             }
@@ -450,7 +461,12 @@ impl BackupDialog {
         if std::mem::take(&mut self.focus) {
             field.request_focus();
         }
-        entered |= enter_pressed(ui, &field);
+        // In a new backup Enter in the first field goes on to the second.
+        if self.file.is_none() && enter_pressed(ui, &field) {
+            ui.memory_mut(|m| m.request_focus(password_field(true)));
+        } else {
+            entered |= enter_pressed(ui, &field);
+        }
         if self.file.is_none() {
             ui.add_space(space::SMALL);
             row(ui, |ui| {

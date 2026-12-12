@@ -954,6 +954,7 @@ status-connecting = جارٍ الاتصال بـ { $host }…
 toast-copied = تم النسخ
 toast-copied-admin = تم النسخ. ذلك البرنامج يعمل كمسؤول، لذا لا يسمح Windows لهذا التطبيق باللصق فيه. اضغط Ctrl+V هناك.
 toast-copied-text = تم نسخ النص
+toast-paste-failed = تم النسخ. اضغط Ctrl+V للصق.
 toast-saved = تم الحفظ
 toast-deleted = تم الحذف
 toast-updated = تم التحديث إلى الإصدار { $version }

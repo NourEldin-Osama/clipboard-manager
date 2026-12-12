@@ -878,6 +878,7 @@ status-connecting = Connecting to { $host }…
 toast-copied = Copied
 toast-copied-admin = Copied. That program runs as administrator, so Windows doesn't let this app paste into it. Press Ctrl+V there.
 toast-copied-text = Copied text
+toast-paste-failed = Copied. Press Ctrl+V to paste.
 toast-saved = Saved
 toast-deleted = Deleted
 toast-updated = Updated to { $version }

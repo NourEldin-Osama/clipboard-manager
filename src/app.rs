@@ -477,6 +477,12 @@ struct Toast {
 }
 
 impl Toast {
+    /// A newer message may push it out: not the update's, not a question
+    /// waiting for its answer, and not one that stays until it is closed.
+    fn can_be_pushed_out(&self) -> bool {
+        self.update.is_none() && self.question.is_none() && self.how_long != Duration::MAX
+    }
+
     /// The number of the delete its button brings back, if it has one.
     fn undoes(&self) -> Option<u64> {
         match self.action {
@@ -487,8 +493,17 @@ impl Toast {
 }
 
 /// At most this many messages show at once; a newer one pushes out the
-/// oldest.
+/// oldest that may go (`Toast::can_be_pushed_out`). When none may, the new
+/// one shows too.
 const MAX_TOASTS: usize = 3;
+
+/// The message a new one pushes out, if the stack is full.
+fn toast_to_push_out(toasts: &[Toast]) -> Option<usize> {
+    if toasts.len() < MAX_TOASTS {
+        return None;
+    }
+    toasts.iter().position(Toast::can_be_pushed_out)
+}
 
 /// An item's menu, opened by a right-click or by Shift+F10.
 struct ItemMenu {
@@ -2053,13 +2068,12 @@ impl App {
     }
 
     /// Adds a message in front of the others, to be given a button or a
-    /// second line. With three showing, the oldest goes, never the update's;
-    /// a delete it could undo stays in the undo history for Ctrl+Z.
+    /// second line. With three showing, the oldest that may go goes, never
+    /// the update's or a question; a delete it could undo stays in the undo
+    /// history for Ctrl+Z.
     fn toast_with(&mut self, s: impl Into<String>, how_long: Duration) -> &mut Toast {
-        if self.toasts.len() >= MAX_TOASTS {
-            if let Some(at) = self.toasts.iter().position(|t| t.update.is_none()) {
-                self.toasts.remove(at);
-            }
+        if let Some(at) = toast_to_push_out(&self.toasts) {
+            self.toasts.remove(at);
         }
         self.toast_seq += 1;
         self.toasts.push(Toast {
@@ -2662,12 +2676,15 @@ impl App {
                         self.cfg.checklist.pasted = true;
                         self.save_config();
                     }
-                    std::thread::spawn(move || {
-                        if let Err(e) = paste::paste_into(target) {
-                            log::warn!("pasting failed, the item is copied: {e:#}");
-                        }
-                    });
+                    self.background.paste_into(target);
                 }
+            }
+            Done::PasteFailed => {
+                // On the screen while notes are on; otherwise in the window
+                // when it next shows (D56).
+                let on_screen = self.note_wanted();
+                let toast = self.toast_with(t!("toast-paste-failed"), Duration::from_secs(8));
+                toast.on_screen = on_screen;
             }
             Done::Copied { result: Err(e), .. } => {
                 self.set_error(log_error!("error-copying", error = e.to_string()))
@@ -2686,11 +2703,7 @@ impl App {
                         self.cfg.checklist.pasted = true;
                         self.save_config();
                     }
-                    std::thread::spawn(move || {
-                        if let Err(e) = paste::paste_into(target) {
-                            log::warn!("pasting failed, the items are copied: {e:#}");
-                        }
-                    });
+                    self.background.paste_into(target);
                 } else {
                     let text = if pictures > 0 {
                         t!(
@@ -3994,5 +4007,48 @@ mod tests {
     fn an_unknown_window_never_counts_as_shown() {
         let frames = [(true, None), (true, None), (true, Some(true))];
         assert_eq!(outside_shows(&frames), [false, false, false]);
+    }
+
+    /// A message of `how_long`, as `toast_with` makes it.
+    fn message(id: u64, how_long: Duration) -> Toast {
+        Toast {
+            text: format!("message {id}"),
+            detail: None,
+            icon: None,
+            how_long,
+            shown_for: Duration::ZERO,
+            action: None,
+            keys: None,
+            secret: None,
+            on_screen: false,
+            drawn: false,
+            id,
+            update: None,
+            question: None,
+        }
+    }
+
+    /// A full stack pushes out its oldest timed message, never the
+    /// update's, a question or one that stays until it is closed; when none
+    /// may go, nothing does.
+    #[test]
+    fn a_new_message_pushes_out_the_oldest_that_may_go() {
+        let timed = Duration::from_secs(2);
+        let mut update = message(1, Duration::MAX);
+        update.update = Some(view::UpdateParts::default());
+        let mut question = message(2, Duration::MAX);
+        question.question = Some(view::Question {
+            in_popup: false,
+            focus: false,
+        });
+        let stays = message(3, Duration::MAX);
+        let mut toasts = vec![update, question, stays];
+        assert_eq!(toast_to_push_out(&toasts), None);
+        toasts.push(message(4, timed));
+        assert_eq!(toast_to_push_out(&toasts), Some(3));
+        let not_full = vec![message(5, timed), message(6, timed)];
+        assert_eq!(toast_to_push_out(&not_full), None);
+        let full = vec![message(7, timed), message(8, timed), message(9, timed)];
+        assert_eq!(toast_to_push_out(&full), Some(0));
     }
 }
