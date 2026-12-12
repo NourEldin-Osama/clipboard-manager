@@ -725,6 +725,7 @@ settings-found-needs-key = يحتاج مفتاح API الخاص به
 settings-program-installed = { $server } مثبّت
 settings-program-waiting = في انتظار خادمه على المنفذ { $port }
 settings-program-llama-command = شغّله بهذا الأمر؛ ينزّل نموذج بحث في أول مرة. ويجد التطبيق الخادم بنفسه.
+settings-program-llama-command-read = شغّله بهذا الأمر؛ ينزّل نموذج قراءة في أول مرة. ويجد التطبيق الخادم بنفسه.
 settings-program-command = شغّل خادمه بهذا الأمر. ويجد التطبيق الخادم بنفسه.
 settings-program-open = افتح { $server }؛ ويجد التطبيق خادمه بنفسه.
 settings-programs-to-download = برامج أخرى تشغّل النماذج

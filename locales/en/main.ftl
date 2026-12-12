@@ -658,6 +658,7 @@ settings-found-needs-key = needs its API key
 settings-program-installed = { $server } is installed
 settings-program-waiting = Waiting for its server on port { $port }
 settings-program-llama-command = Start it with this command; it downloads a search model the first time. The app finds the server by itself.
+settings-program-llama-command-read = Start it with this command; it downloads a reading model the first time. The app finds the server by itself.
 settings-program-command = Start its server with this command. The app finds the server by itself.
 settings-program-open = Open { $server }; the app finds its server by itself.
 settings-programs-to-download = Other programs that run models

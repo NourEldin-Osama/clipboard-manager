@@ -1058,6 +1058,7 @@ fn installed_card(
     ui: &mut Ui,
     kind: ServerKind,
     program: &crate::embed::programs::Program,
+    role: crate::llama::Role,
 ) -> Option<String> {
     let strong = ui.visuals().strong_text_color();
     let weak = ui.visuals().weak_text_color();
@@ -1083,12 +1084,7 @@ fn installed_card(
         ServerKind::LlamaCpp => {
             let launch = LaunchConfig::default();
             let program = program.command_name();
-            Some(crate::llama::command(
-                crate::llama::Role::Search,
-                &launch,
-                port,
-                &program,
-            ))
+            Some(crate::llama::command(role, &launch, port, &program))
         }
         _ => crate::embed::programs::start_command(program),
     };
@@ -1097,7 +1093,9 @@ fn installed_card(
         super::bidi::paragraph(ui, &open, FontId::proportional(size::SMALL), weak);
         return None;
     };
-    let line = if kind == ServerKind::LlamaCpp {
+    let line = if kind == ServerKind::LlamaCpp && role == crate::llama::Role::Read {
+        t!("settings-program-llama-command-read")
+    } else if kind == ServerKind::LlamaCpp {
         t!("settings-program-llama-command")
     } else {
         t!("settings-program-command")
@@ -1282,38 +1280,56 @@ impl App {
     /// command that starts it, while the app asks its port every 2 seconds;
     /// or not installed, with where to get it, in a closed row.
     fn programs_section(&mut self, ui: &mut Ui, d: &mut Config) {
-        let cards = self.program_stands(d, true);
+        let cards = self.program_stands(d, None);
         if cards.is_empty() {
             return;
         }
         section(ui, &t!("settings-found-title"), |ui| {
-            self.program_cards(ui, d, &cards);
+            self.program_cards(ui, d, &cards, crate::llama::Role::Search);
         });
     }
 
     /// Where AI & Search has no model for a job: the model programs on
     /// this PC as Settings, Servers shows them, installed or to download,
-    /// so the way on is there too. The running ones are left out: the
-    /// found servers' rows above them offer their models. Whether any
-    /// showed.
-    pub(super) fn program_cards_for_a_job(&mut self, ui: &mut Ui, d: &mut Config) -> bool {
-        let cards = self.program_stands(d, false);
+    /// so the way on is there too, llama.cpp's command for searching or
+    /// for reading when not `search`. A running one with a model for the
+    /// job is left out: the found servers' rows above offer its models.
+    /// Whether any showed.
+    pub(super) fn program_cards_for_a_job(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Config,
+        search: bool,
+    ) -> bool {
+        let cards = self.program_stands(d, Some(search));
         if cards.is_empty() {
             return false;
         }
-        self.program_cards(ui, d, &cards);
+        let role = if search {
+            crate::llama::Role::Search
+        } else {
+            crate::llama::Role::Read
+        };
+        self.program_cards(ui, d, &cards, role);
         true
     }
 
-    /// The model programs on this PC that aren't saved yet, as each stands,
-    /// the running ones only `with_running`.
-    fn program_stands(&self, d: &Config, with_running: bool) -> Vec<(ServerKind, Stands)> {
+    /// The model programs on this PC that aren't saved yet, as each stands.
+    /// For a `job`, searching when true, a running one with a model for it
+    /// is left out, as `found_rows` shows it.
+    fn program_stands(&self, d: &Config, job: Option<bool>) -> Vec<(ServerKind, Stands)> {
         let unsaved = self.unsaved_local(d);
+        let fits = |id: &String| match job {
+            Some(true) => catalog::is_search_model(id),
+            Some(false) => catalog::is_reading_model(id),
+            None => false,
+        };
         crate::embed::programs::KINDS
             .iter()
             .filter_map(|&kind| {
                 if let Some(found) = unsaved.iter().find(|f| f.kind == kind) {
-                    return with_running.then(|| (kind, Stands::Running(found.clone())));
+                    let shown_above = found.models.iter().any(fits);
+                    return (!shown_above).then(|| (kind, Stands::Running(found.clone())));
                 }
                 // A saved one has its own row below.
                 let running = self.local_servers.found.iter().any(|f| f.kind == kind);
@@ -1334,8 +1350,15 @@ impl App {
     }
 
     /// The `cards` of `program_stands`, a row of the card each, the
-    /// programs to download in a closed row at the end.
-    fn program_cards(&mut self, ui: &mut Ui, d: &mut Config, cards: &[(ServerKind, Stands)]) {
+    /// programs to download in a closed row at the end; llama.cpp's
+    /// command starts a model for `role`.
+    fn program_cards(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Config,
+        cards: &[(ServerKind, Stands)],
+        role: crate::llama::Role,
+    ) {
         use crate::embed::programs;
         let mut add = None;
         let mut used = None;
@@ -1383,7 +1406,7 @@ impl App {
                 Stands::Installed(program) => {
                     waiting = true;
                     card_row(ui, false, |ui| {
-                        if let Some(command) = installed_card(ui, *kind, program) {
+                        if let Some(command) = installed_card(ui, *kind, program, role) {
                             copy = Some(command);
                         }
                     });

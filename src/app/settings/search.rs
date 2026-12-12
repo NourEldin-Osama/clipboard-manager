@@ -117,7 +117,7 @@ impl App {
                 if models_for(d, true).is_empty() && !self.servers_list_models(d) {
                     // The state under the switch already says there is no
                     // model yet.
-                    programs_shown = self.no_models(ui, d, None, true);
+                    programs_shown = self.no_models(ui, d, None, (true, true));
                 } else if !model_in_use {
                     self.model_menu(ui, d, true);
                 }
@@ -233,7 +233,7 @@ impl App {
                     if models_for(d, false).is_empty() && !self.servers_list_models(d) =>
                 {
                     let note = t!("settings-model-none-read");
-                    self.no_models(ui, d, Some(&note), !programs_shown);
+                    self.no_models(ui, d, Some(&note), (!programs_shown, false));
                 }
                 ReadEngine::Server => {
                     self.model_menu(ui, d, false);
@@ -268,18 +268,19 @@ impl App {
 
     /// The engine is a server, but no server has a model for it yet: the
     /// `text` that says so, the model programs on this PC `with_programs`,
-    /// and Add server. Whether the programs showed.
+    /// for searching or for reading when not `search`, and Add server.
+    /// Whether the programs showed.
     fn no_models(
         &mut self,
         ui: &mut Ui,
         d: &mut Config,
         text: Option<&str>,
-        with_programs: bool,
+        (with_programs, search): (bool, bool),
     ) -> bool {
         if let Some(text) = text {
             note(ui, text);
         }
-        let shown = with_programs && self.program_cards_for_a_job(ui, d);
+        let shown = with_programs && self.program_cards_for_a_job(ui, d, search);
         card_row(ui, false, |ui| {
             row(ui, |ui| {
                 if ui
