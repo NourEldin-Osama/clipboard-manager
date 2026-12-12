@@ -977,14 +977,17 @@ const ONE_LINE_DOT: f32 = 18.0;
 /// the others.
 const GROUP_END_GAP: f32 = space::TINY;
 
+/// The room after each row of the list.
+const ROW_GAP: f32 = 2.0;
+
 /// How tall the fade at the end of the popup's list is.
 const FADE_HEIGHT: f32 = 16.0;
 
-/// A fade at the bottom of a scrolled list while it goes on below, into the
-/// panel's color behind it.
+/// A fade at the bottom of a scrolled list while rows go on below, into the
+/// panel's color behind it; not over the gap after the last row.
 fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
     let (offset, view) = (out.state.clamped_offset().y, out.inner_rect.height());
-    if offset + view < out.content_size.y - 1.0 {
+    if offset + view < out.content_size.y - ROW_GAP - 1.0 {
         let rect = Rect::from_min_max(
             Pos2::new(out.inner_rect.left(), out.inner_rect.bottom() - FADE_HEIGHT),
             out.inner_rect.max,
@@ -1135,8 +1138,8 @@ impl App {
             ys.push(y);
             y += match l {
                 Line::Header(..) => header_h,
-                Line::Row(r) if Some(r + 1) == first_unpinned => row_h + 2.0 + GROUP_END_GAP,
-                Line::Row(_) => row_h + 2.0,
+                Line::Row(r) if Some(r + 1) == first_unpinned => row_h + ROW_GAP + GROUP_END_GAP,
+                Line::Row(_) => row_h + ROW_GAP,
                 Line::WeakerLink => WEAKER_LINE,
             };
         }
@@ -1175,8 +1178,16 @@ impl App {
                 })
             })
             .flatten();
+        // The popup's list fades out over its last points while it goes on
+        // below (`fade_below`): the selected row stays above the fade.
+        let shown_h = if in_popup {
+            view_h - FADE_HEIGHT
+        } else {
+            view_h
+        };
         // Where the list scrolls so that the selected row, `h` tall, shows
-        // whole, with the lines at `ys`; None while it shows.
+        // whole, with the lines at `ys`; None while it shows. Past the end,
+        // the scroll area stops at the last row.
         let scroll_to = |ys: &[f32], h: f32| {
             let (i, _) = selected_row.filter(|_| scrolling)?;
             let top = ys[i]
@@ -1187,8 +1198,8 @@ impl App {
                 };
             if top < off {
                 Some(top)
-            } else if ys[i] + h > off + view_h {
-                Some(ys[i] + h - view_h)
+            } else if ys[i] + h > off + shown_h {
+                Some(ys[i] + h - shown_h)
             } else {
                 None
             }
@@ -1305,7 +1316,7 @@ impl App {
                 .and_then(|n| lines.iter().position(|l| *l == Line::Row(n - 1)))
                 .filter(|&i| shown(i))
             {
-                let y = origin.y + ys[i] + height(i) + (2.0 + GROUP_END_GAP) / 2.0;
+                let y = origin.y + ys[i] + height(i) + (ROW_GAP + GROUP_END_GAP) / 2.0;
                 let x = (left + ROW_PADDING)..=(left + width - ROW_PADDING);
                 let color = line_color(ui.visuals().dark_mode);
                 ui.painter().hline(x, y, Stroke::new(1.0, color));
@@ -3374,6 +3385,52 @@ mod tests {
         assert!(fade.r() > resting.r() && fade.r() < 255, "{fading:?}");
         let at_once = row_picture_tints(true, false, false, &[(false, false), (true, false)]);
         assert_eq!(at_once, [resting, Color32::WHITE]);
+    }
+
+    /// Whether `fade_below` fades a list of 20 rows, as the popup lays them
+    /// out, scrolled to `from_end` points before its end.
+    fn fades(from_end: f32) -> bool {
+        let ctx = egui::Context::default();
+        let total = 20.0 * (42.0 + ROW_GAP);
+        let mut faded = false;
+        // The scroll area learns its view's height in the first frame.
+        for _ in 0..2 {
+            let mut view = 0.0;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let view_h = ui.available_height();
+                let out = egui::ScrollArea::vertical()
+                    .vertical_scroll_offset(total - view_h - from_end)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| ui.set_height(total));
+                view = out.inner_rect.height();
+                fade_below(ui, &out);
+            });
+            output.textures_delta.clear();
+            assert!(view > 0.0 && view < total, "{view}");
+            // The fade: a mesh as tall as `FADE_HEIGHT` at the view's bottom.
+            faded = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) => {
+                    let rect = mesh.calc_bounds();
+                    (rect.height() - FADE_HEIGHT).abs() < 0.1 && (rect.bottom() - view).abs() < 0.1
+                }
+                _ => false,
+            });
+        }
+        faded
+    }
+
+    /// The popup's list fades at its bottom while rows go on below, and
+    /// not once its last row shows whole, with only the gap after it left
+    /// below: there the selected last row sits.
+    #[test]
+    fn the_popups_fade_ends_at_its_last_row() {
+        assert!(fades(40.0));
+        assert!(!fades(ROW_GAP));
+        assert!(!fades(0.0));
     }
 
     #[test]
