@@ -932,8 +932,6 @@ pub struct App {
     programs: programs::Programs,
     /// The window pasting goes to and its program, read once per window.
     paste_program: (paste::Window, Option<PathBuf>),
-    /// What the reading model's llama-server is doing while it starts.
-    reader_status: String,
     /// The window's place and size as eframe last saved them while it was
     /// not minimized (see `keep_window_state`).
     window_state: Option<String>,
@@ -1214,7 +1212,6 @@ impl App {
             },
             programs: programs::Programs::new(ctx.clone()),
             paste_program: (paste::NO_WINDOW, None),
-            reader_status: String::new(),
             window_state: cc.storage.and_then(|s| s.get_string(WINDOW_KEY)),
             start_size_checked: false,
             detail: None,
@@ -1350,6 +1347,16 @@ impl App {
                 let toast = app.toast_with(String::new(), Duration::MAX);
                 update_rolled_back(toast, version);
             }
+        }
+        // Remove in the version after next (D33, D113).
+        let moved_before = app.cfg.launcher_moved;
+        let launched = app.cfg.stop_launching();
+        if !moved_before {
+            app.save_config();
+        }
+        if !launched.is_empty() {
+            let toast = app.toast_with(String::new(), Duration::MAX);
+            launcher_gone(toast, &launched);
         }
         #[cfg(windows)]
         photos::delete_old_copies();
@@ -2808,7 +2815,6 @@ impl App {
         while let Ok(e) = self.events.try_recv() {
             match e {
                 Event::Status(s) => self.status = s,
-                Event::ReaderStatus(s) => self.reader_status = s,
                 Event::Error(s) => self.set_error(s),
                 Event::StudioElsewhere { from, studio } => self.offer_studio(from, studio),
                 Event::Queue(n) => {
@@ -3680,6 +3686,22 @@ fn write_clipboard(
         flags.ignore_next.store(false, Ordering::SeqCst);
     }
     result.map_err(|e| format!("{e:#}"))
+}
+
+/// The message for the llama.cpp servers in use that the app started
+/// itself before (D113): the commands that start them now, to copy. It
+/// stays until closed. Remove in the version after next (D33).
+fn launcher_gone(toast: &mut Toast, launched: &[(crate::config::Server, crate::llama::Role)]) {
+    let commands: Vec<String> = launched
+        .iter()
+        .map(|(server, role)| settings::llama_command(server, *role))
+        .collect();
+    let commands = commands.join("\n");
+    toast.text = t!("toast-launcher-gone");
+    toast.detail = Some(commands.clone());
+    toast.icon = Some(icons::Icon::Info);
+    toast.how_long = Duration::MAX;
+    toast.action = Some((t!("toast-copy-command"), Command::CopyText(commands)));
 }
 
 /// The message of the previous version, back in place of an update to

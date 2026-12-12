@@ -253,7 +253,6 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.finish_deletes();
         self.install_on_exit();
-        crate::llama::stop_all();
         #[cfg(windows)]
         super::photos::delete_old_copies();
     }

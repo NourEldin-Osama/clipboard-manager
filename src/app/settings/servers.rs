@@ -1585,11 +1585,6 @@ impl App {
                     set_name(&field, &row_title(ui));
                 },
             );
-            // A server the app starts listens at its port.
-            if let Some(launch) = &server.launch {
-                server.base_url = format!("http://127.0.0.1:{}/v1", launch.port);
-            }
-            let launching = server.launch.is_some();
             // The address, and under it what the server said.
             card_row(ui, false, |ui| {
                 let mut check = false;
@@ -1601,14 +1596,13 @@ impl App {
                     false,
                     false,
                     |ui| {
-                        if !launching
-                            && ui
-                                .button(txt(
-                                    &t!("settings-server-test-connection"),
-                                    size::CONTROL,
-                                    None,
-                                ))
-                                .clicked()
+                        if ui
+                            .button(txt(
+                                &t!("settings-server-test-connection"),
+                                size::CONTROL,
+                                None,
+                            ))
+                            .clicked()
                         {
                             check = true;
                         }
@@ -1616,8 +1610,7 @@ impl App {
                             "" => "http://127.0.0.1:8080/v1",
                             usual => usual,
                         };
-                        let field = ui.add_enabled(
-                            !launching,
+                        let field = ui.add(
                             Field::singleline(&mut server.base_url)
                                 .hint_text(usual)
                                 .desired_width(280.0),
@@ -1628,17 +1621,12 @@ impl App {
                 found.poll();
                 if check {
                     found.fetch(&server.base_url, &server.api_key, server.kind, &ctx);
-                } else if !launching {
+                } else {
                     found.fetch_when_settled(&server.base_url, &server.api_key, server.kind, &ctx);
                 }
-                let said = launching
-                    || found.pending.is_some()
-                    || found.error.is_some()
-                    || !found.url.is_empty();
-                let error = found
-                    .error
-                    .as_ref()
-                    .filter(|_| !launching && found.pending.is_none());
+                let said =
+                    found.pending.is_some() || found.error.is_some() || !found.url.is_empty();
+                let error = found.error.as_ref().filter(|_| found.pending.is_none());
                 if let Some(e) = error {
                     // All of it, in the card's width, and to copy.
                     if error_note(ui, e) {
@@ -1654,9 +1642,7 @@ impl App {
                     }
                 } else if said {
                     super::view::row_wrapped(ui, |ui| {
-                        if launching {
-                            lbl(ui, &t!("settings-server-launch-note"), size::SMALL, weak);
-                        } else if found.pending.is_some() {
+                        if found.pending.is_some() {
                             super::view::slow_spinner(ui, 12.0, None);
                             lbl(ui, &t!("settings-server-checking"), size::SMALL, weak);
                         } else if !found.url.is_empty() {
@@ -1677,7 +1663,7 @@ impl App {
                 }
             });
             // Save waits for an address; this says why.
-            let can_save = launching || !server.base_url.trim().is_empty();
+            let can_save = !server.base_url.trim().is_empty();
             if !can_save {
                 note(ui, &t!("settings-server-needs-address"));
             }
@@ -1746,7 +1732,9 @@ impl App {
                 server.allows_data_collection = !private;
             }
             if server.kind == ServerKind::LlamaCpp {
-                launch_settings(ui, server);
+                if let Some(command) = launch_settings(ui, server) {
+                    copy = Some(command);
+                }
             }
             can_save
         });
@@ -2323,104 +2311,116 @@ fn reader_kind_label(kind: ReaderModel) -> String {
     }
 }
 
-/// llama.cpp only: the app can start llama-server itself.
-fn launch_settings(ui: &mut Ui, server: &mut Server) {
-    // One llama-server runs one model.
-    let has = |search: bool| {
-        server
-            .models
-            .iter()
-            .any(|m| matches!(m.job, ModelJob::Search(_)) == search)
+/// What a llama.cpp server's models do, for the command that starts it:
+/// the job of its first model, and whether it has models for both jobs,
+/// which one llama-server can't run.
+fn llama_role(server: &Server) -> (crate::llama::Role, bool) {
+    let has = |search: bool| server.models.iter().any(|m| is_search(m) == search);
+    let role = match server.models.first() {
+        Some(m) if !is_search(m) => crate::llama::Role::Read,
+        _ => crate::llama::Role::Search,
     };
-    let both = has(true) && has(false);
-    let mut launch = server.launch.is_some();
-    setting_for(
-        ui,
-        &t!("settings-server-launch"),
-        &t!("settings-server-launch-hint"),
-        "",
-        &mut launch,
-        false,
-        toggle,
-    );
-    if launch && server.launch.is_none() {
-        server.launch = Some(LaunchConfig {
-            llama_server: PathBuf::from(if cfg!(windows) {
-                "llama-server.exe"
-            } else {
-                "llama-server"
-            }),
-            gguf: PathBuf::new(),
-            hf: String::new(),
-            mmproj: None,
-            port: 8765,
-            extra_args: "--pooling mean -c 2048 -ub 2048".into(),
+    (role, has(true) && has(false))
+}
+
+/// The command that starts llama-server for a saved llama.cpp server.
+pub(in crate::app) fn llama_command(server: &Server, role: crate::llama::Role) -> String {
+    let launch = server.launch.clone().unwrap_or_default();
+    let program = match launch.llama_server.as_os_str() {
+        path if path.is_empty() || is_bare_program(&launch.llama_server) => {
+            PathBuf::from("llama-server")
+        }
+        _ => launch.llama_server.clone(),
+    };
+    let port = crate::llama::port_of(&server.base_url);
+    crate::llama::command(role, &launch, port, &program)
+}
+
+/// Whether `path` is llama-server by its name alone, as the app's own
+/// launcher saved it, which PATH finds.
+fn is_bare_program(path: &std::path::Path) -> bool {
+    path.parent()
+        .is_none_or(|folder| folder.as_os_str().is_empty())
+}
+
+/// llama.cpp only, closed until opened: the command that starts
+/// llama-server with the server's model (D113), and the choices behind it.
+/// The command, when its Copy button was clicked.
+fn launch_settings(ui: &mut Ui, server: &mut Server) -> Option<String> {
+    let (role, both) = llama_role(server);
+    let mut copied = None;
+    let name = t!("settings-server-command");
+    fold(ui, &format!("llama-command-{}", server.id), &name, |ui| {
+        if both {
+            warning(ui, &t!("settings-server-one-model"));
+        }
+        let mut l = server.launch.clone().unwrap_or_default();
+        plain_setting(
+            ui,
+            &t!("settings-server-program"),
+            &t!("settings-server-program-hint"),
+            "",
+            |ui| path_field(ui, &mut l.llama_server, &["exe"]),
+        );
+        plain_setting(ui, &t!("settings-server-model-file"), "", "", |ui| {
+            path_field(ui, &mut l.gguf, &["gguf"])
         });
-    } else if !launch {
-        server.launch = None;
-    }
-    let Some(l) = &mut server.launch else {
-        return;
-    };
-    if both {
+        plain_setting(
+            ui,
+            &t!("settings-server-hf"),
+            &t!("settings-server-hf-hint"),
+            "",
+            |ui| {
+                let field = ui.add(
+                    Field::singleline(&mut l.hf)
+                        .hint_text("ggml-org/GLM-OCR-GGUF")
+                        .desired_width(280.0),
+                );
+                set_name(&field, &row_title(ui));
+            },
+        );
+        plain_setting(
+            ui,
+            &t!("settings-server-projector"),
+            &t!("settings-server-projector-hint"),
+            "",
+            |ui| {
+                let mut p = l.mmproj.clone().unwrap_or_default();
+                path_field(ui, &mut p, &["gguf"]);
+                l.mmproj = if p.as_os_str().is_empty() {
+                    None
+                } else {
+                    Some(p)
+                };
+            },
+        );
+        plain_setting(
+            ui,
+            &t!("settings-server-extra-args"),
+            &t!("settings-server-extra-args-hint"),
+            &t!("settings-server-extra-args-help"),
+            |ui| {
+                let field = ui.add(Field::singleline(&mut l.extra_args).desired_width(280.0));
+                set_name(&field, &row_title(ui));
+            },
+        );
+        // Kept only once something is chosen: a version before 0.13 would
+        // start llama-server for a server that has them (D113).
+        let port = crate::llama::port_of(&server.base_url);
+        let chosen = LaunchConfig {
+            port: 0,
+            ..l.clone()
+        } != LaunchConfig::default();
+        server.launch = chosen.then_some(LaunchConfig { port, ..l });
+        note(ui, &t!("settings-server-command-note"));
         card_row(ui, false, |ui| {
-            super::view::row_wrapped(ui, |ui| {
-                icons::chip(ui, Icon::Warning, &t!("settings-server-one-model"), AMBER);
-            });
+            let command = llama_command(server, role);
+            if command_box(ui, &command) {
+                copied = Some(command);
+            }
         });
-    }
-    plain_setting(
-        ui,
-        &t!("settings-server-program"),
-        &t!("settings-server-program-hint"),
-        "",
-        |ui| path_field(ui, &mut l.llama_server, &["exe"]),
-    );
-    plain_setting(ui, &t!("settings-server-model-file"), "", "", |ui| {
-        path_field(ui, &mut l.gguf, &["gguf"])
     });
-    plain_setting(
-        ui,
-        &t!("settings-server-hf"),
-        &t!("settings-server-hf-hint"),
-        "",
-        |ui| {
-            let field = ui.add(
-                Field::singleline(&mut l.hf)
-                    .hint_text("ggml-org/GLM-OCR-GGUF")
-                    .desired_width(280.0),
-            );
-            set_name(&field, &row_title(ui));
-        },
-    );
-    plain_setting(
-        ui,
-        &t!("settings-server-projector"),
-        &t!("settings-server-projector-hint"),
-        "",
-        |ui| {
-            let mut p = l.mmproj.clone().unwrap_or_default();
-            path_field(ui, &mut p, &["gguf"]);
-            l.mmproj = if p.as_os_str().is_empty() {
-                None
-            } else {
-                Some(p)
-            };
-        },
-    );
-    plain_setting(ui, &t!("settings-server-port"), "", "", |ui| {
-        ui.add(egui::DragValue::new(&mut l.port).range(1024..=65535));
-    });
-    plain_setting(
-        ui,
-        &t!("settings-server-extra-args"),
-        &t!("settings-server-extra-args-hint"),
-        &t!("settings-server-extra-args-help"),
-        |ui| {
-            let field = ui.add(Field::singleline(&mut l.extra_args).desired_width(280.0));
-            set_name(&field, &row_title(ui));
-        },
-    );
+    copied
 }
 
 #[cfg(test)]

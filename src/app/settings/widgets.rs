@@ -1108,6 +1108,45 @@ pub(super) fn error_note(ui: &mut Ui, text: &str) -> bool {
     copy
 }
 
+/// A command to run in a terminal: all of it, wrapped to the width it has,
+/// in the code font on the notes' faint tint, and a button at the end that
+/// copies it. True when the button was clicked.
+pub(super) fn command_box(ui: &mut Ui, command: &str) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let font = FontId::monospace(size::SMALL);
+    let color = ui.visuals().text_color();
+    let mut copy = false;
+    Frame::new()
+        .fill(note_fill(dark))
+        .corner_radius(CornerRadius::same(radius::MEDIUM))
+        .inner_margin(Margin::symmetric(space::MEDIUM as i8, space::SMALL as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(row_layout().with_cross_align(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = space::SMALL;
+                let line = ui.fonts_mut(|f| f.row_height(&font));
+                let button = Vec2::splat(24.0);
+                let room = (ui.available_width() - button.x - space::SMALL).max(0.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(room, line),
+                    row_layout().with_cross_align(egui::Align::Min),
+                    |ui| super::bidi::paragraph(ui, command, font.clone(), color),
+                );
+                copy = icons::icon_button_ex(
+                    ui,
+                    Icon::Copy,
+                    &t!("settings-copy-command"),
+                    button,
+                    13.0,
+                    None,
+                    None,
+                )
+                .clicked();
+            });
+        });
+    copy
+}
+
 pub(super) fn path_field(ui: &mut Ui, p: &mut PathBuf, ext: &[&str]) {
     if ui
         .button(txt(&t!("settings-browse"), size::BODY, None))

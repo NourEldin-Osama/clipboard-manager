@@ -208,10 +208,6 @@ impl App {
                     if !self.status.is_empty() {
                         ui.label(txt(&self.status, size::SMALL, Some(weak)));
                     }
-                    if !self.reader_status.is_empty() {
-                        slow_spinner(ui, 11.0, Some(weak));
-                        ui.label(txt(&self.reader_status, size::SMALL, Some(weak)));
-                    }
                     if self.recording_stopped {
                         let text = t!("status-recording-stopped");
                         let r = icons::chip(ui, Icon::Warning, &text, RED).interact(Sense::click());
