@@ -11,7 +11,7 @@ const SHEET_WIDTH: f32 = 520.0;
 const SHEET_MARGIN: f32 = space::HUGE;
 
 /// The room the sheet keeps from the window's edges.
-const WINDOW_ROOM: f32 = 48.0;
+pub(super) const WINDOW_ROOM: f32 = 48.0;
 
 /// How tall the list of notes is at most.
 const LIST_HEIGHT: f32 = 480.0;
@@ -65,10 +65,23 @@ pub(super) fn sheet(
     close: &str,
     content: impl FnOnce(&mut Ui),
 ) -> egui::ModalResponse<(Rect, bool)> {
+    sheet_with(ctx, id, title, (close, "Escape"), WINDOW_ROOM, content)
+}
+
+/// `sheet`, its close buttons named `close` with the key that closes it
+/// too, and `window_room` from the window's edges.
+pub(super) fn sheet_with(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    (close, close_key): (&str, &str),
+    window_room: f32,
+    content: impl FnOnce(&mut Ui),
+) -> egui::ModalResponse<(Rect, bool)> {
     let frame = egui::Frame::popup(&ctx.global_style())
         .inner_margin(egui::Margin::same(SHEET_MARGIN as i8));
     // The room around the sheet, its edge and its margin, on each side.
-    let side = WINDOW_ROOM + frame.stroke.width + SHEET_MARGIN;
+    let side = window_room + frame.stroke.width + SHEET_MARGIN;
     let room = ctx.content_rect().size();
     let width = (room.x - 2.0 * side).clamp(200.0, SHEET_WIDTH);
     // The list takes what is left after those, the two bars and the gaps
@@ -87,7 +100,7 @@ pub(super) fn sheet(
             row_of(ui, BAR_HEIGHT, |ui| {
                 ui.label(title_txt(title, size::LARGE, None));
                 far(ui, |ui| {
-                    let tip = hint(close, "Escape");
+                    let tip = hint(close, close_key);
                     let size = Vec2::splat(CLOSE_BUTTON);
                     closed |= icon_button_ex(ui, Icon::Close, &tip, size, CLOSE_CROSS, None, None)
                         .clicked();

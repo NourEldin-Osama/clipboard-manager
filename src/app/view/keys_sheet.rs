@@ -69,7 +69,7 @@ impl App {
         if self.keys_sheet != Some(in_popup) {
             return;
         }
-        if sheet(ctx, &self.key_groups(in_popup)) {
+        if sheet(ctx, &self.key_groups(in_popup), in_popup) {
             self.keys_sheet = None;
         }
     }
@@ -95,68 +95,98 @@ pub(crate) fn select_rows() -> [KeyRow; 4] {
     ]
 }
 
-/// The sheet of the keys in `groups` over the window; whether it was
-/// closed.
-fn sheet(ctx: &egui::Context, groups: &[(String, Vec<KeyRow>)]) -> bool {
-    let room = ctx.content_rect().size();
-    let mut close = false;
-    let response = egui::Modal::new(egui::Id::unique("keys-sheet")).show(ctx, |ui| {
-        ui.set_width((room.x - 48.0).min(560.0));
-        row(ui, |ui| {
-            ui.label(title_txt(&t!("keys-sheet-title"), size::LARGE, None));
-            far(ui, |ui| {
-                let tip = hint(&t!("keys-sheet-close"), "F1");
-                let size = Vec2::splat(28.0);
-                close = icon_button_ex(ui, Icon::Close, &tip, size, 13.0, None, None).clicked();
-            });
-        });
-        // As tall as the window allows: the sheet first opens with its
-        // top at the middle of the window, where little room is left.
-        let tallest = (room.y - 120.0).max(120.0);
-        // As wide as the sheet, not as its rows, so that the scroll bar's
-        // handle floats at the sheet's edge; the rows keep clear of it as
-        // the list's rows do, on the same side in every language.
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .max_height(tallest)
-            .min_scrolled_height(tallest)
-            .show(ui, |ui| {
-                ui.set_max_width(ui.available_width() - super::list::handle_room(ui));
-                let weak = ui.visuals().weak_text_color();
-                for (title, rows) in groups.iter().filter(|(_, rows)| !rows.is_empty()) {
-                    ui.add_space(space::MEDIUM);
-                    row(ui, |ui| ui.label(section_title(title, weak)));
-                    for (what, keys) in rows {
-                        key_row(ui, what, keys);
-                    }
+/// How wide the keys' column is at most, and at most this share of a row.
+const KEYS_COLUMN: f32 = 170.0;
+const KEYS_SHARE: f32 = 0.45;
+
+/// The room the sheet keeps from the popup's edges: the popup is small, so
+/// less than from the full window's.
+const POPUP_ROOM: f32 = space::LARGE;
+
+/// The sheet of the keys in `groups` over the window, or the popup when
+/// `in_popup`; whether it was closed.
+fn sheet(ctx: &egui::Context, groups: &[(String, Vec<KeyRow>)], in_popup: bool) -> bool {
+    let title = t!("keys-sheet-title");
+    let close = t!("keys-sheet-close");
+    let window_room = if in_popup {
+        POPUP_ROOM
+    } else {
+        super::whats_new::WINDOW_ROOM
+    };
+    let response = super::whats_new::sheet_with(
+        ctx,
+        "keys-sheet",
+        &title,
+        (&close, "F1"),
+        window_room,
+        |ui| {
+            // Every gap is set here.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let weak = ui.visuals().weak_text_color();
+            let start = if i18n::rtl() { Align::Max } else { Align::Min };
+            let shown = groups.iter().filter(|(_, rows)| !rows.is_empty());
+            for (n, (title, rows)) in shown.enumerate() {
+                if n > 0 {
+                    ui.add_space(space::LARGE);
                 }
-            });
-    });
-    close || response.should_close()
+                ui.with_layout(Layout::top_down(start), |ui| {
+                    ui.label(section_title(title, weak));
+                });
+                for (what, keys) in rows {
+                    ui.add_space(space::SMALL);
+                    key_row(ui, what, keys);
+                }
+            }
+        },
+    );
+    let (_, clicked) = response.inner;
+    clicked || response.should_close()
 }
 
 /// One key: what it does at the reading start, on as many lines as it
-/// needs, and its keys at the far end.
+/// needs, and its keys from the start of the keys' column, the same place
+/// in every row. The words' first line stands on the line the keys' names
+/// stand on.
 fn key_row(ui: &mut Ui, what: &str, keys: &str) {
-    let width = ui.available_width();
-    let keys_w = 170.0_f32.min(width * 0.45);
-    let text_w = (width - keys_w - 8.0).max(0.0);
-    let color = ui.visuals().text_color();
-    row(ui, |ui| {
-        let start = if i18n::rtl() { Align::Max } else { Align::Min };
-        ui.allocate_ui_with_layout(Vec2::new(text_w, 0.0), Layout::top_down(start), |ui| {
-            ui.set_width(text_w);
-            let font = FontId::proportional(size::CONTROL);
-            if bidi::has_rtl(what) {
-                bidi::paragraph(ui, what, font, color);
-            } else {
-                let text = RichText::new(what).font(font).color(color);
-                ui.add(egui::Label::new(text).wrap());
-            }
-        });
-        far(ui, |ui| shortcut::keycaps(ui, keys, false));
-    });
-    ui.add_space(space::TINY);
+    let room = ui.available_rect_before_wrap();
+    let width = room.width();
+    let keys_width = KEYS_COLUMN.min(width * KEYS_SHARE);
+    let text_width = (width - keys_width - space::SMALL).max(0.0);
+    let visuals = ui.visuals();
+    let color = visuals.text_color();
+    let cap_colors = (visuals.strong_text_color(), visuals.weak_text_color());
+    let dark = visuals.dark_mode;
+    let caps = shortcut::Caps::new(ui, keys, shortcut::KEYCAPS, cap_colors);
+    let font = FontId::proportional(size::CONTROL);
+    let first_line = line_galley(ui, what, font.clone(), color);
+    let text_drop = (caps.baseline() - shortcut::baseline(&first_line)).max(0.0);
+    // Laid out from the left, then mirrored in Arabic.
+    let text_place = Rect::from_min_size(
+        room.min + Vec2::new(0.0, text_drop),
+        Vec2::new(text_width, room.height().max(0.0)),
+    );
+    let start = if i18n::rtl() { Align::Max } else { Align::Min };
+    let mut words = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(flip(room, text_place))
+            .layout(Layout::top_down(start)),
+    );
+    words.set_width(text_width);
+    if bidi::has_rtl(what) {
+        bidi::paragraph(&mut words, what, font, color);
+    } else {
+        let text = RichText::new(what).font(font).color(color);
+        words.add(egui::Label::new(text).wrap());
+    }
+    let text_height = words.min_rect().height();
+    let keys_start = room.left() + text_width + space::SMALL;
+    let keys_place = Rect::from_min_size(
+        Pos2::new(keys_start, room.top()),
+        Vec2::new(caps.width(), shortcut::KEYCAP_HEIGHT),
+    );
+    caps.paint(ui.painter(), flip(room, keys_place).min, dark);
+    let height = (text_drop + text_height).max(shortcut::KEYCAP_HEIGHT);
+    ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
 }
 
 #[cfg(test)]
@@ -265,7 +295,7 @@ mod tests {
         let mut shapes = Vec::new();
         for _ in 0..3 {
             let mut output = ctx.run_ui(input(), |ui| {
-                sheet(ui.ctx(), &groups);
+                sheet(ui.ctx(), &groups, false);
             });
             output.textures_delta.clear();
             shapes = output.shapes;
@@ -326,6 +356,139 @@ mod tests {
                 drawn.right() <= end + 1.0,
                 "rtl {rtl}: {drawn:?}, the handle {handle:?}"
             );
+        }
+    }
+
+    /// The rows' texts and key caps as drawn at `scale` pixels per point:
+    /// each text with where its first line stands, and each cap's face.
+    fn rows_drawn(scale: f32, rows: &[(String, String)]) -> (Vec<(String, f32)>, Vec<Rect>) {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(scale);
+        add_fonts(&ctx);
+        style(&ctx, crate::config::DarkPanels::Lighter);
+        let draw = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_max_width(KEYS_COLUMN * 3.0);
+            for (what, keys) in rows {
+                ui.add_space(space::SMALL);
+                key_row(ui, what, keys);
+            }
+        };
+        // The fonts apply from the next frame.
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui));
+        output.textures_delta.clear();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui));
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        let mut faces = Vec::new();
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    let base = text.pos.y + shortcut::baseline(&text.galley);
+                    texts.push((text.galley.text().to_string(), base));
+                }
+                // A cap's face and outline; its bottom edge is drawn lower.
+                egui::Shape::Rect(shape) if shape.rect.height() > CAP_FACE_LEAST => {
+                    faces.push(shape.rect);
+                }
+                _ => {}
+            }
+        }
+        (texts, faces)
+    }
+
+    /// Smaller than a key cap, taller than anything else a row draws.
+    const CAP_FACE_LEAST: f32 = 16.0;
+
+    /// In the sheet each row's words stand on the line its keys' names
+    /// stand on, a long one's first line too, and the keys start at the
+    /// same place in every row, the reading start of the keys' column.
+    fn check_rows_line_up() {
+        let long = "Paste the selected item as plain text, without its colors, \
+                    fonts or pictures, into the program you were in"
+            .to_string();
+        let rows = [
+            (t!("settings-shortcut-paste"), "Enter".to_string()),
+            (
+                t!("settings-shortcut-copy-only"),
+                "Ctrl+Shift+C".to_string(),
+            ),
+            (long.clone(), "Home".to_string()),
+            (t!("settings-shortcut-keys"), "F1".to_string()),
+        ];
+        let rtl = i18n::rtl();
+        for scale in [1.0, 1.25] {
+            let at = format!("rtl {rtl}, {scale} pixels per point");
+            let (texts, faces) = rows_drawn(scale, &rows);
+            let base = |text: &str| {
+                texts
+                    .iter()
+                    .find(|(drawn, _)| drawn == text)
+                    .map(|(_, base)| *base)
+                    .unwrap_or_else(|| panic!("{text:?} in {texts:?}, {at}"))
+            };
+            // Half a pixel apart at most: egui places a label's text on a
+            // whole pixel.
+            let near = 0.5 / scale + 0.01;
+            for (what, cap) in [
+                (rows[0].0.as_str(), "Enter"),
+                (rows[1].0.as_str(), "Ctrl"),
+                (rows[3].0.as_str(), "F1"),
+            ] {
+                let (words, keys) = (
+                    base(
+                        &bidi::job(what, FontId::proportional(size::CONTROL), Color32::WHITE).text,
+                    ),
+                    base(cap),
+                );
+                assert!(
+                    (words - keys).abs() <= near,
+                    "{what:?} at {words}, {cap} at {keys}, {at}"
+                );
+            }
+            let (words, keys) = (base(&long), base("Home"));
+            assert!(
+                (words - keys).abs() <= near,
+                "the long row at {words}, its keys at {keys}, {at}"
+            );
+            // Each row's first cap's reading-start edge.
+            let mut starts: Vec<(f32, f32)> = Vec::new();
+            for face in &faces {
+                let edge = if rtl { face.right() } else { face.left() };
+                match starts
+                    .iter_mut()
+                    .find(|(top, _)| (top - face.top()).abs() < space::SMALL)
+                {
+                    Some((_, start)) if rtl => *start = start.max(edge),
+                    Some((_, start)) => *start = start.min(edge),
+                    None => starts.push((face.top(), edge)),
+                }
+            }
+            assert_eq!(starts.len(), rows.len(), "{starts:?}, {at}");
+            for (_, start) in &starts {
+                assert!((start - starts[0].1).abs() < 0.01, "{starts:?}, {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sheets_words_stand_on_the_line_of_their_keys() {
+        check_rows_line_up();
+    }
+
+    #[test]
+    fn the_sheets_words_stand_on_the_line_of_their_keys_right_to_left() {
+        crate::i18n::passes_in_arabic(
+            module_path!(),
+            "the_sheets_words_stand_on_the_line_of_their_keys_in_arabic",
+        );
+    }
+
+    #[test]
+    #[ignore = "run in a process of its own by the_sheets_words_stand_on_the_line_of_their_keys_right_to_left"]
+    fn the_sheets_words_stand_on_the_line_of_their_keys_in_arabic() {
+        if crate::i18n::arabic_run() {
+            check_rows_line_up();
         }
     }
 

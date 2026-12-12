@@ -113,7 +113,7 @@ pub(super) struct CapSize {
 }
 
 /// Settings' and the key sheet's caps.
-const KEYCAPS: CapSize = CapSize {
+pub(super) const KEYCAPS: CapSize = CapSize {
     height: KEYCAP_HEIGHT,
     gap: 4.0,
 };
