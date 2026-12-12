@@ -1238,7 +1238,7 @@ mod tests {
         let store = Store::open(&paths.db, &paths.images).unwrap();
         let hour = 3600;
         let day = 24 * hour;
-        let samples: [(Kind, &str, &str, i64); 16] = [
+        let samples: [(Kind, &str, &str, i64); 17] = [
             (Kind::Text, "Meeting moved to Thursday at 10:30, room 4B.", "Teams.exe", hour / 6),
             (Kind::Link, "https://www.rust-lang.org/learn", "chrome.exe", hour),
             (Kind::Text, "#5865F2", "Figma.exe", 2 * hour),
@@ -1248,6 +1248,7 @@ mod tests {
             (Kind::Link, "https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D8%B1%D9%8A%D8%A7%D8%B6", "msedge.exe", day + 4 * hour),
             (Kind::Text, "C:\\Users\\Public\\Documents\\report-2026.pdf", "explorer.exe", day + 5 * hour),
             (Kind::Text, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump! Sphinx of black quartz, judge my vow. The five boxing wizards jump quickly, and a wizard's job is to vex chumps quickly in fog.", "WINWORD.EXE", day + 7 * hour),
+            (Kind::Files, "C:\\Users\\Public\\Documents\\budget-2026.xlsx\nC:\\Users\\Public\\Pictures\\team-photo.jpg", "explorer.exe", day + 7 * hour),
             (Kind::Text, "git commit -m \"Fix the release notes\"", "cmd.exe", 2 * day),
             (Kind::Text, "rgb(88, 101, 242)", "Code.exe", 3 * day),
             (Kind::Link, "https://github.com/NourEldin-Osama/clipboard-manager/releases", "chrome.exe", 4 * day),
