@@ -502,6 +502,9 @@ struct Toast {
     drawn: bool,
     /// Tells the messages apart, for egui.
     id: u64,
+    /// When a window last showed it: a held-back copy's text leaves memory
+    /// a minute after that (`forget_unseen_secret`).
+    seen_at: Instant,
     /// Makes this the update's message (D65): its text, buttons and progress
     /// follow `App::update`, and it lasts until the update is done or closed.
     update: Option<view::UpdateParts>,
@@ -517,12 +520,51 @@ impl Toast {
         self.update.is_none() && self.question.is_none() && self.how_long != Duration::MAX
     }
 
+    /// It holds the text of a copy that wasn't saved: for Show, or in its
+    /// Save anyway.
+    fn holds_secret(&self) -> bool {
+        self.secret.is_some() || matches!(self.action, Some((_, Command::SaveSkipped(_))))
+    }
+
     /// The number of the delete its button brings back, if it has one.
     fn undoes(&self) -> Option<u64> {
         match self.action {
             Some((_, Command::UndoDelete(number))) => Some(number),
             _ => None,
         }
+    }
+}
+
+/// How long a "Not saved" message keeps the copy's text while no window
+/// shows it (D57). Its own time waits meanwhile, which could be hours.
+const SECRET_UNSEEN_FOR: Duration = Duration::from_secs(60);
+
+/// Lets go of the copy's text that `toast` holds once no window showed it
+/// for `SECRET_UNSEEN_FOR` up to `now`; the message stays, without Show and
+/// Save anyway. `seen`: a window shows it now. Returns how long it may keep
+/// the text from now on, if it holds any.
+fn forget_unseen_secret(toast: &mut Toast, now: Instant, seen: bool) -> Option<Duration> {
+    if !toast.holds_secret() {
+        return None;
+    }
+    if now.saturating_duration_since(toast.seen_at) >= SECRET_UNSEEN_FOR {
+        toast.secret = None;
+        toast.action = None;
+        return None;
+    }
+    if seen {
+        toast.seen_at = now;
+    }
+    Some(SECRET_UNSEEN_FOR.saturating_sub(now.saturating_duration_since(toast.seen_at)))
+}
+
+/// How long a message without a button shows: a word or two at a glance, a
+/// sentence as long as a message that names a key.
+fn message_time(text: &str) -> Duration {
+    if text.split_whitespace().count() > 2 {
+        KEY_HINT_FOR
+    } else {
+        SHORT_MESSAGE_FOR
     }
 }
 
@@ -683,6 +725,8 @@ const GLIDE_TIME: f32 = 0.2;
 const UNDO_KEYS: &str = "Ctrl+Z";
 /// How long a message that names a key stays.
 const KEY_HINT_FOR: Duration = Duration::from_secs(4);
+/// How long a message of one or two words stays.
+const SHORT_MESSAGE_FOR: Duration = Duration::from_millis(1400);
 /// The text the app copies or pastes for `it`, when the Advanced settings
 /// change it: without its Markdown marks (text items), without the spaces
 /// and blank lines around it (text and links). None when it stays as it is,
@@ -2127,7 +2171,9 @@ impl App {
     }
 
     fn toast(&mut self, s: impl Into<String>) {
-        self.toast_for(s, Duration::from_millis(1400));
+        let text = s.into();
+        let how_long = message_time(&text);
+        self.toast_for(text, how_long);
     }
 
     fn toast_for(&mut self, s: impl Into<String>, how_long: Duration) {
@@ -2155,6 +2201,7 @@ impl App {
             on_screen: false,
             drawn: false,
             id: self.toast_seq,
+            seen_at: Instant::now(),
             update: None,
             question: None,
         });
@@ -2172,6 +2219,15 @@ impl App {
             return;
         }
         let step = last.map_or(Duration::ZERO, |last| now - last);
+        // A note on the screen shows its message while the window doesn't.
+        let keep_secret_for = self
+            .toasts
+            .iter_mut()
+            .filter_map(|toast| forget_unseen_secret(toast, now, shown || toast.on_screen))
+            .min();
+        if let Some(wait) = keep_secret_for {
+            ctx.request_repaint_after(wait);
+        }
         // A long gap means no window drew meanwhile: that time doesn't count.
         if step < Duration::from_secs(1) {
             for toast in &mut self.toasts {
@@ -2727,21 +2783,18 @@ impl App {
                 self.dirty = true;
                 let target = self.win.previous.load(Ordering::SeqCst);
                 let hint = self.copy_hint.take();
-                if how == Paste::No || !paste::exists(target) {
-                    // Named only where the message can be seen.
-                    let hint = hint.filter(|keys| {
-                        !self.cfg.minimize_after_copy
-                            && !keys.trim().is_empty()
-                            && self.taught.insert(keys.clone())
-                    });
+                if (how == Paste::No || !paste::exists(target)) && self.cfg.minimize_after_copy {
+                    // No message: it would wait for the window and show,
+                    // old, the next time it opens.
+                    self.win.hide();
+                } else if how == Paste::No || !paste::exists(target) {
+                    let hint = hint
+                        .filter(|keys| !keys.trim().is_empty() && self.taught.insert(keys.clone()));
                     match hint {
                         Some(keys) => {
                             self.toast_for(t!("toast-copied-key", keys = keys), KEY_HINT_FOR)
                         }
                         None => self.toast(t!("toast-copied")),
-                    }
-                    if self.cfg.minimize_after_copy {
-                        self.win.hide();
                     }
                 } else if paste::is_out_of_reach(target) {
                     // Windows doesn't let this app press keys there: the
@@ -4160,9 +4213,48 @@ mod tests {
             on_screen: false,
             drawn: false,
             id,
+            seen_at: Instant::now(),
             update: None,
             question: None,
         }
+    }
+
+    /// A held-back copy's text stays while a window shows its message, and
+    /// leaves memory after a minute that none did; the message stays.
+    #[test]
+    fn a_held_back_copy_leaves_memory_a_minute_after_it_was_last_seen() {
+        let start = Instant::now();
+        let mut toast = message(1, Duration::from_secs(8));
+        toast.seen_at = start;
+        toast.secret = Some("hunter2".into());
+        let later = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(
+            forget_unseen_secret(&mut toast, later(50), true),
+            Some(SECRET_UNSEEN_FOR)
+        );
+        assert_eq!(
+            forget_unseen_secret(&mut toast, later(100), false),
+            Some(Duration::from_secs(10)),
+            "seen 50 seconds ago"
+        );
+        assert_eq!(forget_unseen_secret(&mut toast, later(110), true), None);
+        assert!(toast.secret.is_none() && !toast.holds_secret());
+        assert_eq!(
+            forget_unseen_secret(&mut message(2, Duration::MAX), later(999), false),
+            None
+        );
+    }
+
+    /// One or two words show for a glance; a sentence as long as a message
+    /// that names a key.
+    #[test]
+    fn a_sentence_shows_longer_than_a_word_or_two() {
+        assert_eq!(message_time("Copied"), SHORT_MESSAGE_FOR);
+        assert_eq!(message_time("Deleted 3"), SHORT_MESSAGE_FOR);
+        assert_eq!(
+            message_time("Pictures can't be copied together"),
+            KEY_HINT_FOR
+        );
     }
 
     /// A full stack pushes out its oldest timed message, never the

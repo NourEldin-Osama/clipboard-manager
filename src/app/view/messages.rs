@@ -1014,6 +1014,7 @@ mod tests {
             on_screen: false,
             drawn: false,
             id: 1,
+            seen_at: Instant::now(),
             update: None,
             question: None,
         }
