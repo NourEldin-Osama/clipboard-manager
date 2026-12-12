@@ -15,7 +15,12 @@ the notes here before a push that makes a release.
 - When the app can't press Ctrl+V in the other program, a message says
   "Copied. Press Ctrl+V to paste." Before, nothing said so.
 - The filters wrap onto a second row in a narrow window, and Sort by
-  stays in view.
+  stays in view. In a very narrow or zoomed-in window the search field
+  moves under the buttons instead of running under them, and the tags
+  start their own row instead of leaving their dividing line alone.
+- In the quick popup, the selected row no longer sits half under the
+  fade at the bottom of the list, and a row of several copied files
+  says how many files it holds.
 - The keys sheet (F1) and Settings, Shortcuts list the keys that select
   several items, select every item and bring back what was just deleted.
 - A shortcut set to a built-in key, or two shortcuts on the same keys,
