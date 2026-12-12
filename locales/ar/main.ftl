@@ -884,6 +884,7 @@ settings-shortcut-paste-plain = لصق العنصر المحدد نصًا عاد
 settings-shortcut-copy-only = نسخ العنصر المحدد دون لصقه
 settings-shortcut-pin = تثبيت أو إلغاء التثبيت
 settings-shortcut-delete = حذف
+settings-shortcut-delete-plain = حذف، والبحث فارغ
 settings-shortcut-tag = إضافة وسم
 settings-shortcut-view = التبديل بين الشبكة والقائمة والتفاصيل
 settings-shortcut-details = فتح التفاصيل

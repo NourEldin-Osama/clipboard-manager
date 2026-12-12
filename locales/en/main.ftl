@@ -811,6 +811,7 @@ settings-shortcut-paste-plain = Paste the selected item as plain text, without f
 settings-shortcut-copy-only = Copy the selected item without pasting it
 settings-shortcut-pin = Pin or unpin
 settings-shortcut-delete = Delete
+settings-shortcut-delete-plain = Delete, while the search is empty
 settings-shortcut-tag = Add a tag
 settings-shortcut-view = Switch between Grid, List and Detail
 settings-shortcut-details = Open details

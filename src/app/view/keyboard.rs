@@ -477,6 +477,12 @@ impl App {
         };
         // Ctrl+C copies the selected item, unless text is selected.
         let copy_only = copy_only && copies_item(ctx);
+        // Delete on its own deletes too while the search is empty, where it
+        // has no text to delete.
+        let del = del
+            || (!typing
+                && self.query.is_empty()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)));
         // Ctrl+1 to Ctrl+9 paste one of the first nine items shown.
         let quick = if typing { None } else { quick_paste(ctx) };
         // Ctrl+Z undoes the newest delete while it can still be undone, also
@@ -549,11 +555,40 @@ impl App {
             }
             self.step_or_extend(shift, |app| app.move_selection(delta));
         }
-        if grid && self.query.is_empty() {
+        if grid {
             // Cards fill from the reading start, so in Arabic the next card is
             // to the left.
             let forward = if i18n::rtl() { -1 } else { 1 };
-            let across = match (right, left) {
+            let (forward_key, back_key) = if i18n::rtl() {
+                (Key::ArrowLeft, Key::ArrowRight)
+            } else {
+                (Key::ArrowRight, Key::ArrowLeft)
+            };
+            // While a query is typed, ← → move the text cursor, except where
+            // it can't go: on from the end of the text, and both once the
+            // selection left the first card. The keys the cards take don't
+            // reach the field.
+            let (takes_forward, takes_back) = if self.query.is_empty() {
+                (true, true)
+            } else {
+                let focused = ctx.memory(|m| m.focused()) == Some(search_id());
+                let on_first = self.selected == self.results.first().map(|hit| hit.id);
+                let at_end = cursor_at_end(ctx, &self.query);
+                cards_take_arrows(focused, on_first, at_end)
+            };
+            let pressed = |key| if key == Key::ArrowRight { right } else { left };
+            let forward_pressed = takes_forward && pressed(forward_key);
+            let back_pressed = takes_back && pressed(back_key);
+            for (taken, key) in [(forward_pressed, forward_key), (back_pressed, back_key)] {
+                if taken {
+                    ctx.input_mut(|i| {
+                        i.events.retain(|event| {
+                            !matches!(event, egui::Event::Key { key: k, pressed: true, .. } if *k == key)
+                        })
+                    });
+                }
+            }
+            let across = match (forward_pressed, back_pressed) {
                 (true, _) => Some(forward),
                 (_, true) => Some(-forward),
                 _ => None,
@@ -648,9 +683,42 @@ impl App {
     }
 }
 
+/// Which arrows across, (the one forward, the one back), move between
+/// cards in the grid while a query is typed: both while the search field
+/// doesn't have the keyboard, or once the selection left the first card;
+/// else only the forward one, and only with the text cursor at the end of
+/// the query, where the field has nothing to do with it.
+fn cards_take_arrows(focused: bool, on_first: bool, at_end: bool) -> (bool, bool) {
+    if !focused || !on_first {
+        return (true, true);
+    }
+    (at_end, false)
+}
+
+/// Whether the search field's text cursor is at the end of `query`, with
+/// nothing selected. A field never clicked in has it there.
+fn cursor_at_end(ctx: &egui::Context, query: &str) -> bool {
+    let range = TextEditState::load(ctx, search_id()).and_then(|state| state.cursor.char_range());
+    let end = query.chars().count();
+    range.is_none_or(|range| range.is_empty() && range.primary.index.0 == end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a query typed and the first card selected, only the forward
+    /// arrow at the end of the text moves to the next card; after that,
+    /// both arrows move between cards, and back on the first card the back
+    /// arrow is the text cursor's again.
+    #[test]
+    fn the_grid_takes_the_arrows_from_the_search_text_only_where_it_cant_use_them() {
+        let (focused, on_first) = (true, true);
+        assert_eq!(cards_take_arrows(focused, on_first, false), (false, false));
+        assert_eq!(cards_take_arrows(focused, on_first, true), (true, false));
+        assert_eq!(cards_take_arrows(focused, !on_first, false), (true, true));
+        assert_eq!(cards_take_arrows(!focused, on_first, false), (true, true));
+    }
 
     fn wheel(unit: egui::MouseWheelUnit, delta: Vec2) -> egui::Event {
         egui::Event::MouseWheel {

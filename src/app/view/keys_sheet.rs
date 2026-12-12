@@ -29,6 +29,7 @@ impl App {
             list.push((t!("settings-shortcut-details"), k.details.clone()));
         }
         list.push((t!("settings-shortcut-delete"), k.delete.clone()));
+        list.push((t!("settings-shortcut-delete-plain"), "Delete".into()));
         list.push((t!("settings-shortcut-undo-delete"), "Ctrl+Z".into()));
         // The popup keeps one item selected at a time.
         if !in_popup {
