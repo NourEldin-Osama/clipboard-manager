@@ -210,7 +210,7 @@ fn kind_name(kind: ServerKind) -> String {
 }
 
 fn is_search(model: &Model) -> bool {
-    matches!(model.job, ModelJob::Search(_))
+    model.is_search()
 }
 
 /// The models for one job, as references, in the order of the servers.
@@ -232,8 +232,7 @@ pub(super) fn models_for(d: &Config, search: bool) -> Vec<ModelRef> {
 
 /// Whether `at` names a model for the job.
 pub(super) fn is_model_for(d: &Config, at: Option<ModelRef>, search: bool) -> bool {
-    at.and_then(|at| d.model(at))
-        .is_some_and(|(_, m)| is_search(m) == search)
+    d.is_model_for(at, search)
 }
 
 /// A new type fills in its usual address and name, unless the user typed
@@ -2072,7 +2071,7 @@ impl App {
             can_save
         });
 
-        let (search_gone, read_gone) = section(ui, &t!("settings-server-models-section"), |ui| {
+        section(ui, &t!("settings-server-models-section"), |ui| {
             if editor.server.models.is_empty() {
                 note(ui, &t!("settings-server-no-models"));
             }
@@ -2234,21 +2233,10 @@ impl App {
             }
 
             // A model in use that is gone turns its job off at Save.
-            let gone = |at: Option<ModelRef>, search: bool| {
-                at.is_some_and(|at| {
-                    at.server == editor.server.id
-                        && !editor
-                            .server
-                            .model(at.model)
-                            .is_some_and(|m| is_search(m) == search)
-                })
-            };
-            let search_gone = d.search_engine == SearchEngine::Server && gone(d.search_model, true);
-            let read_gone = d.read_engine == ReadEngine::Server && gone(d.read_model, false);
+            let (search_gone, read_gone) = d.jobs_losing_their_model(&editor.server);
             if !editor.is_new && (search_gone || read_gone) {
                 warning(ui, &t!("settings-server-in-use-removed"));
             }
-            (search_gone, read_gone)
         });
 
         let mut agreed = false;
@@ -2272,15 +2260,7 @@ impl App {
 
         // The jobs that are off and that this server has a model for: Save
         // and use turns them on with it.
-        let has = |search: bool| editor.server.models.iter().any(|m| is_search(m) == search);
-        let search_off = has(true)
-            && !is_model_for(
-                d,
-                d.search_model
-                    .filter(|_| d.search_engine == SearchEngine::Server),
-                true,
-            );
-        let read_off = has(false) && d.read_engine != ReadEngine::Server;
+        let (search_off, read_off) = d.jobs_server_can_start(&editor.server);
         // Save and Cancel on the page under the cards, on their edges.
         ui.add_space(space::LARGE);
         if editor.deleting {
@@ -2389,68 +2369,11 @@ impl App {
             self.run(Command::CopyText(text));
         }
         if delete {
-            let id = editor.server.id;
-            d.servers.retain(|s| s.id != id);
-            if d.search_model.is_some_and(|at| at.server == id) {
-                d.search_engine = SearchEngine::Off;
-                d.search_model = None;
-            }
-            if d.read_model.is_some_and(|at| at.server == id) {
-                // Back to the reader new installs have (D6): Windows' own.
-                if d.read_engine == ReadEngine::Server {
-                    d.read_engine = ReadEngine::default();
-                }
-                d.read_model = None;
-            }
+            d.remove_server(editor.server.id);
             return;
         }
         if save && can_save {
-            let mut candidate = d.clone();
-            match candidate
-                .servers
-                .iter_mut()
-                .find(|s| s.id == editor.server.id)
-            {
-                Some(s) => *s = editor.server.clone(),
-                None => candidate.servers.push(editor.server.clone()),
-            }
-            if search_gone {
-                candidate.search_engine = SearchEngine::Off;
-                candidate.search_model = None;
-            }
-            if read_gone {
-                candidate.read_engine = ReadEngine::Off;
-                candidate.read_model = None;
-            }
-            // With no model chosen yet, the server's first one for the job
-            // is: turning its engine on then uses it.
-            let first = |search: bool| {
-                editor
-                    .server
-                    .models
-                    .iter()
-                    .find(|m| is_search(m) == search)
-                    .map(|m| ModelRef {
-                        server: editor.server.id,
-                        model: m.id,
-                    })
-            };
-            if !is_model_for(&candidate, candidate.search_model, true) {
-                candidate.search_model = first(true);
-            }
-            if !is_model_for(&candidate, candidate.read_model, false) {
-                candidate.read_model = first(false);
-            }
-            if editor.use_on_save {
-                if search_off {
-                    candidate.search_engine = SearchEngine::Server;
-                    candidate.search_model = first(true);
-                }
-                if read_off {
-                    candidate.read_engine = ReadEngine::Server;
-                    candidate.read_model = first(false);
-                }
-            }
+            let mut candidate = d.with_server_saved(&editor.server, editor.use_on_save);
             let (search, reader) = self.unagreed(&candidate);
             if agreed {
                 for url in search.iter().chain(&reader) {

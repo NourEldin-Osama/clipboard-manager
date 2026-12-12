@@ -363,6 +363,14 @@ pub struct Model {
     pub job: ModelJob,
 }
 
+impl Model {
+    /// Whether it makes the vectors for search by meaning; otherwise it
+    /// reads the text in images.
+    pub fn is_search(&self) -> bool {
+        matches!(self.job, ModelJob::Search(_))
+    }
+}
+
 /// What a model does, with its settings for that.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ModelJob {
@@ -795,6 +803,104 @@ impl Config {
         self.servers.iter().map(|s| s.id).max().unwrap_or(0) + 1
     }
 
+    /// Whether the model at `at` is on a saved server and does this job:
+    /// searching, or reading the text in images.
+    pub fn is_model_for(&self, at: Option<ModelRef>, search: bool) -> bool {
+        at.and_then(|at| self.model(at))
+            .is_some_and(|(_, model)| model.is_search() == search)
+    }
+
+    /// The jobs in use (searching, reading) that saving `server` would
+    /// leave without their model: it was on this server, and is gone from
+    /// it or does the other job now.
+    pub fn jobs_losing_their_model(&self, server: &Server) -> (bool, bool) {
+        let is_gone = |at: Option<ModelRef>, search: bool| {
+            at.is_some_and(|at| {
+                let still_there = server
+                    .model(at.model)
+                    .is_some_and(|model| model.is_search() == search);
+                at.server == server.id && !still_there
+            })
+        };
+        let search = self.search_engine == SearchEngine::Server && is_gone(self.search_model, true);
+        let read = self.read_engine == ReadEngine::Server && is_gone(self.read_model, false);
+        (search, read)
+    }
+
+    /// The jobs (searching, reading) that are off and that `server` has a
+    /// model for: saving it with `use_it` turns them on.
+    pub fn jobs_server_can_start(&self, server: &Server) -> (bool, bool) {
+        let has_model = |search: bool| server.models.iter().any(|m| m.is_search() == search);
+        let search_model_in_use = self
+            .search_model
+            .filter(|_| self.search_engine == SearchEngine::Server);
+        let search = has_model(true) && !self.is_model_for(search_model_in_use, true);
+        let read = has_model(false) && self.read_engine != ReadEngine::Server;
+        (search, read)
+    }
+
+    /// These settings with `server` saved: added, or in place of the saved
+    /// server with its id. A job whose model the server no longer has goes
+    /// off. A job with no model chosen gets the server's first one for it,
+    /// which turning the job on then uses. With `use_it`, the jobs that
+    /// were off and that the server has a model for go on with it.
+    pub fn with_server_saved(&self, server: &Server, use_it: bool) -> Config {
+        let (search_lost, read_lost) = self.jobs_losing_their_model(server);
+        let (search_can_start, read_can_start) = self.jobs_server_can_start(server);
+        let mut saved = self.clone();
+        match saved.servers.iter_mut().find(|s| s.id == server.id) {
+            Some(old) => *old = server.clone(),
+            None => saved.servers.push(server.clone()),
+        }
+        if search_lost {
+            saved.search_engine = SearchEngine::Off;
+            saved.search_model = None;
+        }
+        if read_lost {
+            saved.read_engine = ReadEngine::Off;
+            saved.read_model = None;
+        }
+        let first_model_for = |search: bool| {
+            let model = server.models.iter().find(|m| m.is_search() == search)?;
+            Some(ModelRef {
+                server: server.id,
+                model: model.id,
+            })
+        };
+        if !saved.is_model_for(saved.search_model, true) {
+            saved.search_model = first_model_for(true);
+        }
+        if !saved.is_model_for(saved.read_model, false) {
+            saved.read_model = first_model_for(false);
+        }
+        if use_it && search_can_start {
+            saved.search_engine = SearchEngine::Server;
+            saved.search_model = first_model_for(true);
+        }
+        if use_it && read_can_start {
+            saved.read_engine = ReadEngine::Server;
+            saved.read_model = first_model_for(false);
+        }
+        saved
+    }
+
+    /// Takes the saved server `id` out. A job that used one of its models
+    /// goes off: search by meaning is off, and the text in images is read
+    /// as on a new install (D6).
+    pub fn remove_server(&mut self, id: u32) {
+        self.servers.retain(|server| server.id != id);
+        if self.search_model.is_some_and(|at| at.server == id) {
+            self.search_engine = SearchEngine::Off;
+            self.search_model = None;
+        }
+        if self.read_model.is_some_and(|at| at.server == id) {
+            if self.read_engine == ReadEngine::Server {
+                self.read_engine = ReadEngine::default();
+            }
+            self.read_model = None;
+        }
+    }
+
     /// The settings of the search model chosen, to change them.
     pub fn search_settings_mut(&mut self) -> Option<&mut SearchSettings> {
         let at = self.search_model?;
@@ -1023,6 +1129,104 @@ mod tests {
             }),
             ..Config::default()
         }
+    }
+
+    /// A second server with one search model and one reading model.
+    fn other_server() -> Server {
+        let mut server = unsloth();
+        server.id = 2;
+        server.name = "Other".into();
+        server.base_url = "http://127.0.0.1:8080/v1".into();
+        server
+    }
+
+    #[test]
+    fn deleting_a_server_turns_off_the_jobs_that_used_it() {
+        let mut cfg = with_unsloth();
+        cfg.servers.push(other_server());
+        cfg.remove_server(2);
+        assert_eq!(cfg, with_unsloth(), "a server not in use just goes");
+
+        cfg.remove_server(1);
+        assert!(cfg.servers.is_empty());
+        assert_eq!(cfg.search_engine, SearchEngine::Off);
+        assert_eq!(cfg.search_model, None);
+        assert_eq!(
+            cfg.read_engine,
+            ReadEngine::default(),
+            "as on a new install"
+        );
+        assert_eq!(cfg.read_model, None);
+    }
+
+    #[test]
+    fn deleting_a_server_keeps_a_reader_that_is_not_a_server() {
+        let mut cfg = with_unsloth();
+        cfg.read_engine = ReadEngine::Off;
+        cfg.remove_server(1);
+        assert_eq!(cfg.read_engine, ReadEngine::Off);
+        assert_eq!(cfg.read_model, None);
+    }
+
+    #[test]
+    fn a_saved_server_offers_its_first_models_without_turning_jobs_on() {
+        let saved = Config::default().with_server_saved(&unsloth(), false);
+        assert_eq!(saved.servers, vec![unsloth()]);
+        assert_eq!(saved.search_engine, SearchEngine::Off);
+        assert_eq!(saved.read_engine, Config::default().read_engine);
+        let first = |model| Some(ModelRef { server: 1, model });
+        assert_eq!(saved.search_model, first(1));
+        assert_eq!(saved.read_model, first(2));
+    }
+
+    #[test]
+    fn save_and_use_turns_on_the_jobs_that_were_off() {
+        let before = Config::default();
+        assert_eq!(before.jobs_server_can_start(&unsloth()), (true, true));
+        let saved = before.with_server_saved(&unsloth(), true);
+        assert_eq!(saved.search_engine, SearchEngine::Server);
+        assert_eq!(saved.read_engine, ReadEngine::Server);
+        assert_eq!(saved, with_unsloth());
+
+        // Jobs already running on another server keep their models.
+        let saved = with_unsloth().with_server_saved(&other_server(), true);
+        assert_eq!(
+            with_unsloth().jobs_server_can_start(&other_server()),
+            (false, false)
+        );
+        assert_eq!(saved.search_model, with_unsloth().search_model);
+        assert_eq!(saved.read_model, with_unsloth().read_model);
+        assert_eq!(saved.servers.len(), 2);
+    }
+
+    #[test]
+    fn saving_a_server_without_a_model_in_use_turns_its_job_off() {
+        let cfg = with_unsloth();
+        let mut edited = unsloth();
+        edited.models.remove(0);
+        assert_eq!(cfg.jobs_losing_their_model(&edited), (true, false));
+        let saved = cfg.with_server_saved(&edited, false);
+        assert_eq!(saved.search_engine, SearchEngine::Off);
+        assert_eq!(saved.search_model, None);
+        assert_eq!(saved.read_engine, ReadEngine::Server);
+        assert_eq!(saved.read_model, cfg.read_model);
+        assert_eq!(saved.servers, vec![edited]);
+    }
+
+    #[test]
+    fn a_model_that_changed_its_job_counts_as_gone() {
+        let cfg = with_unsloth();
+        let mut edited = unsloth();
+        edited.models[0].job = ModelJob::Read(ReadSettings::default());
+        assert_eq!(cfg.jobs_losing_their_model(&edited), (true, false));
+        // An edit that keeps both models loses nothing.
+        let mut renamed = unsloth();
+        renamed.name = "Renamed".into();
+        assert_eq!(cfg.jobs_losing_their_model(&renamed), (false, false));
+        assert_eq!(
+            cfg.with_server_saved(&renamed, false).servers[0].name,
+            "Renamed"
+        );
     }
 
     #[test]
