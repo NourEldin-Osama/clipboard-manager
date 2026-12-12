@@ -113,9 +113,16 @@ pub(crate) fn lit(pressed: bool) -> Color32 {
     }
 }
 
-/// Keys, arrows and dividers drawn on a filled button.
+/// Arrows and dividers drawn on a filled button.
 pub(crate) fn on_button(alpha: u8) -> Color32 {
     Color32::from_white_alpha(alpha)
+}
+
+/// The keys named on a filled button: white as its word, since the fill is
+/// only as dark as white text needs (`button_fill`); the smaller size keeps
+/// them quieter than the word.
+pub(crate) fn button_keys() -> Color32 {
+    Color32::WHITE
 }
 
 /// A key cap's face and edge.
@@ -767,6 +774,17 @@ pub(crate) fn apply_theme(ctx: &egui::Context, t: Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The keys named on the filled Copy button read at 4.5 to 1 on its
+    /// fill, in every accent. (At 225 of 255 white they were at about 3.9.)
+    #[test]
+    fn the_keys_on_a_filled_button_are_readable() {
+        for accent in ACCENTS {
+            let fill = button_fill(accent);
+            let ratio = contrast(over(button_keys(), fill), fill);
+            assert!(ratio >= 4.5, "{accent:?}: {ratio:.2} to 1");
+        }
+    }
 
     /// Screen code takes its corner sizes, gaps and colors from this file
     /// (D62): a raw one anywhere else in the window's code fails here.
