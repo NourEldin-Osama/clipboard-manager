@@ -96,8 +96,8 @@ pub(crate) fn select_rows() -> [KeyRow; 4] {
     ]
 }
 
-/// How wide the keys' column is at most, and at most this share of a row.
-const KEYS_COLUMN: f32 = 170.0;
+/// The keys' column is as wide as the widest keys, and at most this share
+/// of a row.
 const KEYS_SHARE: f32 = 0.45;
 
 /// The room the sheet keeps from the popup's edges: the popup is small, so
@@ -120,11 +120,14 @@ fn sheet(ctx: &egui::Context, groups: &[(String, Vec<KeyRow>)], in_popup: bool) 
         &title,
         (&close, "F1"),
         window_room,
+        i18n::rtl(),
         |ui| {
             // Every gap is set here.
             ui.spacing_mut().item_spacing.y = 0.0;
             let weak = ui.visuals().weak_text_color();
             let start = if i18n::rtl() { Align::Max } else { Align::Min };
+            let all_keys = groups.iter().flat_map(|(_, rows)| rows.iter());
+            let keys_column = keys_column_width(ui, all_keys.map(|(_, keys)| keys.as_str()));
             let shown = groups.iter().filter(|(_, rows)| !rows.is_empty());
             for (n, (title, rows)) in shown.enumerate() {
                 if n > 0 {
@@ -135,7 +138,7 @@ fn sheet(ctx: &egui::Context, groups: &[(String, Vec<KeyRow>)], in_popup: bool) 
                 });
                 for (what, keys) in rows {
                     ui.add_space(space::SMALL);
-                    key_row(ui, what, keys);
+                    key_row(ui, what, keys, keys_column);
                 }
             }
         },
@@ -144,14 +147,22 @@ fn sheet(ctx: &egui::Context, groups: &[(String, Vec<KeyRow>)], in_popup: bool) 
     clicked || response.should_close()
 }
 
+/// How wide the widest of `keys` is drawn as key caps: the keys' column,
+/// so the words beside it have all the room the keys leave.
+fn keys_column_width<'a>(ui: &Ui, keys: impl Iterator<Item = &'a str>) -> f32 {
+    let colors = (Color32::WHITE, Color32::GRAY);
+    keys.map(|keys| shortcut::Caps::new(ui, keys, shortcut::KEYCAPS, colors).width())
+        .fold(0.0, f32::max)
+}
+
 /// One key: what it does at the reading start, on as many lines as it
-/// needs, and its keys from the start of the keys' column, the same place
-/// in every row. The words' first line stands on the line the keys' names
-/// stand on.
-fn key_row(ui: &mut Ui, what: &str, keys: &str) {
+/// needs, and its keys from the start of the keys' column, `keys_column`
+/// wide, the same place in every row. The words' first line stands on the
+/// line the keys' names stand on.
+fn key_row(ui: &mut Ui, what: &str, keys: &str, keys_column: f32) {
     let room = ui.available_rect_before_wrap();
     let width = room.width();
-    let keys_width = KEYS_COLUMN.min(width * KEYS_SHARE);
+    let keys_width = keys_column.min(width * KEYS_SHARE);
     let text_width = (width - keys_width - space::SMALL).max(0.0);
     let visuals = ui.visuals();
     let color = visuals.text_color();
@@ -228,7 +239,10 @@ mod tests {
             ("popup", &|ui| {
                 super::super::popup::paint_key_hints(ui, &hints)
             }),
-            ("sheet", &|ui| key_row(ui, &what, &keys)),
+            ("sheet", &|ui| {
+                let column = keys_column_width(ui, std::iter::once(keys.as_str()));
+                key_row(ui, &what, &keys, column)
+            }),
             ("empty pane", &|ui| {
                 super::super::details::key_hint_row(ui, &keys, &pane_what, Color32::GRAY)
             }),
@@ -345,6 +359,30 @@ mod tests {
             .filter(|(_, drawn)| drawn.is_positive())
             .collect();
         assert!(rows.len() > 20, "rtl {rtl}: {rows:?}");
+        // The list's reading start lines up with the sheet's title's.
+        let sheet_title = bidi::job(
+            &t!("keys-sheet-title"),
+            semibold(size::LARGE),
+            Color32::GRAY,
+        )
+        .text;
+        let text_place = |wanted: &str| {
+            shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("rtl {rtl}: {wanted:?}"))
+        };
+        let (heading, group) = (text_place(&sheet_title), text_place(&title));
+        let start = |r: Rect| if rtl { r.right() } else { r.left() };
+        assert!(
+            (start(heading) - start(group)).abs() < 1.0,
+            "rtl {rtl}: the title at {heading:?}, the list's first title at {group:?}"
+        );
         let end = handle.right() - room;
         for (laid_out, drawn) in rows {
             assert!(
@@ -360,19 +398,26 @@ mod tests {
         }
     }
 
+    /// How wide the rows are in `rows_drawn`.
+    const ROWS_WIDTH: f32 = 510.0;
+
     /// The rows' texts and key caps as drawn at `scale` pixels per point:
-    /// each text with where its first line stands, and each cap's face.
-    fn rows_drawn(scale: f32, rows: &[(String, String)]) -> (Vec<(String, f32)>, Vec<Rect>) {
+    /// each text with where its first line stands, each cap's face, and
+    /// the rows' place.
+    fn rows_drawn(scale: f32, rows: &[(String, String)]) -> (Vec<(String, f32)>, Vec<Rect>, Rect) {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(scale);
         add_fonts(&ctx);
         style(&ctx, crate::config::DarkPanels::Lighter);
+        let place = std::cell::Cell::new(Rect::NOTHING);
         let draw = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.set_max_width(KEYS_COLUMN * 3.0);
+            ui.set_max_width(ROWS_WIDTH);
+            place.set(ui.available_rect_before_wrap());
+            let column = keys_column_width(ui, rows.iter().map(|(_, keys)| keys.as_str()));
             for (what, keys) in rows {
                 ui.add_space(space::SMALL);
-                key_row(ui, what, keys);
+                key_row(ui, what, keys, column);
             }
         };
         // The fonts apply from the next frame.
@@ -395,7 +440,7 @@ mod tests {
                 _ => {}
             }
         }
-        (texts, faces)
+        (texts, faces, place.get())
     }
 
     /// Smaller than a key cap, taller than anything else a row draws.
@@ -420,7 +465,7 @@ mod tests {
         let rtl = i18n::rtl();
         for scale in [1.0, 1.25] {
             let at = format!("rtl {rtl}, {scale} pixels per point");
-            let (texts, faces) = rows_drawn(scale, &rows);
+            let (texts, faces, place) = rows_drawn(scale, &rows);
             let base = |text: &str| {
                 texts
                     .iter()
@@ -469,6 +514,23 @@ mod tests {
             for (_, start) in &starts {
                 assert!((start - starts[0].1).abs() < 0.01, "{starts:?}, {at}");
             }
+            // The keys' column is as wide as the widest keys: they end at
+            // the rows' far edge, so the words have the rest of the row.
+            let far_end = if rtl {
+                faces
+                    .iter()
+                    .map(|f| place.right() - f.left())
+                    .fold(0.0, f32::max)
+            } else {
+                faces
+                    .iter()
+                    .map(|f| f.right() - place.left())
+                    .fold(0.0, f32::max)
+            };
+            assert!(
+                (far_end - place.width()).abs() < 1.0,
+                "the keys end {far_end} from the start of rows {place:?}, {at}"
+            );
         }
     }
 
