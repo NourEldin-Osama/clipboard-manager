@@ -35,6 +35,13 @@ the notes here before a push that makes a release.
 - Smaller fixes: a bigger close button on messages, no "skipped" line
   after a restore that skipped nothing, clearer texts, and better names
   for screen readers.
+- The keys sheet (F1) looks like the other sheets: what each key does
+  stands on the line of its key caps, and the keys start at one edge.
+- The note at the corner of the screen has a close button; a right-click
+  on it closes it too.
+- Menus, pills, margins and gaps are evened out across the window, the
+  popup and Settings, also in Arabic. A tag's remove button in Details is
+  easier to hit.
 
 ## 0.12.5
 
