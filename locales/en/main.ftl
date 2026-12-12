@@ -995,6 +995,7 @@ toast-cleared =
         [one] Cleared 1 item
        *[other] Cleared { $count } items
     }
+toast-rule-deleted = Deleted the rule
 toast-tag-removed =
     { $count ->
         [one] Removed #{ $tag } from 1 item

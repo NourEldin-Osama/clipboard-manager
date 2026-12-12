@@ -218,7 +218,7 @@ impl App {
                     if self.imports_running > 0 {
                         slow_spinner(ui, 11.0, Some(weak));
                         ui.label(txt(
-                            &t!("status-adding-files", count = self.imported),
+                            &t!("status-adding-files", count = self.imported.len()),
                             size::SMALL,
                             Some(weak),
                         ));

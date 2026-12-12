@@ -276,6 +276,7 @@ impl App {
                     for job in self.indexing_jobs(id, kind) {
                         self.worker.send_backfill(job);
                     }
+                    self.restored.push(id);
                 }
                 self.dirty = true;
             }
@@ -286,6 +287,7 @@ impl App {
     /// A restore is over: says what it added and skipped, or why it stopped.
     pub(super) fn restore_finished(&mut self, finished: Result<Restored, Problem>) {
         self.backup_job = None;
+        let restored_ids = std::mem::take(&mut self.restored);
         let asking = self.backup_dialog.as_ref().is_some_and(|d| d.checking);
         match finished {
             Ok(restored) => {
@@ -298,10 +300,11 @@ impl App {
                     self.close_backup_dialog();
                 }
                 let text = t!("toast-backup-restored", count = restored.added);
-                let toast = self.toast_with(text, DONE_FOR);
-                toast.icon = Some(Icon::Check);
-                toast.detail = (restored.skipped > 0)
-                    .then(|| t!("toast-backup-skipped", count = restored.skipped));
+                self.say_added(text, restored_ids);
+                if let Some(toast) = self.toasts.last_mut() {
+                    toast.detail = (restored.skipped > 0)
+                        .then(|| t!("toast-backup-skipped", count = restored.skipped));
+                }
                 // The history's limit and age apply to the items it brought.
                 self.prune(true);
             }
@@ -321,6 +324,11 @@ impl App {
                     self.close_backup_dialog();
                 }
                 self.say_backup_problem(&problem);
+                // Items added before it stopped can be taken out again.
+                if !restored_ids.is_empty() {
+                    let text = t!("toast-backup-restored", count = restored_ids.len());
+                    self.say_added(text, restored_ids);
+                }
             }
         }
     }

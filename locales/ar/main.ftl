@@ -1113,6 +1113,7 @@ toast-cleared =
         [many] تم مسح { $count } عنصرًا
        *[other] تم مسح { $count } عنصر
     }
+toast-rule-deleted = حُذفت القاعدة
 toast-tag-removed =
     { $count ->
         [one] أُزيل #{ $tag } من عنصر واحد

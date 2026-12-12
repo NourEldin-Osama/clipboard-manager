@@ -566,6 +566,11 @@ pub(super) enum Command {
     RemoveTag(u64, String),
     /// Removes a tag from every item that has it.
     DeleteTag(String),
+    /// Puts a tag back on these items: Undo after `DeleteTag`.
+    PutTagBack(Vec<u64>, String),
+    /// Puts a privacy rule back at its place in the list: Undo after
+    /// deleting it in Settings, Privacy.
+    PutRuleBack(usize, crate::rules::Rule),
     Import(Vec<PathBuf>),
     /// Asks for a backup's file and password, and restores it.
     ImportBackup,
@@ -1108,7 +1113,11 @@ pub struct App {
     background: Background,
     /// Imports still reading files, and the files they added so far.
     imports_running: usize,
-    imported: usize,
+    /// The items the running imports added so far, for the Undo of their
+    /// message.
+    imported: Vec<u64>,
+    /// The items the running restore added so far, for the same.
+    restored: Vec<u64>,
     /// The backup being written or restored, while it runs.
     backup_job: Option<BackupJob>,
     /// The window that asks for a backup's password, while it is open.
@@ -1312,7 +1321,8 @@ impl App {
             tag_focus: false,
             background: Background::spawn(ctx.clone()),
             imports_running: 0,
-            imported: 0,
+            imported: Vec::new(),
+            restored: Vec::new(),
             backup_job: None,
             backup_dialog: None,
             recording: None,
@@ -2264,6 +2274,8 @@ impl App {
             Command::AddTags(id, tags) => self.add_tags(id, &tags),
             Command::RemoveTag(id, tag) => self.remove_tag(id, &tag),
             Command::DeleteTag(tag) => self.delete_tag(&tag),
+            Command::PutTagBack(ids, tag) => self.put_tag_back(&ids, &tag),
+            Command::PutRuleBack(index, rule) => self.put_rule_back(index, rule),
             Command::Import(paths) => self.import(paths),
             Command::ImportBackup => self.ask_backup_file(),
             Command::ClearHistory => self.clear_history(),
@@ -2805,7 +2817,7 @@ impl App {
                             self.worker.send_backfill(job);
                         }
                     }
-                    self.imported += added.len();
+                    self.imported.extend(added.iter().map(|(id, _)| *id));
                     self.dirty = true;
                 }
                 Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
@@ -2813,8 +2825,8 @@ impl App {
             Done::ImportFinished => {
                 self.imports_running = self.imports_running.saturating_sub(1);
                 if self.imports_running == 0 {
-                    let n = std::mem::take(&mut self.imported);
-                    self.toast(t!("toast-imported", count = n));
+                    let ids = std::mem::take(&mut self.imported);
+                    self.say_added(t!("toast-imported", count = ids.len()), ids);
                 }
             }
             Done::BackupSaved(saved) => self.backup_saved(saved),
@@ -3225,15 +3237,44 @@ impl App {
         self.drop_stale_tag_filter();
     }
 
-    /// Removes a tag from every item that has it.
+    /// Removes a tag from every item that has it; Undo puts it back on them.
     fn delete_tag(&mut self, tag: &str) {
         let removed = self.library.delete_tag(tag);
         self.dirty = true;
         self.drop_stale_tag_filter();
         match removed {
-            Ok(n) => self.toast(t!("toast-tag-removed", tag = tag, count = n)),
+            Ok(ids) => {
+                let text = t!("toast-tag-removed", tag = tag, count = ids.len());
+                let toast = self.toast_with(text, DELETED_MESSAGE_FOR);
+                toast.icon = Some(icons::Icon::Tag);
+                let undo = Command::PutTagBack(ids, tag.to_string());
+                toast.action = Some((t!("toast-undo"), undo));
+            }
             Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
         }
+    }
+
+    /// Says that `ids` were just added (files, or a backup's items), with
+    /// an Undo that deletes them again, as a delete of its own that can be
+    /// undone in turn. Only the ids wait in the message.
+    fn say_added(&mut self, text: String, ids: Vec<u64>) {
+        let toast = self.toast_with(text, DELETED_MESSAGE_FOR);
+        toast.icon = Some(icons::Icon::Check);
+        if !ids.is_empty() {
+            toast.action = Some((t!("toast-undo"), Command::DeleteGroup(ids)));
+        }
+    }
+
+    /// Puts `tag` back on the items of `ids` that are still in the history:
+    /// Undo after removing it from every item.
+    fn put_tag_back(&mut self, ids: &[u64], tag: &str) {
+        for &id in ids {
+            if let Err(e) = self.library.add_tags(id, tag) {
+                self.set_error(log_error!("error-saving-item", error = e.to_string()));
+                break;
+            }
+        }
+        self.dirty = true;
     }
 
     fn drop_stale_tag_filter(&mut self) {
@@ -3475,6 +3516,10 @@ impl App {
     fn delete_group(&mut self, ids: &[u64]) {
         let row = self.results.iter().position(|h| ids.contains(&h.id));
         let removed = self.take_items(ids);
+        // All gone already, as after the Undo of files added.
+        if removed.is_empty() {
+            return;
+        }
         self.drop_stale_tag_filter();
         self.drop_stale_program_filter();
         self.drop_removed(ids);
@@ -3667,15 +3712,22 @@ impl App {
         self.detail.as_ref().unwrap()
     }
 
-    /// Deletes clipboard items; pinned, tagged and imported items stay.
+    /// Deletes clipboard items; pinned, tagged and imported items stay. One
+    /// Undo brings them all back while the undo history keeps them (D55).
     fn clear_history(&mut self) {
-        match self.library.clear() {
-            Ok(removed) => {
-                self.drop_removed(&removed);
-                self.toast(t!("toast-cleared", count = removed.len()));
-            }
-            Err(e) => self.set_error(log_error!("error-deleting", error = e.to_string())),
+        let ids = self.library.clearable();
+        if ids.is_empty() {
+            return;
         }
+        let removed = self.take_items(&ids);
+        self.drop_stale_tag_filter();
+        self.drop_stale_program_filter();
+        self.drop_removed(&ids);
+        self.clear_marks();
+        self.selected = self.results.first().map(|h| h.id);
+        let count = removed.len();
+        self.keep_for_undo(t!("toast-cleared", count = count), removed);
+        self.dirty = true;
     }
 }
 

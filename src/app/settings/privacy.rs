@@ -144,9 +144,10 @@ impl App {
     /// that finds one by its own name or its file name.
     fn rules_section(&mut self, ui: &mut Ui, d: &mut Config) {
         let mut add = None;
+        let mut deleted = None;
         section(ui, &t!("settings-rules"), |ui| {
             note(ui, &t!("settings-rules-help"));
-            rule_rows(ui, d);
+            deleted = rule_rows(ui, d);
             card_row(ui, false, |ui| {
                 row(ui, |ui| {
                     let button = ui.button(txt(&t!("settings-rule-add"), size::CONTROL, None));
@@ -208,6 +209,24 @@ impl App {
                 ..Default::default()
             });
         }
+        // A rule with nothing in it has nothing to bring back.
+        if let Some((index, rule)) = deleted.filter(|(_, rule)| *rule != Default::default()) {
+            let toast = self.toast_with(t!("toast-rule-deleted"), DELETED_MESSAGE_FOR);
+            toast.icon = Some(Icon::Delete);
+            toast.action = Some((t!("toast-undo"), Command::PutRuleBack(index, rule)));
+        }
+    }
+
+    /// Puts a deleted rule back at its place: in the settings in use and
+    /// in the ones open in Settings, which would otherwise undo it.
+    pub(in crate::app) fn put_rule_back(&mut self, index: usize, rule: crate::rules::Rule) {
+        let mut d = self.cfg.clone();
+        d.rules.insert(index.min(d.rules.len()), rule.clone());
+        if let Some(draft) = self.draft.as_mut() {
+            draft.rules.insert(index.min(draft.rules.len()), rule);
+        }
+        let ctx = self.win.ctx.clone();
+        self.apply_settings(d, &ctx, false);
     }
 
     /// Where each kind of data stays or goes, as the settings are now.
@@ -319,8 +338,9 @@ const RULE_MENU_WIDTH: f32 = 340.0;
 /// How tall its list of programs grows before it scrolls.
 const RULE_LIST_HEIGHT: f32 = 300.0;
 
-/// The rules for copies that aren't recorded, one row each.
-fn rule_rows(ui: &mut Ui, d: &mut Config) {
+/// The rules for copies that aren't recorded, one row each. Returns the
+/// rule deleted in this frame, with its place in the list.
+fn rule_rows(ui: &mut Ui, d: &mut Config) -> Option<(usize, crate::rules::Rule)> {
     let mut remove = None;
     for (index, rule) in d.rules.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
@@ -366,9 +386,7 @@ fn rule_rows(ui: &mut Ui, d: &mut Config) {
             }
         });
     }
-    if let Some(index) = remove {
-        d.rules.remove(index);
-    }
+    remove.map(|index| (index, d.rules.remove(index)))
 }
 
 #[cfg(test)]

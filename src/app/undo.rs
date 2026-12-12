@@ -247,6 +247,27 @@ mod tests {
         done(dir, library);
     }
 
+    /// Clear history is one delete: the pinned item stays, and one undo
+    /// brings every cleared item back around it, each in its place.
+    #[test]
+    fn clearing_the_history_is_one_delete_that_comes_back_whole() {
+        let (dir, mut library, ids) = history("clear", &["a", "b", "c", "d"]);
+        library.toggle_pin(ids[2]).unwrap();
+        let mut undo = UndoHistory::default();
+        let clearable = library.clearable();
+        assert_eq!(clearable, [ids[0], ids[1], ids[3]]);
+        let cleared = delete(&mut library, &mut undo, &clearable);
+        assert_eq!(texts(&library), ["c"]);
+        undo.undo(cleared, &mut library).expect("it can be undone");
+        assert_eq!(texts(&library), ["a", "b", "c", "d"]);
+        assert_eq!(
+            library.store().all_items().unwrap().len(),
+            4,
+            "never left the disk"
+        );
+        done(dir, library);
+    }
+
     /// A delete can be undone for 20 seconds of its time, also after its
     /// message is gone; then it is gone for good, and its items leave the
     /// disk. Each delete has its own 20 seconds.
