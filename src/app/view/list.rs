@@ -701,6 +701,11 @@ fn shown_title(it: &Item, compact: bool) -> String {
     } else if compact && it.kind == Kind::Image {
         // One line has no room for the size under the title: it follows it.
         format!("{title} · {}", subtitle(it))
+    } else if compact && it.kind == Kind::Files && it.text.lines().count() > 1 {
+        // Nor for how many files there are, which the first one's name
+        // alone would hide.
+        let count = t!("item-files-count", count = it.text.lines().count());
+        format!("{title} · {count}")
     } else {
         title
     }
@@ -3385,6 +3390,28 @@ mod tests {
         assert!(fade.r() > resting.r() && fade.r() < 255, "{fading:?}");
         let at_once = row_picture_tints(true, false, false, &[(false, false), (true, false)]);
         assert_eq!(at_once, [resting, Color32::WHITE]);
+    }
+
+    /// One line names the first of several files and how many there are,
+    /// as it gives a picture's size; two lines say how many on the second.
+    #[test]
+    fn a_one_line_row_of_several_files_says_how_many() {
+        let it = Item::new(
+            1,
+            Kind::Files,
+            Origin::Clipboard,
+            "C:\\a\\budget.xlsx\nC:\\a\\photo.jpg".into(),
+        );
+        let count = t!("item-files-count", count = 2);
+        assert_eq!(shown_title(&it, true), format!("budget.xlsx · {count}"));
+        assert_eq!(shown_title(&it, false), "budget.xlsx");
+        let one = Item::new(
+            2,
+            Kind::Files,
+            Origin::Clipboard,
+            "C:\\a\\budget.xlsx".into(),
+        );
+        assert_eq!(shown_title(&one, true), "budget.xlsx");
     }
 
     /// Whether `fade_below` fades a list of 20 rows, as the popup lays them
