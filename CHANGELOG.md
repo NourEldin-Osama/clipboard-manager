@@ -42,6 +42,28 @@ the notes here before a push that makes a release.
 - Menus, pills, margins and gaps are evened out across the window, the
   popup and Settings, also in Arabic. A tag's remove button in Details is
   easier to hit.
+- The app no longer starts llama-server. A llama.cpp server's settings
+  show the command that starts it, with a Copy button. If the app
+  started llama-server for you before, a message gives you the command
+  once; the search index of that model is built once more.
+- Settings, Servers shows each model program on this PC: running, with
+  its models to use; installed, with the command that starts it while
+  the app waits for it; or where to download it. The app only looks for
+  the program's files in their usual places and on PATH.
+- Reading models are all treated the same: the Model type menu is gone,
+  every model gets one prompt that you can change, and every answer
+  loses the model's thinking, special tokens and lines it repeated over
+  and over. Prompts you saved stay as they are.
+- Use on a model found on this PC now works for reading models too,
+  turns the job on and tests the model. Add keeps the reading models.
+- A model menu shows as soon as a saved server lists models, and Show
+  all models lists the ones whose names don't say what they do. The
+  server editor has Save and use.
+- Naming a well-known search model fills in its prompts. Prompts, vector
+  size and Send images sit under Advanced.
+- Search by meaning and reading text in images say why they don't work,
+  with the error and Try again. The question before sending to a server
+  outside this PC shows in the section it is about.
 
 ## 0.12.5
 

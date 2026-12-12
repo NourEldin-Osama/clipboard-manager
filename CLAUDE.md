@@ -89,8 +89,9 @@ outside this PC waits for the user's yes (`PendingSend`). `Config` (`config.rs`)
 new fields need defaults. It keeps the saved servers with their models; `Config::search_backend` and
 `Config::text_reader` put the models in use together with their servers for the worker.
 
-Other modules: `update.rs` (self-update), `tray.rs`, `autostart.rs`, `i18n.rs`, `embed/` (HTTP server client with
-optional `llama-server` launcher), `ocr/` (Windows' reader and the server reader), `catalog.rs` (models.dev lookups
+Other modules: `update.rs` (self-update), `tray.rs`, `autostart.rs`, `i18n.rs`, `embed/` (the HTTP server client, the
+servers found on this PC and the model programs installed on it), `llama.rs` (the `llama-server` command Settings shows; the
+app never starts it, D113), `ocr/` (Windows' reader and the server reader), `catalog.rs` (models.dev lookups
 and the prompts well-known models need, for Fill in details), `import.rs` (files/folders as items), `win_v.rs` (Win+V for
 the popup: Explorer's turned-off Win shortcuts, and restarting Explorer in a helper process).
 
