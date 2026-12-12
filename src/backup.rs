@@ -20,6 +20,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -96,7 +97,22 @@ pub struct Restored {
     pub added: usize,
     /// Items whose kind and content the history had already.
     pub skipped: usize,
+    /// The user stopped it: the items added so far stay, for Undo.
+    pub stopped: bool,
 }
+
+/// The user stopped a backup being written: its part file is gone, and a
+/// backup already at its place stays as it was.
+#[derive(Debug)]
+pub struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the backup was stopped")
+    }
+}
+
+impl std::error::Error for Stopped {}
 
 /// How far a restore is.
 pub enum Step {
@@ -110,16 +126,18 @@ pub enum Step {
 
 /// Writes `items` to a new backup at `path`, locked with `password`. It is
 /// written beside `path` first and takes its place once whole, so a backup
-/// already there stays as it was if this one fails. `step` hears how many
-/// items are written so far. Returns how many items it holds.
+/// already there stays as it was if this one fails, or `stop` is set: then
+/// it fails with `Stopped`. `step` hears how many items are written so far.
+/// Returns how many items it holds.
 pub fn export(
     store: &Store,
     items: &[Arc<Item>],
     path: &Path,
     password: &str,
+    stop: &AtomicBool,
     step: impl FnMut(usize),
 ) -> Result<usize> {
-    export_with_rounds(store, items, path, password, ROUNDS, step)
+    export_with_rounds(store, items, path, password, ROUNDS, stop, step)
 }
 
 fn export_with_rounds(
@@ -128,14 +146,16 @@ fn export_with_rounds(
     path: &Path,
     password: &str,
     rounds: u32,
+    stop: &AtomicBool,
     mut step: impl FnMut(usize),
 ) -> Result<usize> {
     let mut name = path.as_os_str().to_owned();
     name.push(".part");
     let part = PathBuf::from(name);
-    let written = write_file(store, items, &part, password, rounds, &mut step).and_then(|()| {
-        std::fs::rename(&part, path).with_context(|| format!("saving {}", path.display()))
-    });
+    let written =
+        write_file(store, items, &part, password, rounds, stop, &mut step).and_then(|()| {
+            std::fs::rename(&part, path).with_context(|| format!("saving {}", path.display()))
+        });
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
         return Err(e);
@@ -150,11 +170,15 @@ fn write_file(
     file: &Path,
     password: &str,
     rounds: u32,
+    stop: &AtomicBool,
     step: &mut impl FnMut(usize),
 ) -> Result<()> {
     let out = File::create(file).with_context(|| format!("creating {}", file.display()))?;
     let mut writer = Writer::new(BufWriter::new(out), password, rounds)?;
     for (index, item) in items.iter().enumerate() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Stopped.into());
+        }
         writer.add(&entry_of(store, item))?;
         step(index + 1);
     }
@@ -174,12 +198,16 @@ pub fn check_file(path: &Path) -> Result<(), Problem> {
 /// file adds nothing. Then each item whose kind and content are not in
 /// `known` (the history's) gets an id from `new_id`, its formatted versions
 /// and picture are saved in `store`, and `add` takes the items in batches,
-/// to add to the history. `step` hears how far it is.
+/// to add to the history. `step` hears how far it is. Once `stop` is set it
+/// adds no more: what it added so far is handed over whole, and it says it
+/// stopped.
+#[allow(clippy::too_many_arguments)]
 pub fn restore(
     path: &Path,
     password: &str,
     store: &Store,
     known: &HashSet<(Kind, u64)>,
+    stop: &AtomicBool,
     mut new_id: impl FnMut() -> u64,
     mut step: impl FnMut(Step),
     mut add: impl FnMut(Vec<Item>),
@@ -187,8 +215,16 @@ pub fn restore(
     let mut reader = Reader::open(BufReader::new(File::open(path)?), password)?;
     let mut entry = reader.next_entry()?;
     step(Step::Opened);
+    let stopped = || stop.load(Ordering::Relaxed);
     let mut total = 0;
     while entry.is_some() {
+        if stopped() {
+            return Ok(Restored {
+                added: 0,
+                skipped: 0,
+                stopped: true,
+            });
+        }
         total += 1;
         entry = reader.next_entry()?;
     }
@@ -202,6 +238,7 @@ pub fn restore(
     let mut restored = Restored {
         added: 0,
         skipped: 0,
+        stopped: false,
     };
     let mut batch = Vec::new();
     let mut batch_bytes = 0;
@@ -211,6 +248,11 @@ pub fn restore(
         image,
     }) = reader.next_entry()?
     {
+        // Between items: each one added so far is saved whole.
+        if stopped() {
+            restored.stopped = true;
+            break;
+        }
         if known.contains(&(item.kind, item.hash)) {
             restored.skipped += 1;
         } else {
@@ -618,6 +660,8 @@ mod tests {
     /// from the header.
     const TEST_ROUNDS: u32 = 1_000;
     const PASSWORD: &str = "correct horse battery";
+    /// Never set: the backup goes on to the end.
+    static GO_ON: AtomicBool = AtomicBool::new(false);
 
     /// A history of its own in a new folder.
     fn library(name: &str) -> (PathBuf, Library) {
@@ -640,8 +684,15 @@ mod tests {
     /// Writes a backup of `library`'s items to `file`.
     fn export_to(library: &Library, file: &Path) {
         let items = library.items().to_vec();
-        let written =
-            export_with_rounds(library.store(), &items, file, PASSWORD, TEST_ROUNDS, |_| {});
+        let written = export_with_rounds(
+            library.store(),
+            &items,
+            file,
+            PASSWORD,
+            TEST_ROUNDS,
+            &GO_ON,
+            |_| {},
+        );
         assert_eq!(written.unwrap(), items.len());
     }
 
@@ -661,6 +712,7 @@ mod tests {
             password,
             &store,
             &known,
+            &GO_ON,
             || ids.next(),
             |_| {},
             |batch| batches.push(batch),
@@ -775,7 +827,8 @@ mod tests {
             restored,
             Restored {
                 added: 5,
-                skipped: 0
+                skipped: 0,
+                stopped: false
             }
         );
         // From the disk, as the next start reads them.
@@ -820,7 +873,8 @@ mod tests {
             restored,
             Restored {
                 added: 0,
-                skipped: 0
+                skipped: 0,
+                stopped: false
             }
         );
         drop(library);
@@ -838,6 +892,7 @@ mod tests {
             "not the password",
             target.store(),
             &target.contents(),
+            &GO_ON,
             || target.ids().next(),
             |step| opened |= matches!(step, Step::Opened),
             |_| panic!("nothing is handed over"),
@@ -966,7 +1021,8 @@ mod tests {
             restored,
             Restored {
                 added: 2,
-                skipped: 1
+                skipped: 1,
+                stopped: false
             }
         );
         let texts = |library: &Library| {
@@ -988,13 +1044,92 @@ mod tests {
             again,
             Restored {
                 added: 0,
-                skipped: 3
+                skipped: 3,
+                stopped: false
             }
         );
         assert_eq!(target.items().len(), 4);
         let ids: HashSet<u64> = target.items().iter().map(|it| it.id).collect();
         assert_eq!(ids.len(), 4, "each item has its own id");
         drop((source, target));
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(target_dir).ok();
+    }
+
+    /// Stopping a new backup leaves no part file, and the backup already at
+    /// its place as it was.
+    #[test]
+    fn a_stopped_export_leaves_no_file_behind() {
+        let (dir, library) = small_history("stopped-export");
+        let file = dir.join("history.cmbackup");
+        std::fs::write(&file, b"an older backup").unwrap();
+        let items = library.items().to_vec();
+        let stop = AtomicBool::new(false);
+        let written = export_with_rounds(
+            library.store(),
+            &items,
+            &file,
+            PASSWORD,
+            TEST_ROUNDS,
+            &stop,
+            |done| {
+                if done == 1 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            },
+        );
+        assert!(written.unwrap_err().is::<Stopped>());
+        let mut part = file.as_os_str().to_owned();
+        part.push(".part");
+        assert!(!PathBuf::from(part).exists(), "the part file is gone");
+        assert_eq!(std::fs::read(&file).unwrap(), b"an older backup");
+        drop(library);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A restore stopped after its first item hands that item over whole
+    /// and adds no more; stopped while it checks the file, it adds nothing.
+    #[test]
+    fn a_stopped_restore_hands_over_what_it_added() {
+        let (dir, library) = small_history("stopped-restore");
+        let (file, _) = written_backup(&dir, &library);
+        let (target_dir, mut target) = self::library("stopped-restore-target");
+        let stop = AtomicBool::new(false);
+        let mut batches: Vec<Vec<Item>> = Vec::new();
+        let restored = restore(
+            &file,
+            PASSWORD,
+            target.store(),
+            &target.contents(),
+            &stop,
+            || target.ids().next(),
+            |step| {
+                if matches!(step, Step::Done(1)) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            },
+            |batch| batches.push(batch),
+        )
+        .unwrap();
+        assert_eq!((restored.added, restored.stopped), (1, true));
+        assert_eq!(batches.concat().len(), 1, "handed over");
+        for batch in batches {
+            target.add_restored(batch).unwrap();
+        }
+        assert_eq!(target.store().all_items().unwrap().len(), 1);
+        let stopped_early = restore(
+            &file,
+            PASSWORD,
+            target.store(),
+            &target.contents(),
+            &AtomicBool::new(true),
+            || target.ids().next(),
+            |_| {},
+            |_| panic!("nothing is handed over"),
+        )
+        .unwrap();
+        assert_eq!((stopped_early.added, stopped_early.stopped), (0, true));
+        drop((library, target));
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(target_dir).ok();
     }
@@ -1015,6 +1150,7 @@ mod tests {
             &file,
             PASSWORD,
             TEST_ROUNDS,
+            &GO_ON,
             |_| {},
         );
         assert!(written.is_err());

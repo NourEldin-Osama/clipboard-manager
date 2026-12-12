@@ -2887,6 +2887,7 @@ impl App {
                 }
             }
             Done::BackupSaved(saved) => self.backup_saved(saved),
+            Done::BackupStopped => self.backup_stopped(),
             Done::BackupOpened => self.backup_opened(),
             Done::Restored(items) => self.add_restored(items),
             Done::RestoreFinished(finished) => self.restore_finished(finished),

@@ -259,6 +259,21 @@ impl App {
         }
     }
 
+    /// Stops the running backup at its next item: a new backup leaves no
+    /// file, and a restore keeps what it added so far, with Undo.
+    pub(super) fn stop_backup(&mut self) {
+        if let Some(job) = &self.backup_job {
+            job.progress.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// A new backup was stopped before it was whole.
+    pub(super) fn backup_stopped(&mut self) {
+        self.backup_job = None;
+        log::info!("the backup was stopped; no file was saved");
+        self.toast(t!("toast-backup-stopped"));
+    }
+
     /// The password opened the backup: its window closes while the restore
     /// goes on.
     pub(super) fn backup_opened(&mut self) {
@@ -299,7 +314,11 @@ impl App {
                 if asking {
                     self.close_backup_dialog();
                 }
-                let text = t!("toast-backup-restored", count = restored.added);
+                let text = if restored.stopped {
+                    t!("toast-backup-restore-stopped", count = restored.added)
+                } else {
+                    t!("toast-backup-restored", count = restored.added)
+                };
                 self.say_added(text, restored_ids);
                 if let Some(toast) = self.toasts.last_mut() {
                     toast.detail = (restored.skipped > 0)

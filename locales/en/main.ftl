@@ -502,6 +502,7 @@ settings-backup-file-hint = Every item with its tags, pins and pictures, locked 
 settings-backup-export = Export a backup…
 settings-backup-import = Import a backup…
 settings-backup-saving = Saving the backup · { $done } of { $total }
+settings-backup-stop = Stop
 settings-backup-checking = Checking the backup…
 settings-backup-restoring = Restoring the backup · { $done } of { $total }
 settings-pasting = Pasting
@@ -974,6 +975,13 @@ toast-backup-skipped =
         [0] None were in your history already
         [one] 1 item was in your history already, so it was skipped
        *[other] { $count } items were in your history already, so they were skipped
+    }
+toast-backup-stopped = Backup stopped; no file was saved
+toast-backup-restore-stopped =
+    { $count ->
+        [0] Restore stopped; nothing was added
+        [one] Restore stopped after adding 1 item
+       *[other] Restore stopped after adding { $count } items
     }
 toast-backup-not-saved = Could not save the backup
 toast-backup-not-restored = Could not restore the backup

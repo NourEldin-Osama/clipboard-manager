@@ -59,7 +59,7 @@ impl App {
     /// one; while one runs, how far it is.
     fn backup_section(&mut self, ui: &mut Ui) {
         let stage = self.backup_stage();
-        let (mut export, mut import) = (false, false);
+        let (mut export, mut import, mut stop) = (false, false, false);
         section(ui, &t!("settings-backup"), |ui| {
             plain_setting(
                 ui,
@@ -105,9 +105,17 @@ impl App {
                         let done = done as f32 / total.max(1) as f32;
                         paint_progress(ui.painter(), bar, done, ui.visuals().dark_mode);
                     }
+                    far(ui, |ui| {
+                        stop = ui
+                            .button(txt(&t!("settings-backup-stop"), size::BODY, None))
+                            .clicked();
+                    });
                 });
             });
         });
+        if stop {
+            self.stop_backup();
+        }
         if export {
             self.ask_backup_password();
         }

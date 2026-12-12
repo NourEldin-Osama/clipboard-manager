@@ -554,6 +554,7 @@ settings-backup-file-hint = كل عنصر مع وسومه وتثبيته وصو�
 settings-backup-export = تصدير نسخة احتياطية…
 settings-backup-import = استيراد نسخة احتياطية…
 settings-backup-saving = جارٍ حفظ النسخة الاحتياطية · { $done } من { $total }
+settings-backup-stop = إيقاف
 settings-backup-checking = جارٍ فحص النسخة الاحتياطية…
 settings-backup-restoring = جارٍ استعادة النسخة الاحتياطية · { $done } من { $total }
 settings-pasting = اللصق
@@ -1074,6 +1075,16 @@ toast-backup-restored =
         [few] تمت إضافة { $count } عناصر من النسخة الاحتياطية
         [many] تمت إضافة { $count } عنصرًا من النسخة الاحتياطية
        *[other] تمت إضافة { $count } عنصر من النسخة الاحتياطية
+    }
+toast-backup-stopped = توقفت النسخة الاحتياطية؛ لم يُحفظ أي ملف
+toast-backup-restore-stopped =
+    { $count ->
+        [0] توقفت الاستعادة؛ لم يُضف شيء
+        [one] توقفت الاستعادة بعد إضافة عنصر واحد
+        [two] توقفت الاستعادة بعد إضافة عنصرين
+        [few] توقفت الاستعادة بعد إضافة { $count } عناصر
+        [many] توقفت الاستعادة بعد إضافة { $count } عنصرًا
+       *[other] توقفت الاستعادة بعد إضافة { $count } عنصر
     }
 toast-backup-skipped =
     { $count ->
