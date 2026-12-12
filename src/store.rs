@@ -14,6 +14,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use redb::{
     Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableError,
+    TableHandle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -296,6 +297,9 @@ impl Store {
             }
             None => new_key(&db)?,
         };
+        if vault.is_some() {
+            drop_plain_vectors(&mut db);
+        }
         let vault = vault.map(Arc::new);
         Ok(Self {
             db,
@@ -550,6 +554,40 @@ impl Store {
     }
 }
 
+/// Drops the plain embeddings 0.11.0 kept in a history with a key. Nothing
+/// reads them since that history's embeddings are sealed in VECTORS, so the
+/// items are indexed again. The file is then compacted, which writes it
+/// again without the plain copies its free space still holds. Compacting
+/// needs the file to itself, so this runs while the history opens. A
+/// failure is logged, and the next start tries again.
+fn drop_plain_vectors(db: &mut Database) {
+    let dropped = (|| -> Result<bool> {
+        let has_plain = db
+            .begin_read()?
+            .list_tables()?
+            .any(|table| table.name() == EMBEDDINGS.name());
+        if !has_plain {
+            return Ok(false);
+        }
+        let txn = db.begin_write()?;
+        txn.delete_table(EMBEDDINGS)?;
+        txn.commit()?;
+        Ok(true)
+    })();
+    match dropped {
+        Ok(false) => {}
+        Ok(true) => {
+            log::info!("dropped the plain embeddings an older version kept");
+            if let Err(e) = db.compact(redb::CompactionMode::Balanced) {
+                log::warn!(
+                    "compacting the history after dropping its plain embeddings failed: {e:#}"
+                );
+            }
+        }
+        Err(e) => log::error!("dropping the plain embeddings failed: {e:#}"),
+    }
+}
+
 /// The files of copied images, encrypted when the history has a key. Cheap
 /// to clone, for the threads that read and write them.
 #[derive(Clone)]
@@ -731,7 +769,6 @@ pub fn looks_like_link(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use redb::TableHandle;
 
     fn item(id: u64, text: &str) -> Item {
         Item::new(id, Kind::Text, Origin::Clipboard, text.into())
@@ -996,6 +1033,40 @@ mod tests {
         txn.commit().unwrap();
         assert_eq!(store.embeddings("m").unwrap(), [(1, embedding)]);
         assert!(store.embeddings("other").unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn plain_embeddings_from_an_older_version_are_dropped() {
+        let dir = temp_dir("drop-plain");
+        let path = dir.join("t.redb");
+        let store = Store::open(&path, &dir).unwrap();
+        store.put_many(&[item(1, "one")]).unwrap();
+        let dense = Embedding::Dense(vec![0.6, 0.8, 0.125, 0.375]);
+        // A plain row, as 0.11.0 kept it.
+        let txn = store.db.begin_write().unwrap();
+        {
+            let mut table = txn.open_table(EMBEDDINGS).unwrap();
+            table.insert(("m", 1), dense.to_bytes().as_slice()).unwrap();
+            let mut models = txn.open_table(MODELS).unwrap();
+            models.insert("m", ()).unwrap();
+        }
+        txn.commit().unwrap();
+        drop(store);
+
+        // Opening the history drops them and compacts the file. The file
+        // is read while the store is closed: an open one is locked.
+        drop(Store::open(&path, &dir).unwrap());
+        let file = std::fs::read(&path).unwrap();
+        let plain = dense.to_bytes();
+        let left = file.windows(plain.len()).any(|w| w == plain.as_slice());
+        assert!(!left, "no plain copy left in the file's free space");
+        let store = Store::open(&path, &dir).unwrap();
+        assert!(!has_table(&store, EMBEDDINGS), "the plain table is gone");
+        assert!(store.embeddings("m").unwrap().is_empty(), "indexed again");
+        assert_eq!(store.all_items().unwrap().len(), 1, "the item stays");
         drop(store);
         std::fs::remove_dir_all(dir).ok();
     }
