@@ -1116,13 +1116,17 @@ pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) 
     resp
 }
 
+/// How tall the buttons in a row of actions are: the filled one and the
+/// plain ones beside it.
+pub(crate) const ACTION_HEIGHT: f32 = 32.0;
+
 pub(crate) fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding.x = 16.0;
         let r = ui.add(
             egui::Button::new(txt(text, size::BODY, Some(Color32::WHITE)))
                 .fill(button_fill(accent()))
-                .min_size(Vec2::new(0.0, 32.0)),
+                .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
         );
         react(ui, &r);
         r

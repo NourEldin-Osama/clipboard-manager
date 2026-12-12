@@ -849,9 +849,9 @@ fn send_question_row(
         }
         row(ui, |ui| {
             let send = primary_button(ui, answer).clicked();
-            let cancel = ui
-                .button(txt(&t!("settings-server-send-cancel"), size::CONTROL, None))
-                .clicked();
+            let cancel_text = txt(&t!("settings-server-send-cancel"), size::CONTROL, None);
+            let cancel = egui::Button::new(cancel_text).min_size(Vec2::new(0.0, ACTION_HEIGHT));
+            let cancel = ui.add(cancel).clicked();
             if send {
                 Some(true)
             } else if cancel {
@@ -2354,7 +2354,7 @@ impl App {
                             Some(Color32::WHITE),
                         ))
                         .fill(super::view::button_fill(accent()))
-                        .min_size(Vec2::new(0.0, 32.0)),
+                        .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
                     )
                     .react(ui)
                     .clicked()
@@ -2370,17 +2370,16 @@ impl App {
                                 size::BODY,
                                 None,
                             ))
-                            .min_size(Vec2::new(0.0, 32.0)),
+                            .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
                         )
                         .clicked()
                 {
                     save = true;
                     editor.use_on_save = true;
                 }
-                if ui
-                    .button(txt(&t!("common-cancel"), size::BODY, None))
-                    .clicked()
-                {
+                let cancel = egui::Button::new(txt(&t!("common-cancel"), size::BODY, None))
+                    .min_size(Vec2::new(0.0, ACTION_HEIGHT));
+                if ui.add(cancel).clicked() {
                     close = true;
                 }
             });
