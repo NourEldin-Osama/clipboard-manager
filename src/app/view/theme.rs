@@ -203,6 +203,18 @@ pub(crate) fn chosen_pill(color: Color32, dark: bool) -> Color32 {
     color.gamma_multiply(if dark { 0.26 } else { 0.13 })
 }
 
+/// The tint behind a tag's chip, the By meaning chip and a kind's tile on a
+/// list row: stronger in dark, where a faint tint is lost.
+pub(crate) fn chip_fill(color: Color32, dark: bool) -> Color32 {
+    color.gamma_multiply(if dark { 0.3 } else { 0.13 })
+}
+
+/// The faint tint behind a chip of a kind, state or status, and behind an
+/// error: the same in both themes.
+pub(crate) fn faint_tint(color: Color32) -> Color32 {
+    color.gamma_multiply(0.14)
+}
+
 /// The face of a choice's chosen option, tinted with the accent so the
 /// chosen one is the colored one: on the light face in the light theme, on
 /// the darker track in dark, where the accent's light shade stays readable.
@@ -1181,7 +1193,7 @@ mod tests {
                         ),
                     ),
                     // Also search by meaning's state while it has no color.
-                    ("gray chip", over(weak.gamma_multiply(0.14), content)),
+                    ("gray chip", over(faint_tint(weak), content)),
                     // "+N tags" on a list row at rest; on a tinted row it
                     // is on the panel's color.
                     ("more tags on a row", over(weak.gamma_multiply(0.12), panel)),
@@ -1265,12 +1277,11 @@ mod tests {
         for (ctx, theme) in styled() {
             let v = ctx.style_of(theme).visuals.clone();
             let (dark, panel, weak) = (v.dark_mode, v.panel_fill, v.weak_text_color());
-            let tint = if dark { 0.3 } else { 0.13 };
             let hovered = over(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6), panel);
             // The chips on a row, each as its text's color and its fill.
             let at_rest: Vec<(Color32, Color32)> = TAG_COLORS
                 .iter()
-                .map(|c| (tag_shade(*c, dark), over(c.gamma_multiply(tint), panel)))
+                .map(|c| (tag_shade(*c, dark), over(chip_fill(*c, dark), panel)))
                 .chain([(weak, over(weak.gamma_multiply(0.12), panel))])
                 .collect();
             let tinted: Vec<(Color32, Color32)> = TAG_COLORS
@@ -1409,12 +1420,11 @@ mod tests {
                 over(warning_fill(dark), content),
             ));
             let kinds = [Kind::Text, Kind::Link, Kind::Image, Kind::Files].map(kind_color);
-            let tint = if dark { 0.3 } else { 0.13 };
             for c in kinds {
                 let text = text_shade(c, dark);
                 for (place, background) in [
-                    ("chip", over(c.gamma_multiply(0.14), content)),
-                    ("card chip", over(c.gamma_multiply(tint), content)),
+                    ("chip", over(faint_tint(c), content)),
+                    ("card chip", over(chip_fill(c, dark), content)),
                 ] {
                     cases.push((format!("{c:?} on {place}"), text, background));
                 }
@@ -1422,7 +1432,7 @@ mod tests {
             for c in TAG_COLORS {
                 let text = tag_shade(c, dark);
                 let mut grounds = vec![
-                    ("tag".to_string(), over(c.gamma_multiply(tint), content)),
+                    ("tag".to_string(), over(chip_fill(c, dark), content)),
                     (
                         "chosen tag filter".to_string(),
                         over(chosen_pill(c, dark), panel),
@@ -1433,7 +1443,7 @@ mod tests {
                 ];
                 // A list row's tag at rest, and on a row under the pointer
                 // or selected, where its chip is the panel's color.
-                grounds.push(("tag on a row".into(), over(c.gamma_multiply(tint), panel)));
+                grounds.push(("tag on a row".into(), over(chip_fill(c, dark), panel)));
                 grounds.push(("tag on a tinted row".into(), panel));
                 for (place, background) in grounds {
                     cases.push((format!("{c:?} on {place}"), text, background));
@@ -1454,7 +1464,7 @@ mod tests {
                         over(a.gamma_multiply(0.13), panel),
                     ),
                     ("chosen preset", over(a.gamma_multiply(0.13), content)),
-                    ("pinned chip", over(a.gamma_multiply(0.14), content)),
+                    ("pinned chip", over(faint_tint(a), content)),
                     ("changed setting", changed),
                     ("chosen option", over(a.gamma_multiply(0.14), changed)),
                     ("chosen part of a choice", chosen_face(a, dark)),
@@ -1491,16 +1501,10 @@ mod tests {
                     for (place, background) in [
                         ("status bar", panel),
                         ("settings", content),
-                        ("chip", over(s.gamma_multiply(0.14), panel)),
+                        ("chip", over(faint_tint(s), panel)),
                         // The state of search by meaning, in its card.
-                        (
-                            "chip in a settings card",
-                            over(s.gamma_multiply(0.14), content),
-                        ),
-                        (
-                            "chip in a changed setting",
-                            over(s.gamma_multiply(0.14), changed),
-                        ),
+                        ("chip in a settings card", over(faint_tint(s), content)),
+                        ("chip in a changed setting", over(faint_tint(s), changed)),
                         (
                             "shortcut being recorded",
                             over(a.gamma_multiply(0.10), changed),
@@ -1510,7 +1514,7 @@ mod tests {
                         ("status bar while paused", paused),
                         (
                             "chip on the status bar while paused",
-                            over(s.gamma_multiply(0.14), paused),
+                            over(faint_tint(s), paused),
                         ),
                     ] {
                         cases.push((format!("{s:?} on {place}, accent {a:?}"), text, background));

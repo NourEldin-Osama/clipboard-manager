@@ -454,7 +454,7 @@ impl App {
                 let c = tag_color(t);
                 let shade = tag_shade(c, ui.visuals().dark_mode);
                 Frame::new()
-                    .fill(c.gamma_multiply(if ui.visuals().dark_mode { 0.3 } else { 0.13 }))
+                    .fill(chip_fill(c, ui.visuals().dark_mode))
                     .corner_radius(CornerRadius::same(radius::ROUND))
                     .inner_margin(Margin {
                         left,

@@ -347,7 +347,7 @@ mod tests {
             } else {
                 *color
             };
-            fill = tint.gamma_multiply(0.14);
+            fill = faint_tint(tint);
         });
         // The font atlas upload no renderer takes here.
         output.textures_delta.clear();

@@ -434,7 +434,7 @@ pub(super) fn paint_row(
             p.rect_filled(
                 av_rect,
                 CornerRadius::same(radius::MEDIUM),
-                c.gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 }),
+                chip_fill(c, v.dark_mode),
             );
         }
         let side = if compact { ONE_LINE_SYMBOL } else { av * 0.46 };

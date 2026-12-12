@@ -476,7 +476,7 @@ impl MeaningChip {
     pub(super) fn new(ui: &Ui) -> Self {
         let v = ui.visuals();
         let color = tag_shade(accent(), v.dark_mode);
-        let fill = accent().gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 });
+        let fill = chip_fill(accent(), v.dark_mode);
         let label = t!("item-by-meaning");
         let font = FontId::proportional(size::SMALL);
         let text = ui.fonts_mut(|f| f.layout_job(bidi::job(&label, font, color)));
@@ -742,7 +742,7 @@ pub(super) fn tag_chips(ui: &Ui, tags: &[String], room: f32, rest_tint: f32) -> 
         .map(|t| {
             let c = tag_color(t);
             let shade = tag_shade(c, v.dark_mode);
-            let fill = c.gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 });
+            let fill = chip_fill(c, v.dark_mode);
             (text(&t!("tags-chip", tag = t.as_str()), shade), shade, fill)
         })
         .collect();

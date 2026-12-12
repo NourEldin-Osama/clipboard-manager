@@ -573,7 +573,7 @@ pub(super) fn chip(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> egui:
     ui.painter().rect_filled(
         rect,
         CornerRadius::same(radius::ROUND),
-        color.gamma_multiply(0.14),
+        view::faint_tint(color),
     );
     paint_icon_text(ui.painter(), rect.shrink2(pad), icon, 12.0, g, shade);
     resp

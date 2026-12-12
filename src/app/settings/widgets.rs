@@ -694,7 +694,7 @@ impl StateChip {
             f32::INFINITY,
             egui::FontSelection::Default,
         );
-        (words, text, tint.gamma_multiply(0.14))
+        (words, text, faint_tint(tint))
     }
 
     /// How big the chip of `words` is: as tall as a tag's chip on a card,
@@ -1074,7 +1074,7 @@ pub(super) fn error_note(ui: &mut Ui, text: &str) -> bool {
     let color = ui.visuals().text_color();
     let mut copy = false;
     Frame::new()
-        .fill(RED.gamma_multiply(0.14))
+        .fill(faint_tint(RED))
         .corner_radius(CornerRadius::same(radius::MEDIUM))
         .inner_margin(Margin::symmetric(space::MEDIUM as i8, space::SMALL as i8))
         .show(ui, |ui| {

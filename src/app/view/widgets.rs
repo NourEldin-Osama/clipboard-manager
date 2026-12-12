@@ -556,7 +556,7 @@ pub(crate) fn chip(ui: &mut Ui, text: impl Into<String>, color: Color32) -> egui
     let text = text.into();
     let shade = text_shade(color, ui.visuals().dark_mode);
     Frame::new()
-        .fill(color.gamma_multiply(0.14))
+        .fill(faint_tint(color))
         .corner_radius(CornerRadius::same(radius::ROUND))
         .inner_margin(Margin::symmetric(
             pill_room::SMALL.x as i8,
