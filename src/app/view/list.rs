@@ -320,7 +320,8 @@ pub(super) fn thumbs_to_drop(
 }
 
 /// `hot` while the pointer is over the row: its hover buttons then take the
-/// right edge, so the time and badges are left out. A row with two lines
+/// far end, so the time and badges are left out and the text ends in a
+/// fade before them, laid out as at rest. A row with two lines
 /// names the `program` the item came from on its second line. Rows
 /// `in_popup` leave room at the start for the numbers of quick paste, and
 /// show `number`; a picture there is a thumbnail at the symbols' size.
@@ -386,10 +387,20 @@ pub(super) fn paint_row(
 
     let across = Across::of(
         rect.width(),
-        (in_popup, compact, hot),
+        (in_popup, compact),
         time_column,
         badges(hit, show_pin),
     );
+    // Under the pointer the hover buttons take the row's far end. The text
+    // stays as it is at rest and ends in a short fade before them, so
+    // nothing in the row moves or is cut anew.
+    let buttons_edge = rect.right() - HOVER_BUTTONS;
+    let text_painter = if hot {
+        let before_buttons = Rect::from_min_max(rect.min, Pos2::new(buttons_edge, rect.bottom()));
+        p.with_clip_rect(m(before_buttons))
+    } else {
+        p.clone()
+    };
     let gutter = across.gutter;
     if let Some(n) = number {
         // The number Ctrl presses to paste it, as a plain quiet digit, so
@@ -566,13 +577,21 @@ pub(super) fn paint_row(
     for line in title {
         let at = Pos2::new(line_x(line.size().x), y);
         y += line.size().y;
-        p.galley(at, line, title_color);
+        text_painter.galley(at, line, title_color);
     }
-    let chip = second
-        .as_ref()
-        .and_then(|second| second.paint(ui, &p, column, rect.top() + 32.0, terms, fill.is_some()));
+    let chip = second.as_ref().and_then(|second| {
+        let top = rect.top() + 32.0;
+        second.paint(ui, &text_painter, column, top, terms, fill.is_some())
+    });
 
     if hot {
+        // The row's own color over the panel, so the text fades into it.
+        let behind = fill.map_or(v.panel_fill, |fill| v.panel_fill.blend(fill));
+        let fade = Rect::from_min_max(
+            Pos2::new(buttons_edge - HOVER_FADE, rect.top()),
+            Pos2::new(buttons_edge, rect.bottom()),
+        );
+        paint_fade_across(&p, m(fade), behind, rtl);
         return chip;
     }
     // Far edge, on the first line: the time, then the pin and the
@@ -663,26 +682,17 @@ struct Across {
 
 impl Across {
     /// The places across a row `width` wide, `in_popup` as the popup's,
-    /// `compact` with one line, `hot` while the pointer is over it. The
-    /// text column ends before the time column at rest, and before the
-    /// hover buttons under the pointer; at rest the title also ends before
-    /// the pin and the bars, `badges` wide.
-    fn of(
-        width: f32,
-        (in_popup, compact, hot): (bool, bool, bool),
-        time_column: f32,
-        badges: f32,
-    ) -> Self {
+    /// `compact` with one line. The text column ends before the time
+    /// column, and the title also before the pin and the bars, `badges`
+    /// wide. The same under the pointer, so no text is cut anew there:
+    /// the hover buttons cover the row's far end (`HOVER_BUTTONS`).
+    fn of(width: f32, (in_popup, compact): (bool, bool), time_column: f32, badges: f32) -> Self {
         let gutter = if in_popup { NUMBER_SLOT + 6.0 } else { 0.0 };
         let kind = if compact { ONE_LINE_SLOT } else { 38.0 };
         let text_start = ROW_PADDING + gutter + kind + 12.0;
-        let right_w = if hot { 150.0 } else { time_column + 8.0 };
+        let right_w = time_column + 8.0;
         let text_width = (width - text_start - right_w - 8.0).max(40.0);
-        let title_width = if hot {
-            text_width
-        } else {
-            (text_width - badges).max(40.0)
-        };
+        let title_width = (text_width - badges).max(40.0);
         Self {
             gutter,
             kind,
@@ -722,12 +732,7 @@ pub(super) fn popup_title_lines(
     time_column: f32,
     terms: &[String],
 ) -> usize {
-    let across = Across::of(
-        width,
-        (true, true, false),
-        time_column,
-        badges(hit, it.pinned),
-    );
+    let across = Across::of(width, (true, true), time_column, badges(hit, it.pinned));
     let title = text_lines(
         ui,
         &shown_title(it, true),
@@ -999,6 +1004,29 @@ fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
         );
         paint_fade(ui.painter(), rect, ui.visuals().panel_fill);
     }
+}
+
+/// The room the hover buttons take at a row's far end, and how wide the
+/// fade is in which the row's text ends before them.
+const HOVER_BUTTONS: f32 = 150.0;
+const HOVER_FADE: f32 = 16.0;
+
+/// A fade over `rect` in reading direction: from clear at its reading
+/// start to `color` at its far end, which is its left edge when `rtl`.
+fn paint_fade_across(p: &egui::Painter, rect: Rect, color: Color32, rtl: bool) {
+    let (left, right) = if rtl {
+        (color, Color32::TRANSPARENT)
+    } else {
+        (Color32::TRANSPARENT, color)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left);
+    mesh.colored_vertex(rect.right_top(), right);
+    mesh.colored_vertex(rect.right_bottom(), right);
+    mesh.colored_vertex(rect.left_bottom(), left);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(mesh);
 }
 
 /// A fade over `rect`, from clear at its top to `color` at its bottom.
@@ -2142,6 +2170,9 @@ mod tests {
         cut: Vec<String>,
         textures: Vec<(egui::TextureId, Rect)>,
         fills: Vec<Rect>,
+        /// The part of each text, picture and fill that shows: what its
+        /// painter's clip leaves of it.
+        shown: Vec<Rect>,
     }
 
     impl Painted {
@@ -2210,9 +2241,10 @@ mod tests {
             cut: Vec::new(),
             textures: Vec::new(),
             fills: Vec::new(),
+            shown: Vec::new(),
         };
         for clipped in &output.shapes {
-            match &clipped.shape {
+            let at = match &clipped.shape {
                 egui::Shape::Text(text) => {
                     let at = text.galley.rect.translate(text.pos.to_vec2());
                     let words = text.galley.text().to_string();
@@ -2222,15 +2254,25 @@ mod tests {
                         painted.cut.push(words.clone());
                     }
                     painted.texts.push((words, at));
+                    at
                 }
                 egui::Shape::Mesh(mesh) => {
-                    painted.textures.push((mesh.texture_id, mesh.calc_bounds()))
+                    let at = mesh.calc_bounds();
+                    painted.textures.push((mesh.texture_id, at));
+                    at
                 }
-                egui::Shape::Rect(shape) => match &shape.brush {
-                    Some(brush) => painted.textures.push((brush.fill_texture_id, shape.rect)),
-                    None => painted.fills.push(shape.rect),
-                },
-                _ => {}
+                egui::Shape::Rect(shape) => {
+                    match &shape.brush {
+                        Some(brush) => painted.textures.push((brush.fill_texture_id, shape.rect)),
+                        None => painted.fills.push(shape.rect),
+                    }
+                    shape.rect
+                }
+                _ => continue,
+            };
+            let shows = at.intersect(clipped.clip_rect);
+            if shows.is_positive() {
+                painted.shown.push(shows);
             }
         }
         painted
@@ -2380,8 +2422,9 @@ mod tests {
             "rtl {rtl}"
         );
 
-        // A long name, fact and tags are cut before the time, or under the
-        // pointer before the hover buttons.
+        // A long name, fact and tags are cut before the time. Under the
+        // pointer they stay as they are and show only up to the hover
+        // buttons, so no text moves or is cut anew.
         let mut long = from_teams(
             Kind::Text,
             "C:/Users/Public/Documents/Quarterly reports/2026/Second quarter/summary.pdf",
@@ -2390,29 +2433,33 @@ mod tests {
         let program =
             "Inventory and Order Tracker Desktop for Small and Medium Businesses Worldwide";
         let time = row_time(long.created, false);
+        let at_rest = painted_row(&long, Some((program, true)), false);
         for hot in [false, true] {
             let painted = painted_row(&long, Some((program, true)), hot);
             let title = painted.text("summary.pdf");
             let far_end = if hot {
                 // The hover buttons' room.
-                along(painted.row).1 - 150.0
+                along(painted.row).1 - HOVER_BUTTONS
             } else {
                 along(painted.text(&time)).0
             };
             let parts = painted
-                .texts
+                .shown
                 .iter()
-                .map(|(_, at)| *at)
-                .chain(painted.fills.iter().copied())
-                .chain(painted.textures.iter().map(|(_, at)| *at))
                 .filter(|at| at.top() > title.bottom() - 2.0);
             for part in parts {
                 assert!(
-                    along(part).1 <= far_end + 0.5,
+                    along(*part).1 <= far_end + 0.5,
                     "rtl {rtl}, hot {hot}: {part:?}"
                 );
             }
             assert_eq!(painted.cut, [program], "rtl {rtl}, hot {hot}");
+            let moved: Vec<&(String, Rect)> = painted
+                .texts
+                .iter()
+                .filter(|text| !at_rest.texts.contains(text))
+                .collect();
+            assert!(moved.is_empty(), "rtl {rtl}, hot {hot}: {moved:?}");
         }
     }
 
