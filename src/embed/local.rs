@@ -68,6 +68,12 @@ fn port_offset() -> u16 {
         .unwrap_or(0)
 }
 
+/// Where a server of type `kind` on this PC answers unless told otherwise,
+/// as the app looks for it.
+pub fn local_address(kind: ServerKind) -> Option<String> {
+    usual_address(kind, port_offset())
+}
+
 /// A type's usual address with its port moved by `offset`.
 fn usual_address(kind: ServerKind, offset: u16) -> Option<String> {
     let usual = kind.address();

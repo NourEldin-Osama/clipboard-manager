@@ -41,8 +41,14 @@ impl App {
                 },
             );
         });
+        // Change goes to the key's own row in Shortcuts, listening.
         if change {
             self.settings_page = SettingsPage::Shortcuts;
+            self.record_problem = None;
+            self.hotkeys = None;
+            self.hotkeys_paused = true;
+            self.recording = Some(ShortcutField::IgnoreNext);
+            self.scroll_to_recording = true;
         }
         self.rules_section(ui, d);
         self.where_data_goes(ui, d);
@@ -53,7 +59,7 @@ impl App {
     /// one; while one runs, how far it is.
     fn backup_section(&mut self, ui: &mut Ui) {
         let stage = self.backup_stage();
-        let (mut export, mut import) = (false, false);
+        let (mut export, mut import, mut stop) = (false, false, false);
         section(ui, &t!("settings-backup"), |ui| {
             plain_setting(
                 ui,
@@ -99,9 +105,17 @@ impl App {
                         let done = done as f32 / total.max(1) as f32;
                         paint_progress(ui.painter(), bar, done, ui.visuals().dark_mode);
                     }
+                    far(ui, |ui| {
+                        stop = ui
+                            .button(txt(&t!("settings-backup-stop"), size::BODY, None))
+                            .clicked();
+                    });
                 });
             });
         });
+        if stop {
+            self.stop_backup();
+        }
         if export {
             self.ask_backup_password();
         }
@@ -144,9 +158,10 @@ impl App {
     /// that finds one by its own name or its file name.
     fn rules_section(&mut self, ui: &mut Ui, d: &mut Config) {
         let mut add = None;
+        let mut deleted = None;
         section(ui, &t!("settings-rules"), |ui| {
             note(ui, &t!("settings-rules-help"));
-            rule_rows(ui, d);
+            deleted = rule_rows(ui, d);
             card_row(ui, false, |ui| {
                 row(ui, |ui| {
                     let button = ui.button(txt(&t!("settings-rule-add"), size::CONTROL, None));
@@ -174,12 +189,7 @@ impl App {
                                 }
                                 row(ui, |ui| {
                                     ui.add_space(space::SMALL);
-                                    lbl(
-                                        ui,
-                                        &t!("settings-rule-programs").to_uppercase(),
-                                        size::SMALL,
-                                        weak,
-                                    );
+                                    lbl(ui, &t!("settings-rule-programs-title"), size::SMALL, weak);
                                 });
                                 let list = button.id.with("list");
                                 steady_list(ui, list, opened, RULE_LIST_HEIGHT, |ui| {
@@ -213,6 +223,24 @@ impl App {
                 ..Default::default()
             });
         }
+        // A rule with nothing in it has nothing to bring back.
+        if let Some((index, rule)) = deleted.filter(|(_, rule)| *rule != Default::default()) {
+            let toast = self.toast_with(t!("toast-rule-deleted"), DELETED_MESSAGE_FOR);
+            toast.icon = Some(Icon::Delete);
+            toast.action = Some((t!("toast-undo"), Command::PutRuleBack(index, rule)));
+        }
+    }
+
+    /// Puts a deleted rule back at its place: in the settings in use and
+    /// in the ones open in Settings, which would otherwise undo it.
+    pub(in crate::app) fn put_rule_back(&mut self, index: usize, rule: crate::rules::Rule) {
+        let mut d = self.cfg.clone();
+        d.rules.insert(index.min(d.rules.len()), rule.clone());
+        if let Some(draft) = self.draft.as_mut() {
+            draft.rules.insert(index.min(draft.rules.len()), rule);
+        }
+        let ctx = self.win.ctx.clone();
+        self.apply_settings(d, &ctx, false);
     }
 
     /// Where each kind of data stays or goes, as the settings are now.
@@ -318,18 +346,30 @@ fn data_rows(ui: &mut Ui, rows: &[(String, (String, Color32))]) {
 const RULE_PROGRAM_WIDTH: f32 = 120.0;
 const RULE_PATTERN_WIDTH: f32 = 160.0;
 
+/// Between a rule field's name and the field, over the first rule.
+const RULE_LABEL_GAP: f32 = space::TINY;
+
 /// How wide the menu of "Add a rule" is.
 const RULE_MENU_WIDTH: f32 = 340.0;
 
 /// How tall its list of programs grows before it scrolls.
 const RULE_LIST_HEIGHT: f32 = 300.0;
 
-/// The rules for copies that aren't recorded, one row each.
-fn rule_rows(ui: &mut Ui, d: &mut Config) {
+/// The rules for copies that aren't recorded, one row each. Returns the
+/// rule deleted in this frame, with its place in the list.
+fn rule_rows(ui: &mut Ui, d: &mut Config) -> Option<(usize, crate::rules::Rule)> {
     let mut remove = None;
+    let label_font = FontId::proportional(size::SMALL);
     for (index, rule) in d.rules.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
             card_row(ui, false, |ui| {
+                // The fields' names over the first row, as their hints go
+                // once something is typed.
+                let labelled = index == 0;
+                if labelled {
+                    let line = ui.fonts_mut(|f| f.row_height(&label_font));
+                    ui.add_space(line + RULE_LABEL_GAP);
+                }
                 row(ui, |ui| {
                     let program = ui.add(
                         Field::singleline(&mut rule.app)
@@ -343,6 +383,23 @@ fn rule_rows(ui: &mut Ui, d: &mut Config) {
                             .desired_width(RULE_PATTERN_WIDTH),
                     );
                     set_name(&pattern, &t!("settings-rule-pattern"));
+                    if labelled {
+                        let weak = ui.visuals().weak_text_color();
+                        for (field, name) in [
+                            (&program, t!("settings-rule-program")),
+                            (&pattern, t!("settings-rule-pattern")),
+                        ] {
+                            let start = if i18n::rtl() {
+                                field.rect.right()
+                            } else {
+                                field.rect.left()
+                            };
+                            let above = Pos2::new(start, field.rect.top() - RULE_LABEL_GAP);
+                            let anchor = start_anchor(egui::Align::Max);
+                            let font = label_font.clone();
+                            paint_text(ui, ui.painter(), above, anchor, &name, font, weak);
+                        }
+                    }
                     tip(
                         toggle(ui, &mut rule.is_regex),
                         &t!("settings-rule-regex-help"),
@@ -371,9 +428,7 @@ fn rule_rows(ui: &mut Ui, d: &mut Config) {
             }
         });
     }
-    if let Some(index) = remove {
-        d.rules.remove(index);
-    }
+    remove.map(|index| (index, d.rules.remove(index)))
 }
 
 #[cfg(test)]

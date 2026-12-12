@@ -46,6 +46,9 @@ const SPACE: f32 = 10.0;
 const CLOSE: f32 = 13.0;
 const CLOSE_AT: f32 = 10.0;
 const CLOSE_ROOM: f32 = 19.0;
+/// How far the close button's target reaches past its icon: 24 points
+/// across, easier to hit than it looks.
+const CLOSE_REACH: f32 = 5.5;
 /// Around the download's progress line, which sits under the title.
 const PROGRESS_ABOVE: f32 = 7.0;
 const PROGRESS_BELOW: f32 = 4.0;
@@ -146,7 +149,7 @@ pub(super) struct Asked {
     /// The id of the question whose Cancel was clicked.
     cancel: Option<u64>,
     /// The id of the message whose close button was clicked.
-    close: Option<u64>,
+    pub(super) close: Option<u64>,
     /// The id of the question whose button took the keyboard.
     focused: Option<u64>,
     /// The id of the message whose Show is held down.
@@ -589,8 +592,7 @@ fn paint_card(ui: &Ui, rect: Rect) {
 /// width, above a row with the buttons. The update's message always has its
 /// buttons under its text. Every message keeps room for its close button.
 /// While `showing`, the second line is the copy's whole text. With
-/// `app_icon` it is the note on the screen: the app icon, and never Show or
-/// a close button.
+/// `app_icon` it is the note on the screen: the app icon, and never Show.
 pub(super) fn lay_out(
     ui: &Ui,
     toast: &Toast,
@@ -648,8 +650,7 @@ pub(super) fn lay_out(
     } else {
         0.0
     };
-    let close = if app_icon.is_none() { CLOSE_ROOM } else { 0.0 };
-    let room = width - 2.0 * PAD - icon - close;
+    let room = width - 2.0 * PAD - icon - CLOSE_ROOM;
     let second = match (&toast.secret, showing) {
         (Some(secret), true) => Some(secret.as_str()),
         _ => toast.detail.as_deref(),
@@ -733,7 +734,7 @@ fn text_height(
 
 /// Paints a message's icon (or `app_icon`), text, buttons and close button
 /// in its card, mirrored in Arabic, and notes a click on a button or a press
-/// on Show. The note on the screen (`app_icon`) has no close button.
+/// on Show.
 pub(super) fn paint_content(
     ui: &mut Ui,
     card: Rect,
@@ -777,37 +778,48 @@ pub(super) fn paint_content(
         icons::paint(ui.painter(), icon_at, icon, color);
         left += ICON + SPACE;
     }
-    let closes = app_icon.is_none();
-    if closes {
-        let at = m(Rect::from_min_size(
-            Pos2::new(card.right() - CLOSE_AT - CLOSE, card.top() + CLOSE_AT),
-            Vec2::splat(CLOSE),
-        ));
-        // Easier to hit than it looks.
-        let r = ui.interact(
-            at.expand(4.0),
-            egui::Id::unique(("toast-close", toast.id)),
-            Sense::click(),
-        );
-        let label = t!("toast-close");
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-        let color = if r.hovered() {
-            v.strong_text_color()
+    // The title and the second line, read out as one message.
+    let text_rect = m(Rect::from_min_size(
+        Pos2::new(left, mid - text_h / 2.0),
+        Vec2::new(laid.text_w, text_h),
+    ));
+    let spoken = match &toast.detail {
+        Some(detail) => format!("{}\n{detail}", toast.text),
+        None => toast.text.clone(),
+    };
+    let text_node = ui.interact(
+        text_rect,
+        egui::Id::unique(("toast-text", toast.id)),
+        Sense::hover(),
+    );
+    text_node.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
+    let at = m(Rect::from_min_size(
+        Pos2::new(card.right() - CLOSE_AT - CLOSE, card.top() + CLOSE_AT),
+        Vec2::splat(CLOSE),
+    ));
+    let r = ui.interact(
+        at.expand(CLOSE_REACH),
+        egui::Id::unique(("toast-close", toast.id)),
+        Sense::click(),
+    );
+    let label = t!("toast-close");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let color = if r.hovered() {
+        v.strong_text_color()
+    } else {
+        v.weak_text_color()
+    };
+    icons::paint(ui.painter(), at, Icon::Close, color);
+    if tip(r, &label).clicked() {
+        // The update's message hides until the update's next step.
+        if parts.is_some() {
+            asked.update = Some(UpdateAction::Close);
         } else {
-            v.weak_text_color()
-        };
-        icons::paint(ui.painter(), at, Icon::Close, color);
-        if tip(r, &label).clicked() {
-            // The update's message hides until the update's next step.
-            if parts.is_some() {
-                asked.update = Some(UpdateAction::Close);
-            } else {
-                asked.close = Some(toast.id);
-            }
+            asked.close = Some(toast.id);
         }
     }
     // Buttons beside the text keep clear of the close button.
-    let mut right = if closes && !laid.below {
+    let mut right = if !laid.below {
         inner.right() - CLOSE_ROOM
     } else {
         inner.right()
@@ -1002,6 +1014,7 @@ mod tests {
             on_screen: false,
             drawn: false,
             id: 1,
+            seen_at: Instant::now(),
             update: None,
             question: None,
         }
@@ -1370,10 +1383,11 @@ mod tests {
                 card.right() - at.right()
             };
             assert!(
-                (from_end - (CLOSE_AT - 4.0)).abs() < 0.5,
+                (from_end - (CLOSE_AT - CLOSE_REACH)).abs() < 0.5,
                 "{at:?} in {card:?}"
             );
-            assert!((at.top() - card.top() - (CLOSE_AT - 4.0)).abs() < 0.5);
+            assert!((at.top() - card.top() - (CLOSE_AT - CLOSE_REACH)).abs() < 0.5);
+            assert!((at.width() - 24.0).abs() < 0.5, "{at:?}");
             for (name, other) in buttons.iter().filter(|(name, _)| *name != close) {
                 assert!(
                     !other.intersects(at),

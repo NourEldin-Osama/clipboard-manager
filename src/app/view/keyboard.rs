@@ -433,13 +433,16 @@ impl App {
         }
         // Typing in a field other than search (a tag, say) isn't a command.
         // The tag field counts even before egui has moved focus to it.
-        let typing = self.tag_input.is_some()
-            || self.group_tag.is_some()
-            || ctx
-                .memory(|m| m.focused())
-                .is_some_and(|id| id != search_id());
+        let focused = ctx.memory(|m| m.focused()).filter(|&id| id != search_id());
+        let typing = self.tag_input.is_some() || self.group_tag.is_some() || focused.is_some();
+        // A button or chip that has the keyboard takes Enter and Space, but
+        // not the arrows: they move through the items, and the keyboard goes
+        // back to the search field.
+        let on_button = self.tag_input.is_none()
+            && self.group_tag.is_none()
+            && focused.is_some_and(|id| TextEditState::load(ctx, id).is_none());
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
-        let (down, up, left, right) = if typing {
+        let (down, up, left, right) = if typing && !on_button {
             (false, false, false, false)
         } else {
             ctx.input(|i| {
@@ -451,6 +454,9 @@ impl App {
                 )
             })
         };
+        if on_button && (down || up || left || right) {
+            ctx.memory_mut(|m| m.request_focus(search_id()));
+        }
         let k = self.cfg.keys.clone();
         let [paste, paste_plain, copy_only, del, pin, tag, view, details] = if typing {
             [false; 8]
@@ -471,6 +477,12 @@ impl App {
         };
         // Ctrl+C copies the selected item, unless text is selected.
         let copy_only = copy_only && copies_item(ctx);
+        // Delete on its own deletes too while the search is empty, where it
+        // has no text to delete.
+        let del = del
+            || (!typing
+                && self.query.is_empty()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)));
         // Ctrl+1 to Ctrl+9 paste one of the first nine items shown.
         let quick = if typing { None } else { quick_paste(ctx) };
         // Ctrl+Z undoes the newest delete while it can still be undone, also
@@ -527,48 +539,68 @@ impl App {
         // Cards as tall as their content stack in columns: ↑ ↓ move within
         // one, ← → to the nearest card in the next one (D69).
         let stacked = grid && !self.grid_places.is_empty();
+        // With Shift, the arrows take the items passed over into the ones
+        // selected together; without, one item is selected again.
+        let shift = !in_popup && ctx.input(|i| i.modifiers.shift);
         if stacked {
             for (pressed, down) in [(down, true), (up, false)] {
                 if pressed {
-                    self.clear_marks();
-                    self.step_in_column(down);
-                    self.anchor = self.selected;
+                    self.step_or_extend(shift, |app| app.step_in_column(down));
                 }
             }
         }
-        // With Shift, Up and Down take the items passed over into the ones
-        // selected together; without, one item is selected again.
-        let shift = !in_popup && ctx.input(|i| i.modifiers.shift);
         for (pressed, delta) in [(down, step), (up, -step)] {
             if !pressed || stacked {
                 continue;
             }
-            let from = self.anchor.or(self.selected);
-            if !shift {
-                self.clear_marks();
-            }
-            self.move_selection(delta);
-            match (shift, self.selected) {
-                (true, Some(to)) => {
-                    self.anchor = from;
-                    self.mark_range(to);
-                }
-                _ => self.anchor = self.selected,
-            }
+            self.step_or_extend(shift, |app| app.move_selection(delta));
         }
-        if grid && self.query.is_empty() {
+        if grid {
             // Cards fill from the reading start, so in Arabic the next card is
             // to the left.
             let forward = if i18n::rtl() { -1 } else { 1 };
-            if right || left {
-                self.clear_marks();
+            let (forward_key, back_key) = if i18n::rtl() {
+                (Key::ArrowLeft, Key::ArrowRight)
+            } else {
+                (Key::ArrowRight, Key::ArrowLeft)
+            };
+            // While a query is typed, ← → move the text cursor, except where
+            // it can't go: on from the end of the text, and both once the
+            // selection left the first card. The keys the cards take don't
+            // reach the field.
+            let (takes_forward, takes_back) = if self.query.is_empty() {
+                (true, true)
+            } else {
+                let focused = ctx.memory(|m| m.focused()) == Some(search_id());
+                let on_first = self.selected == self.results.first().map(|hit| hit.id);
+                let at_end = cursor_at_end(ctx, &self.query);
+                cards_take_arrows(focused, on_first, at_end)
+            };
+            let pressed = |key| if key == Key::ArrowRight { right } else { left };
+            let forward_pressed = takes_forward && pressed(forward_key);
+            let back_pressed = takes_back && pressed(back_key);
+            for (taken, key) in [(forward_pressed, forward_key), (back_pressed, back_key)] {
+                if taken {
+                    ctx.input_mut(|i| {
+                        i.events.retain(|event| {
+                            !matches!(event, egui::Event::Key { key: k, pressed: true, .. } if *k == key)
+                        })
+                    });
+                }
             }
-            match (stacked, right, left) {
-                (true, true, _) => self.step_across(forward),
-                (true, _, true) => self.step_across(-forward),
-                (false, true, _) => self.move_selection(forward),
-                (false, _, true) => self.move_selection(-forward),
-                _ => {}
+            let across = match (forward_pressed, back_pressed) {
+                (true, _) => Some(forward),
+                (_, true) => Some(-forward),
+                _ => None,
+            };
+            if let Some(across) = across {
+                self.step_or_extend(shift, |app| {
+                    if stacked {
+                        app.step_across(across);
+                    } else {
+                        app.move_selection(across);
+                    }
+                });
             }
         }
         if let Some(id) = quick.and_then(|n| self.results.get(n)).map(|hit| hit.id) {
@@ -631,11 +663,62 @@ impl App {
             }
         }
     }
+
+    /// Moves the selection with `step`. With `shift`, the items from where
+    /// the selection started to where it lands are selected together;
+    /// without, one item is selected again.
+    fn step_or_extend(&mut self, shift: bool, step: impl FnOnce(&mut Self)) {
+        let from = self.anchor.or(self.selected);
+        if !shift {
+            self.clear_marks();
+        }
+        step(self);
+        match (shift, self.selected) {
+            (true, Some(to)) => {
+                self.anchor = from;
+                self.mark_range(to);
+            }
+            _ => self.anchor = self.selected,
+        }
+    }
+}
+
+/// Which arrows across, (the one forward, the one back), move between
+/// cards in the grid while a query is typed: both while the search field
+/// doesn't have the keyboard, or once the selection left the first card;
+/// else only the forward one, and only with the text cursor at the end of
+/// the query, where the field has nothing to do with it.
+fn cards_take_arrows(focused: bool, on_first: bool, at_end: bool) -> (bool, bool) {
+    if !focused || !on_first {
+        return (true, true);
+    }
+    (at_end, false)
+}
+
+/// Whether the search field's text cursor is at the end of `query`, with
+/// nothing selected. A field never clicked in has it there.
+fn cursor_at_end(ctx: &egui::Context, query: &str) -> bool {
+    let range = TextEditState::load(ctx, search_id()).and_then(|state| state.cursor.char_range());
+    let end = query.chars().count();
+    range.is_none_or(|range| range.is_empty() && range.primary.index.0 == end)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a query typed and the first card selected, only the forward
+    /// arrow at the end of the text moves to the next card; after that,
+    /// both arrows move between cards, and back on the first card the back
+    /// arrow is the text cursor's again.
+    #[test]
+    fn the_grid_takes_the_arrows_from_the_search_text_only_where_it_cant_use_them() {
+        let (focused, on_first) = (true, true);
+        assert_eq!(cards_take_arrows(focused, on_first, false), (false, false));
+        assert_eq!(cards_take_arrows(focused, on_first, true), (true, false));
+        assert_eq!(cards_take_arrows(focused, !on_first, false), (true, true));
+        assert_eq!(cards_take_arrows(!focused, on_first, false), (true, true));
+    }
 
     fn wheel(unit: egui::MouseWheelUnit, delta: Vec2) -> egui::Event {
         egui::Event::MouseWheel {

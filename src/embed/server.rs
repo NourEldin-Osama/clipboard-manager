@@ -1,14 +1,14 @@
 //! Embeddings from a local OpenAI-compatible server.
 //!
 //! This is how GGUF models such as EmbeddingGemma run: llama.cpp's
-//! `llama-server --embeddings` (which clipboard-manager can launch for you), Ollama or
+//! `llama-server --embeddings` (Settings shows the command that starts it), Ollama or
 //! LM Studio. vLLM works too and also serves BiUltraVBERT / ColUltraVBERT;
 //! multi-vector responses are detected and scored with MaxSim.
 
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use base64::Engine as _;
 use image::DynamicImage;
 use serde_json::{json, Value};
@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use super::local::explain;
 use super::{Embedder, Embedding, TextRole};
 use crate::config::{ServerConfig, ServerKind};
-use crate::llama::{self, Role};
 use crate::net::ServerError;
 
 pub struct ServerEmbedder {
@@ -72,36 +71,11 @@ impl ServerEmbedder {
             }
             _ => ImageRequest::Messages,
         };
-        let mut s = Self {
+        Ok(Self {
             cfg,
             agent,
             image_request,
-        };
-        if let Some(launch) = s.cfg.launch.clone() {
-            llama::start(Role::Search, &launch)?;
-            s.cfg.base_url = format!("http://127.0.0.1:{}/v1", launch.port);
-            s.wait_until_ready(Duration::from_secs(180))?;
-        }
-        Ok(s)
-    }
-
-    fn wait_until_ready(&mut self, limit: Duration) -> Result<()> {
-        let start = Instant::now();
-        let health = self.cfg.base_url.trim_end_matches("/v1").to_string() + "/health";
-        loop {
-            if let Some(status) = llama::exited(Role::Search)? {
-                bail!("llama-server exited during start-up ({status}); check the model paths");
-            }
-            if let Ok(r) = self.agent.get(&health).call() {
-                if r.status().is_success() {
-                    return Ok(());
-                }
-            }
-            if start.elapsed() > limit {
-                bail!("llama-server did not become ready within {limit:?}");
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
+        })
     }
 
     fn embeddings_url(&self) -> String {
@@ -371,12 +345,8 @@ pub struct SearchTest {
 }
 
 /// Embeds one short text, to check that the model answers and to see how
-/// big its vectors are, and the test image with Send images on. It never
-/// starts or stops llama-server: one the app started is asked as it runs.
+/// big its vectors are, and the test image with Send images on.
 pub fn test_search(mut cfg: ServerConfig) -> Result<SearchTest> {
-    if let Some(launch) = cfg.launch.take() {
-        cfg.base_url = format!("http://127.0.0.1:{}/v1", launch.port);
-    }
     cfg.truncate_dims = 0;
     let mut embedder = ServerEmbedder::new(cfg)?;
     let start = Instant::now();
@@ -414,17 +384,10 @@ fn to_f32s(v: &Value) -> Result<Vec<f32>> {
 
 impl Embedder for ServerEmbedder {
     fn key(&self) -> String {
-        let model = match &self.cfg.launch {
-            Some(l) => l
-                .gguf
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+        let model = match self.cfg.model.trim() {
             // The server's default model: tie the index to the server address.
-            None if self.cfg.model.trim().is_empty() => {
-                format!("default@{}", self.cfg.base_url.trim().trim_end_matches('/'))
-            }
-            None => self.cfg.model.trim().to_string(),
+            "" => format!("default@{}", self.cfg.base_url.trim().trim_end_matches('/')),
+            model => model.to_string(),
         };
         let mut settings = format!(
             "{}|{}|{}",
@@ -506,14 +469,6 @@ impl Embedder for ServerEmbedder {
             .into_iter()
             .next();
         embedding.ok_or_else(|| ServerError::bad_answer(&url, "no embedding").into())
-    }
-}
-
-impl Drop for ServerEmbedder {
-    fn drop(&mut self) {
-        if self.cfg.launch.is_some() {
-            llama::stop(Role::Search);
-        }
     }
 }
 

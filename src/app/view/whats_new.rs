@@ -11,17 +11,13 @@ const SHEET_WIDTH: f32 = 520.0;
 const SHEET_MARGIN: f32 = space::HUGE;
 
 /// The room the sheet keeps from the window's edges.
-const WINDOW_ROOM: f32 = 48.0;
+pub(super) const WINDOW_ROOM: f32 = 48.0;
 
 /// How tall the list of notes is at most.
 const LIST_HEIGHT: f32 = 480.0;
 
 /// How tall the title's row and the Close button's row are.
 const BAR_HEIGHT: f32 = 36.0;
-
-/// How big the close button beside the title is, and its cross.
-const CLOSE_BUTTON: f32 = 36.0;
-const CLOSE_CROSS: f32 = 18.0;
 
 /// How wide the place of a note's dot is.
 const DOT_PLACE: f32 = 12.0;
@@ -65,10 +61,33 @@ pub(super) fn sheet(
     close: &str,
     content: impl FnOnce(&mut Ui),
 ) -> egui::ModalResponse<(Rect, bool)> {
+    sheet_with(
+        ctx,
+        id,
+        title,
+        (close, "Escape"),
+        WINDOW_ROOM,
+        false,
+        content,
+    )
+}
+
+/// `sheet`, its close buttons named `close` with the key that closes it
+/// too, and `window_room` from the window's edges; `content_from_right`
+/// when the content reads from the right, as Arabic does.
+pub(super) fn sheet_with(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    (close, close_key): (&str, &str),
+    window_room: f32,
+    content_from_right: bool,
+    content: impl FnOnce(&mut Ui),
+) -> egui::ModalResponse<(Rect, bool)> {
     let frame = egui::Frame::popup(&ctx.global_style())
         .inner_margin(egui::Margin::same(SHEET_MARGIN as i8));
     // The room around the sheet, its edge and its margin, on each side.
-    let side = WINDOW_ROOM + frame.stroke.width + SHEET_MARGIN;
+    let side = window_room + frame.stroke.width + SHEET_MARGIN;
     let room = ctx.content_rect().size();
     let width = (room.x - 2.0 * side).clamp(200.0, SHEET_WIDTH);
     // The list takes what is left after those, the two bars and the gaps
@@ -87,25 +106,41 @@ pub(super) fn sheet(
             row_of(ui, BAR_HEIGHT, |ui| {
                 ui.label(title_txt(title, size::LARGE, None));
                 far(ui, |ui| {
-                    let tip = hint(close, "Escape");
+                    let tip = hint(close, close_key);
                     let size = Vec2::splat(CLOSE_BUTTON);
                     closed |= icon_button_ex(ui, Icon::Close, &tip, size, CLOSE_CROSS, None, None)
                         .clicked();
                 });
             });
             ui.add_space(space::MEDIUM);
+            // The scroll bar's handle floats on the right in every language,
+            // with a clear gap before it: the handle's width at rest and
+            // `space::SMALL`. Content that reads from the right moves right
+            // by that room, so its reading start lines up with the title's
+            // and the handle floats in the sheet's margin.
+            let handle_room = ui.spacing().scroll.floating_width + space::SMALL;
+            let place = ui.available_rect_before_wrap();
+            let shift = if content_from_right { handle_room } else { 0.0 };
+            let mut list = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(place.translate(Vec2::new(shift, 0.0)))
+                    .layout(*ui.layout()),
+            );
             // As tall as set from the start: the sheet first opens with its
             // top at the middle of the window, where little room is left.
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .max_height(list_height)
                 .min_scrolled_height(list_height)
-                .show(ui, |ui| {
+                .show(&mut list, |ui| {
                     ui.spacing_mut().item_spacing.y = note_gap;
                     // The content keeps clear of the scroll bar's handle.
-                    ui.set_max_width(ui.available_width() - super::list::handle_room(ui));
+                    ui.set_max_width(ui.available_width() - handle_room);
                     content(ui);
                 });
+            // The sheet keeps its width: the list takes its place unmoved.
+            let used = list.min_rect().translate(Vec2::new(-shift, 0.0));
+            ui.advance_cursor_after_rect(used);
             ui.add_space(space::MEDIUM);
             row_of(ui, BAR_HEIGHT, |ui| {
                 far(ui, |ui| {

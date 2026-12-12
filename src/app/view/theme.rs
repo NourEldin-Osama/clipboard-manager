@@ -60,6 +60,49 @@ pub(crate) mod space {
     pub(crate) const EMPTY_PAGE: f32 = 64.0;
 }
 
+/// Menus (D62): how tall a row is and the gap between rows, the icon at a
+/// row's start (its size, and where its middle is from the row's start),
+/// and where a row's text starts, after an icon or without one.
+pub(crate) mod menus {
+    use super::space;
+    pub(crate) const ROW: f32 = 30.0;
+    pub(crate) const ROW_GAP: f32 = 2.0;
+    pub(crate) const ICON: f32 = 16.0;
+    pub(crate) const ICON_MIDDLE: f32 = 18.0;
+    pub(crate) const TEXT_AFTER_ICON: f32 = ICON_MIDDLE + ICON / 2.0 + space::SMALL;
+    pub(crate) const TEXT_START: f32 = 10.0;
+}
+
+/// The room in a pill beside and above its text (D62): a control's pill,
+/// as a filter, and a small one, as a chip or a tag. Pills have round ends.
+pub(crate) mod pill_room {
+    use eframe::egui::Vec2;
+    pub(crate) const CONTROL: Vec2 = Vec2::new(10.0, 5.0);
+    pub(crate) const SMALL: Vec2 = Vec2::new(8.0, 3.0);
+}
+
+/// Between an icon and its text in a pill, a chip or a button.
+pub(crate) const ICON_GAP: f32 = 6.0;
+
+/// Close buttons and their crosses: a sheet's or a dialog's beside its
+/// title, and a small one inside a field.
+pub(crate) const CLOSE_BUTTON: f32 = 36.0;
+pub(crate) const CLOSE_CROSS: f32 = 18.0;
+pub(crate) const SMALL_CLOSE_BUTTON: f32 = 26.0;
+pub(crate) const SMALL_CLOSE_CROSS: f32 = 11.0;
+
+/// A Back button and its arrow, the same in every place.
+pub(crate) const BACK_BUTTON: f32 = 30.0;
+pub(crate) const BACK_ARROW: f32 = 20.0;
+
+/// The icon above the message of an empty list.
+pub(crate) const EMPTY_ICON: f32 = 40.0;
+
+/// egui's gaps between items, across and down, and the room inside its
+/// buttons.
+const ITEM_GAP: Vec2 = Vec2::new(space::SMALL, 6.0);
+const BUTTON_PADDING: Vec2 = Vec2::new(10.0, 5.0);
+
 /// Laid over a filled button: lighter under the pointer, darker while it
 /// is pressed.
 pub(crate) fn lit(pressed: bool) -> Color32 {
@@ -609,12 +652,12 @@ pub(crate) fn style(ctx: &egui::Context, panels: crate::config::DarkPanels) {
             (TextStyle::Heading, semibold(size::TITLE)),
         ]
         .into();
-        s.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        s.spacing.item_spacing = ITEM_GAP;
         // Nothing moves when Windows' "Animation effects" is off.
         if !crate::screen::animations_on() {
             s.animation_time = 0.0;
         }
-        s.spacing.button_padding = Vec2::new(10.0, 5.0);
+        s.spacing.button_padding = BUTTON_PADDING;
         // A list or a page shows that it goes on: the scroll bar's handle
         // stays faintly in sight while the content is longer than its
         // area, and grows stronger under the pointer. The bar still floats,
@@ -749,6 +792,15 @@ mod tests {
             for n in raw_numbers_in_arguments(code, ".corner_radius(") {
                 found.push(format!("{}:{}: {}", path.display(), n, lines[n - 1].trim()));
             }
+            // Margins and the gaps between items; no room at all is no size.
+            for call in ["Margin::same(", "Margin::symmetric(", "Margin {"] {
+                for n in sizes_in_arguments(code, call) {
+                    found.push(format!("{}:{}: {}", path.display(), n, lines[n - 1].trim()));
+                }
+            }
+            for n in sizes_set_to(code, "item_spacing") {
+                found.push(format!("{}:{}: {}", path.display(), n, lines[n - 1].trim()));
+            }
         }
         assert!(
             found.is_empty(),
@@ -819,6 +871,93 @@ mod tests {
             }
         }
         found
+    }
+
+    /// Where the arguments of the call that starts at `rest` end: at its
+    /// closing bracket.
+    fn arguments_end(rest: &str) -> usize {
+        let mut depth = 0;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth == 0 => return i,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        rest.len()
+    }
+
+    /// Whether `text` has a plain number other than zero, as `6.0` in
+    /// `Vec2::new(6.0, 0.0)`. Digits inside a name, as in `i8`, or after a
+    /// dot, as in `pair.0`, don't count.
+    fn has_size(text: &str) -> bool {
+        let mut previous = ' ';
+        let mut number = String::new();
+        let mut numbers = Vec::new();
+        for c in text.chars() {
+            let in_name = previous.is_alphanumeric() || previous == '_' || previous == '.';
+            let goes_on = !number.is_empty() && (c.is_ascii_digit() || c == '.');
+            if goes_on || (c.is_ascii_digit() && !in_name) {
+                number.push(c);
+            } else if !number.is_empty() {
+                numbers.push(std::mem::take(&mut number));
+            }
+            previous = c;
+        }
+        numbers.push(number);
+        numbers
+            .iter()
+            .any(|n| n.chars().any(|c| c.is_ascii_digit() && c != '0'))
+    }
+
+    /// The lines (counted from 1) of the calls to `call` in `code` with a
+    /// plain number other than zero in their arguments, as in
+    /// `Margin::symmetric(12, 0)` or `Margin { left: 8, .. }`.
+    fn sizes_in_arguments(code: &str, call: &str) -> Vec<usize> {
+        code.match_indices(call)
+            .filter(|(at, _)| {
+                let rest = &code[at + call.len()..];
+                has_size(&rest[..arguments_end(rest)])
+            })
+            .map(|(at, _)| code[..at].matches('\n').count() + 1)
+            .collect()
+    }
+
+    /// The lines (counted from 1) where `field` is set to a plain number
+    /// other than zero, as in `item_spacing.y = 2.0;`; reading it, as in
+    /// `let gap = item_spacing.x;`, doesn't count.
+    fn sizes_set_to(code: &str, field: &str) -> Vec<usize> {
+        code.match_indices(field)
+            .filter(|(at, _)| {
+                let rest = &code[at + field.len()..];
+                let statement = &rest[..rest.find(';').unwrap_or(rest.len())];
+                statement
+                    .split_once(" = ")
+                    .is_some_and(|(_, value)| has_size(value))
+            })
+            .map(|(at, _)| code[..at].matches('\n').count() + 1)
+            .collect()
+    }
+
+    #[test]
+    fn a_raw_margin_or_gap_is_found() {
+        let code = "f.inner_margin(Margin::same(space::HUGE as i8));\n\
+                    f.inner_margin(Margin::symmetric(12, 0));\n\
+                    f.inner_margin(Margin {\n    left: space::SMALL as i8,\n    right: 4,\n    ..Default::default()\n});\n\
+                    f.inner_margin(Margin::symmetric(side, 0));";
+        assert_eq!(
+            sizes_in_arguments(code, "Margin::same("),
+            Vec::<usize>::new()
+        );
+        assert_eq!(sizes_in_arguments(code, "Margin::symmetric("), [2]);
+        assert_eq!(sizes_in_arguments(code, "Margin {"), [3]);
+        let code = "ui.spacing_mut().item_spacing.y = 0.0;\n\
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);\n\
+                    let gap = ui.spacing().item_spacing.x;\n\
+                    ui.spacing_mut().item_spacing.x = space::SMALL;\n\
+                    ui.spacing_mut().item_spacing.y = 2.0;";
+        assert_eq!(sizes_set_to(code, "item_spacing"), [2, 5]);
     }
 
     #[test]

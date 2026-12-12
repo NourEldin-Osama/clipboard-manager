@@ -56,8 +56,6 @@ pub struct ServerConfig {
     pub images: bool,
     /// Matryoshka truncation; 0 keeps the full vector.
     pub truncate_dims: usize,
-    /// Optionally have clipboard-manager start `llama-server` itself.
-    pub launch: Option<LaunchConfig>,
     /// OpenRouter: providers that keep or train on what they get may answer
     /// too (see `Server::allows_data_collection`).
     pub allows_data_collection: bool,
@@ -74,17 +72,14 @@ pub enum TextReader {
     Server(ReaderServer),
 }
 
-/// A vision model the app knows, for a text reader server: each gets the
-/// prompt and request settings that suit it (see `ocr::server`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A reading model whose requests get vLLM's repetition guard, which only
+/// works with the model's own logits processor, told by its name
+/// (`catalog::reader_kind`, see `ocr::server`). Every other model is asked
+/// and answered the same way (D37).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReaderModel {
     DeepSeekOcr2,
     UnlimitedOcr2,
-    MiniCpmOcr,
-    GlmOcr,
-    /// Any other vision model, asked with the prompt as written.
-    #[default]
-    Other,
 }
 
 /// A reading model with its server, put together from a saved server and
@@ -99,20 +94,17 @@ pub struct ReaderServer {
     pub api_key: String,
     /// Empty for the server's default model.
     pub model: String,
-    /// Which known model the server runs, if any.
-    pub kind: ReaderModel,
     /// What the model is asked, with the image.
     pub prompt: String,
-    /// How the app starts llama-server for it, when it does.
-    pub launch: Option<Box<LaunchConfig>>,
     /// OpenRouter: providers that keep or train on what they get may answer
     /// too (see `Server::allows_data_collection`).
     pub allows_data_collection: bool,
 }
 
 impl ReaderServer {
-    pub const PROMPT: &'static str =
-        "Read all the text in this image. Reply with the text only, line by line.";
+    /// What every reading model is asked unless the user words it
+    /// otherwise.
+    pub const PROMPT: &'static str = "Read all the text in this image exactly as written, in its original language. Keep the line breaks. Output only the text, with no comments.";
 }
 
 impl Default for ReaderServer {
@@ -122,9 +114,7 @@ impl Default for ReaderServer {
             base_url: "http://127.0.0.1:8080/v1".into(),
             api_key: String::new(),
             model: String::new(),
-            kind: ReaderModel::Other,
             prompt: Self::PROMPT.into(),
-            launch: None,
             allows_data_collection: false,
         }
     }
@@ -138,7 +128,6 @@ impl std::fmt::Debug for ReaderServer {
             .field("base_url", &self.base_url)
             .field("api_key", &hidden(&self.api_key))
             .field("model", &self.model)
-            .field("kind", &self.kind)
             .field("prompt", &self.prompt)
             .field("allows_data_collection", &self.allows_data_collection)
             .finish()
@@ -154,9 +143,14 @@ fn hidden(key: &str) -> &'static str {
     }
 }
 
+/// The choices behind the command a llama.cpp server's settings show to
+/// start llama-server (see `llama::command`). Up to 0.12.5 the app started
+/// llama-server itself with them; the name stays so that settings files
+/// keep them both ways (D113).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LaunchConfig {
+    /// llama-server's path, when it is not on PATH.
     pub llama_server: PathBuf,
     pub gguf: PathBuf,
     /// The model by its Hugging Face name, such as `ggml-org/GLM-OCR-GGUF`,
@@ -164,7 +158,9 @@ pub struct LaunchConfig {
     pub hf: String,
     /// Multimodal projector, needed for image embeddings with some GGUF models.
     pub mmproj: Option<PathBuf>,
+    /// The port the app used to start it at; the server's address has it.
     pub port: u16,
+    /// The user's own arguments, after the app's.
     pub extra_args: String,
 }
 
@@ -186,7 +182,6 @@ impl std::fmt::Debug for ServerConfig {
             .field("document_prefix", &self.document_prefix)
             .field("images", &self.images)
             .field("truncate_dims", &self.truncate_dims)
-            .field("launch", &self.launch)
             .field("allows_data_collection", &self.allows_data_collection)
             .finish()
     }
@@ -203,7 +198,6 @@ impl ServerConfig {
             document_prefix: String::new(),
             images: false,
             truncate_dims: 0,
-            launch: None,
             allows_data_collection: false,
         }
     }
@@ -278,7 +272,8 @@ pub struct Server {
     #[serde(default, with = "crate::secure::string")]
     pub api_key: String,
     pub models: Vec<Model>,
-    /// The app starts `llama-server` itself with these (llama.cpp only).
+    /// The choices behind the command that starts llama-server for it
+    /// (llama.cpp only).
     pub launch: Option<LaunchConfig>,
     /// OpenRouter only: whether its providers that keep or train on what
     /// they get may answer too. Off unless the user turns it on: only
@@ -335,7 +330,6 @@ impl Server {
             document_prefix: s.document_prefix.clone(),
             images: s.images,
             truncate_dims: s.dimensions,
-            launch: self.launch.clone(),
             allows_data_collection: self.allows_data_collection,
         })
     }
@@ -350,9 +344,7 @@ impl Server {
             base_url: self.base_url.clone(),
             api_key: self.api_key.clone(),
             model: model.model.clone(),
-            kind: r.kind,
             prompt: r.prompt.clone(),
-            launch: self.launch.clone().map(Box::new),
             allows_data_collection: self.allows_data_collection,
         })
     }
@@ -407,8 +399,6 @@ impl SearchSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadSettings {
-    /// Which known model it is, if any.
-    pub kind: ReaderModel,
     /// What the model is asked, with the image.
     pub prompt: String,
 }
@@ -416,7 +406,6 @@ pub struct ReadSettings {
 impl Default for ReadSettings {
     fn default() -> Self {
         Self {
-            kind: ReaderModel::Other,
             prompt: ReaderServer::PROMPT.into(),
         }
     }
@@ -690,6 +679,10 @@ pub struct Config {
     pub last_version: String,
     /// The getting-started checklist for new installs (D53).
     pub checklist: Checklist,
+    /// The settings were looked at for llama-servers the app started, which
+    /// it no longer does (D113): once, at the first start of this version.
+    /// Remove with `Config::stop_launching` in the version after next (D33).
+    pub launcher_moved: bool,
 }
 
 /// What the getting-started checklist keeps; its other steps are read from
@@ -737,8 +730,8 @@ impl Default for Config {
             accent: 0,
             code_colors: true,
             view: ViewMode::Grid,
-            tray: false,
-            start_at_login: true,
+            tray: true,
+            start_at_login: false,
             keys: Keys::default(),
             language: Language::English,
             time_format: TimeFormat::H12,
@@ -754,6 +747,7 @@ impl Default for Config {
             rules: Vec::new(),
             last_version: String::new(),
             checklist: Checklist::default(),
+            launcher_moved: false,
         }
     }
 }
@@ -770,6 +764,7 @@ impl Config {
             rules: self.rules.clone(),
             last_version: self.last_version.clone(),
             checklist: self.checklist.clone(),
+            launcher_moved: self.launcher_moved,
             ..Config::default()
         }
     }
@@ -836,6 +831,48 @@ impl Config {
                 .and_then(|(server, model)| server.read_config(model))
                 .map_or(TextReader::Off, TextReader::Server),
         }
+    }
+
+    /// Up to 0.12.5 the app could start llama-server for a llama.cpp server
+    /// itself; now it shows the command instead (D113). Once, at the first
+    /// start of this version: each such server gets the address the app
+    /// started it at, and the servers whose model is in use come back, each
+    /// with what its model does, for the message that says so. Remove in
+    /// the version after next (D33).
+    pub fn stop_launching(&mut self) -> Vec<(Server, crate::llama::Role)> {
+        if self.launcher_moved {
+            return Vec::new();
+        }
+        self.launcher_moved = true;
+        for server in &mut self.servers {
+            if let Some(launch) = &server.launch {
+                server.base_url = format!("http://127.0.0.1:{}/v1", launch.port);
+            }
+        }
+        let mut in_use = Vec::new();
+        let jobs = [
+            (
+                self.search_engine == SearchEngine::Server,
+                self.search_model,
+                crate::llama::Role::Search,
+            ),
+            (
+                self.read_engine == ReadEngine::Server,
+                self.read_model,
+                crate::llama::Role::Read,
+            ),
+        ];
+        for (on, model, role) in jobs {
+            let server = model
+                .filter(|_| on)
+                .and_then(|at| self.model(at))
+                .map(|(server, _)| server)
+                .filter(|server| server.launch.is_some());
+            if let Some(server) = server {
+                in_use.push((server.clone(), role));
+            }
+        }
+        in_use
     }
 
     /// Whether copied images are read.
@@ -961,7 +998,6 @@ mod tests {
                     id: 2,
                     model: "vision".into(),
                     job: ModelJob::Read(ReadSettings {
-                        kind: ReaderModel::MiniCpmOcr,
                         prompt: "Text Recognition:".into(),
                     }),
                     ..Default::default()
@@ -1010,9 +1046,7 @@ mod tests {
                 base_url: "http://127.0.0.1:8888/v1".into(),
                 api_key: "unsloth-key".into(),
                 model: "vision".into(),
-                kind: ReaderModel::MiniCpmOcr,
                 prompt: "Text Recognition:".into(),
-                launch: None,
                 allows_data_collection: false,
             })
         );
@@ -1120,6 +1154,132 @@ mod tests {
         assert!(!format!("{:?}", cfg.servers[0]).contains("unsloth-key"));
         assert!(!format!("{:?}", cfg.search_backend()).contains("unsloth-key"));
         assert!(!format!("{:?}", cfg.text_reader()).contains("unsloth-key"));
+    }
+
+    /// Settings as 0.12.5 saved them, with the app starting llama-server
+    /// for the search model in use, and a second llama.cpp server that
+    /// isn't in use.
+    const LAUNCHER_SETTINGS: &str = r#"{
+        "search_engine": "Server",
+        "search_model": { "server": 1, "model": 1 },
+        "servers": [
+            {
+                "id": 1, "kind": "LlamaCpp", "name": "llama.cpp",
+                "base_url": "http://127.0.0.1:8080/v1", "api_key": "",
+                "models": [{ "id": 1, "model": "", "name": "",
+                    "job": { "Search": { "query_prefix": "", "document_prefix": "",
+                        "images": false, "dimensions": 0 } } }],
+                "launch": { "llama_server": "llama-server.exe",
+                    "gguf": "C:\\Models\\gemma.gguf", "hf": "", "mmproj": null,
+                    "port": 8765, "extra_args": "--pooling mean -c 2048 -ub 2048" },
+                "allows_data_collection": false
+            },
+            {
+                "id": 2, "kind": "LlamaCpp", "base_url": "http://127.0.0.1:8090/v1",
+                "launch": { "llama_server": "llama-server.exe", "hf": "ggml-org/GLM-OCR-GGUF",
+                    "port": 8766, "extra_args": "-c 8192" }
+            }
+        ]
+    }"#;
+
+    #[test]
+    fn settings_with_the_launcher_load_and_say_it_is_gone_once() {
+        let mut cfg = Config::parse(LAUNCHER_SETTINGS).expect("old settings load");
+        let launch = cfg.servers[0]
+            .launch
+            .clone()
+            .expect("the launcher's choices stay");
+        assert_eq!(launch.port, 8765);
+        assert_eq!(launch.extra_args, "--pooling mean -c 2048 -ub 2048");
+        assert!(!cfg.launcher_moved);
+
+        let in_use = cfg.stop_launching();
+        assert_eq!(in_use.len(), 1, "only the server in use");
+        assert_eq!(in_use[0].0.id, 1);
+        assert_eq!(in_use[0].1, crate::llama::Role::Search);
+        // Each server is asked where the app started it.
+        assert_eq!(cfg.servers[0].base_url, "http://127.0.0.1:8765/v1");
+        assert_eq!(cfg.servers[1].base_url, "http://127.0.0.1:8766/v1");
+        assert!(cfg.launcher_moved);
+        assert!(cfg.stop_launching().is_empty(), "said once");
+
+        // Saved and read again, the choices and the mark stay.
+        let mut back = Config::parse(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back, cfg);
+        assert!(back.stop_launching().is_empty());
+    }
+
+    /// A reading model as 0.12.5 saved it, with the Model type menu's
+    /// choice, loads with its prompt as it was; a version before 0.13
+    /// reads the model this one saves, which has no type, as another model.
+    #[test]
+    fn reading_models_with_a_type_load_and_older_versions_read_them() {
+        let old = r#"{"servers": [{"id": 1, "kind": "Vllm",
+            "base_url": "http://127.0.0.1:8000/v1",
+            "models": [{"id": 3, "model": "deepseek-ai/DeepSeek-OCR-2", "name": "",
+                "job": {"Read": {"kind": "DeepSeekOcr2", "prompt": "Free OCR."}}}]}],
+            "read_engine": "Server", "read_model": {"server": 1, "model": 3}}"#;
+        let cfg = Config::parse(old).expect("old settings load");
+        let (_, model) = cfg.model(cfg.read_model.unwrap()).unwrap();
+        assert_eq!(
+            model.job,
+            ModelJob::Read(ReadSettings {
+                prompt: "Free OCR.".into()
+            })
+        );
+        let saved = serde_json::to_value(&cfg).unwrap();
+        let job = &saved["servers"][0]["models"][0]["job"]["Read"];
+        assert_eq!(job["prompt"], "Free OCR.");
+        // 0.12.5's settings for a reading model: a type that defaults to
+        // Other, and the prompt.
+        #[derive(Deserialize)]
+        #[serde(default)]
+        #[allow(dead_code)]
+        struct OldRead {
+            kind: String,
+            prompt: String,
+        }
+        impl Default for OldRead {
+            fn default() -> Self {
+                Self {
+                    kind: "Other".into(),
+                    prompt: String::new(),
+                }
+            }
+        }
+        let old: OldRead = serde_json::from_value(job.clone()).unwrap();
+        assert_eq!(
+            (old.kind.as_str(), old.prompt.as_str()),
+            ("Other", "Free OCR.")
+        );
+    }
+
+    /// A version before 0.13 reads what this one saves: the launcher's
+    /// choices keep their names and fields, and the new mark is a field it
+    /// passes over.
+    #[test]
+    fn older_versions_read_the_launcher_choices_this_one_saves() {
+        let mut cfg = Config::parse(LAUNCHER_SETTINGS).unwrap();
+        cfg.stop_launching();
+        let saved: serde_json::Value = serde_json::to_value(&cfg).unwrap();
+        let launch = &saved["servers"][0]["launch"];
+        for field in ["llama_server", "gguf", "hf", "mmproj", "port", "extra_args"] {
+            assert!(launch.get(field).is_some(), "{field}");
+        }
+        assert_eq!(saved["launcher_moved"], true);
+        // As 0.12.5's settings, which have no such field.
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldLaunch {
+            llama_server: PathBuf,
+            gguf: PathBuf,
+            hf: String,
+            mmproj: Option<PathBuf>,
+            port: u16,
+            extra_args: String,
+        }
+        let old: OldLaunch = serde_json::from_value(launch.clone()).unwrap();
+        assert_eq!(old.port, 8765);
     }
 
     #[test]

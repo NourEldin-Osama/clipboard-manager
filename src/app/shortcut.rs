@@ -113,7 +113,7 @@ pub(super) struct CapSize {
 }
 
 /// Settings' and the key sheet's caps.
-const KEYCAPS: CapSize = CapSize {
+pub(super) const KEYCAPS: CapSize = CapSize {
     height: KEYCAP_HEIGHT,
     gap: 4.0,
 };
@@ -377,7 +377,7 @@ pub(super) fn recorder(
             let bare = !mods.ctrl && !mods.alt && !mods.shift && !mods.mac_cmd && !mods.command;
             if bare && key == egui::Key::Escape {
                 out = Recorded::Cancelled;
-            } else if bare && matches!(key, egui::Key::Backspace | egui::Key::Delete) {
+            } else if bare && key == egui::Key::Backspace {
                 value.clear();
                 out = Recorded::Changed;
             } else if bare && (types_text(key) || (global && !key.name().starts_with('F'))) {
@@ -399,6 +399,15 @@ pub(super) fn recorder(
         }
     }
     let (rect, resp) = ui.allocate_exact_size(FIELD, Sense::click());
+    // Read out as what it shows: the keys, Off, or what to do now.
+    let shown = if recording {
+        problem.clone().unwrap_or_else(|| t!("shortcut-press-keys"))
+    } else if value.trim().is_empty() {
+        t!("shortcut-off")
+    } else {
+        value.trim().to_string()
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &shown));
     let v = ui.visuals().clone();
     let a = accent();
     let bg = v.text_edit_bg_color();

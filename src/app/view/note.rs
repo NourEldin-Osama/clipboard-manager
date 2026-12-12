@@ -132,7 +132,10 @@ impl App {
         paint_content(ui, card, toast, &laid, &mut asked, Some(&icon));
         self.note_hovered = ui.rect_contains_pointer(card);
         let id = toast.id;
-        if asked.action.is_some() {
+        // The close button, or a right-click anywhere on it, closes it.
+        if asked.close == Some(id) || body.secondary_clicked() {
+            self.toasts.remove(at);
+        } else if asked.action.is_some() {
             let toast = self.toasts.remove(at);
             if let Some((_, command)) = toast.action {
                 self.run(command);

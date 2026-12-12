@@ -41,6 +41,17 @@ const LIST_LEAST_WIDTH: f32 = 320.0;
 /// The details pane's name in egui, which keeps the pane's width under it.
 const PANE_NAME: &str = "details-pane";
 
+/// Between two tags' pills, across and down.
+const TAG_GAP: f32 = 6.0;
+
+/// A tag's remove button in its pill: how big it looks and its cross, the
+/// gap before it, and how far past its edge it takes clicks, so its target
+/// is 24 points across.
+const TAG_REMOVE_BUTTON: f32 = 18.0;
+const TAG_REMOVE_CROSS: f32 = 8.0;
+const TAG_REMOVE_GAP: f32 = 2.0;
+const TAG_REMOVE_REACH: f32 = 3.0;
+
 /// The details pane on the reading-end side of `ui`, beside the list or
 /// the grid, with `add` in it. One panel in every view, so it keeps one
 /// width; the user can drag its edge, and a double click on the edge gives
@@ -73,12 +84,7 @@ pub(super) fn details_panel<R>(
         .default_size(first)
         .frame(
             Frame::new()
-                .inner_margin(Margin {
-                    left: 20,
-                    right: 20,
-                    top: 14,
-                    bottom: 14,
-                })
+                .inner_margin(Margin::same(space::LARGE as i8))
                 .fill(fill),
         )
         .show(ui, |ui| {
@@ -153,8 +159,16 @@ fn actions_over_content<T>(
 fn actions_row(ui: &mut Ui, back: bool, add: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
     row_of(ui, BUTTON_HEIGHT, |ui| {
         let back = back.then(|| {
-            let size = Vec2::splat(30.0);
-            icon_button_ex(ui, Icon::Back, &t!("details-close"), size, 20.0, None, None)
+            let size = Vec2::splat(BACK_BUTTON);
+            icon_button_ex(
+                ui,
+                Icon::Back,
+                &t!("details-close"),
+                size,
+                BACK_ARROW,
+                None,
+                None,
+            )
         });
         add(ui);
         back
@@ -428,25 +442,36 @@ impl App {
         let mut filter: Option<String> = None;
         let mut close_input = false;
         row_wrapped(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+            // The remove button at the pill's end, on the left in Arabic.
+            let (start, end) = (pill_room::SMALL.x as i8, space::TINY as i8);
+            let (left, right) = if i18n::rtl() {
+                (end, start)
+            } else {
+                (start, end)
+            };
             for t in &it.tags {
                 let c = tag_color(t);
                 let shade = tag_shade(c, ui.visuals().dark_mode);
                 Frame::new()
                     .fill(c.gamma_multiply(if ui.visuals().dark_mode { 0.3 } else { 0.13 }))
-                    .corner_radius(CornerRadius::same(radius::LARGE))
+                    .corner_radius(CornerRadius::same(radius::ROUND))
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 4,
-                        top: 2,
-                        bottom: 2,
+                        left,
+                        right,
+                        top: pill_room::SMALL.y as i8,
+                        bottom: pill_room::SMALL.y as i8,
                     })
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.spacing_mut().item_spacing.x = TAG_REMOVE_GAP;
                         if tip(
                             ui.add(
-                                egui::Label::new(txt(&format!("# {t}"), size::SMALL, Some(shade)))
-                                    .sense(Sense::click()),
+                                egui::Label::new(txt(
+                                    &t!("tags-chip", tag = t.as_str()),
+                                    size::SMALL,
+                                    Some(shade),
+                                ))
+                                .sense(Sense::click()),
                             ),
                             &t!("details-only-this-tag"),
                         )
@@ -454,13 +479,12 @@ impl App {
                         {
                             filter = Some(t.clone());
                         }
-                        if icon_button_ex(
+                        if icons::reaching_button(
                             ui,
-                            Icon::Close,
+                            egui::Id::unique(("remove-tag", it.id, t)),
+                            (Icon::Close, TAG_REMOVE_CROSS),
                             &t!("details-remove-tag"),
-                            Vec2::splat(18.0),
-                            8.0,
-                            None,
+                            (TAG_REMOVE_BUTTON, TAG_REMOVE_REACH),
                             Some(shade),
                         )
                         .clicked()
@@ -494,11 +518,9 @@ impl App {
                 if enter {
                     // Enter adds and keeps the field open for the next tag.
                     add = Some(std::mem::take(text));
-                } else if r.lost_focus() {
-                    // Clicking away keeps what was typed and closes the field.
-                    add = Some(std::mem::take(text));
-                    close_input = true;
                 }
+                let lost_focus = !enter && r.lost_focus();
+                let mut on_suggestion = false;
                 let mut suggestions = known
                     .iter()
                     .filter(|(k, _)| {
@@ -509,20 +531,28 @@ impl App {
                     .peekable();
                 if suggestions.peek().is_some() {
                     for (k, _) in suggestions {
-                        if ui
-                            .add(
-                                egui::Button::new(txt(
-                                    &format!("+ {k}"),
-                                    size::SMALL,
-                                    Some(tag_shade(tag_color(k), ui.visuals().dark_mode)),
-                                ))
-                                .frame_when_inactive(false),
-                            )
-                            .clicked()
-                        {
+                        let button = ui.add(
+                            egui::Button::new(txt(
+                                &t!("tags-add-one", tag = k.as_str()),
+                                size::SMALL,
+                                Some(tag_shade(tag_color(k), ui.visuals().dark_mode)),
+                            ))
+                            .frame_when_inactive(false),
+                        );
+                        // egui takes the focus from the field when the mouse
+                        // is pressed, before the button's click on release.
+                        on_suggestion |= button.contains_pointer();
+                        if button.clicked() {
                             add = Some(k.clone());
+                            text.clear();
+                            self.tag_focus = true;
                         }
                     }
+                }
+                if lost_focus && !on_suggestion {
+                    // Clicking away keeps what was typed and closes the field.
+                    add = Some(std::mem::take(text));
+                    close_input = true;
                 }
             } else {
                 let job = pill_job(
@@ -618,7 +648,32 @@ impl App {
                             .file_name()
                             .map(|f| f.to_string_lossy().into_owned())
                             .unwrap_or_else(|| line.to_string());
-                        if tip(ui.link(txt(&name, size::BODY, None)), line).clicked() {
+                        let parent = p
+                            .parent()
+                            .map(|x| x.display().to_string())
+                            .unwrap_or_default();
+                        // A long name is cut so its folder still shows; the
+                        // folder gets at most half the row.
+                        let width_of = |ui: &Ui, text: &str, size: f32| {
+                            let font = FontId::proportional(size);
+                            ui.fonts_mut(|f| {
+                                f.layout_no_wrap(text.to_string(), font, Color32::WHITE)
+                            })
+                            .size()
+                            .x
+                        };
+                        let gap = ui.spacing().item_spacing.x;
+                        let room = ui.available_width();
+                        let parent_width = width_of(ui, &parent, size::SMALL).min(room / 2.0);
+                        let name_room = (room - parent_width - gap).max(0.0);
+                        let name_cut = width_of(ui, &name, size::BODY) > name_room;
+                        let link_color = ui.visuals().hyperlink_color;
+                        let link =
+                            cut_line(ui, &name, name_room, size::BODY, link_color, Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        // A cut name shows whole under the pointer instead.
+                        let link = if name_cut { link } else { tip(link, line) };
+                        if link.clicked() {
                             if let Err(e) = reveal(&p) {
                                 self.set_error(log_error!(
                                     "error-opening-folder",
@@ -626,15 +681,9 @@ impl App {
                                 ));
                             }
                         }
-                        let parent = p
-                            .parent()
-                            .map(|x| x.display().to_string())
-                            .unwrap_or_default();
-                        ui.label(txt(
-                            &parent,
-                            size::SMALL,
-                            Some(ui.visuals().weak_text_color()),
-                        ));
+                        let weak = ui.visuals().weak_text_color();
+                        let parent_room = ui.available_width();
+                        cut_line(ui, &parent, parent_room, size::SMALL, weak, Sense::hover());
                     });
                 }
             }
@@ -673,7 +722,7 @@ impl App {
                     Frame::new()
                         .fill(code_bg)
                         .corner_radius(CornerRadius::same(radius::MEDIUM))
-                        .inner_margin(Margin::same(12))
+                        .inner_margin(Margin::same(space::MEDIUM as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let text: egui::WidgetText = match &colored {
@@ -693,7 +742,7 @@ impl App {
                     // The text itself, the pane's main content, lined up with
                     // the facts under it; a box around it read as a field.
                     Frame::new()
-                        .inner_margin(Margin::symmetric(0, 4))
+                        .inner_margin(Margin::symmetric(0, space::TINY as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             reading_text(ui, &d.shown);
@@ -927,6 +976,15 @@ impl App {
     fn photos_button(&mut self, _ui: &mut Ui, _it: &Item) {}
 
     pub(super) fn empty_details(&self, ui: &mut Ui) {
+        // A short window scrolls the keys rather than cutting them off.
+        egui::ScrollArea::vertical()
+            .id_salt("empty-details")
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.empty_details_keys(ui));
+    }
+
+    /// The empty pane's content: what to do, and the main keys.
+    fn empty_details_keys(&self, ui: &mut Ui) {
         ui.add_space(space::EMPTY_PAGE);
         ui.vertical_centered(|ui| {
             let weak = ui.visuals().weak_text_color();

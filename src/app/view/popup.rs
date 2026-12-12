@@ -7,6 +7,10 @@ use super::*;
 /// The popup's size, in points.
 const POPUP_SIZE: Vec2 = Vec2::new(440.0, 520.0);
 
+/// Where everything in the popup starts and ends, from its sides: its
+/// bar, its search field, its list, its key hints and its error.
+const POPUP_EDGE: i8 = space::MEDIUM as i8;
+
 fn popup_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("popup")
 }
@@ -160,15 +164,8 @@ impl App {
     /// the numbers and F1 for the rest, so it stays one line; keys turned
     /// off in Settings are left out.
     fn key_hints(&self, ui: &mut Ui) {
-        let k = &self.cfg.keys;
-        let hints: Vec<(String, String)> = [
-            (k.paste.clone(), t!("popup-key-paste")),
-            (t!("quick-paste-keys"), t!("popup-key-quick")),
-            ("F1".to_string(), t!("popup-key-all")),
-        ]
-        .into_iter()
-        .filter(|(keys, _)| !keys.trim().is_empty())
-        .collect();
+        let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
+        let hints = popup_hints(&self.cfg.keys, can_paste);
         // While searching, how many results there are, as the window says
         // beside its filters.
         if !self.query.trim().is_empty() {
@@ -200,9 +197,9 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 6,
-                        right: 6,
-                        top: 4,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
                         bottom: 0,
                     })
                     .fill(fill),
@@ -213,10 +210,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 4,
-                        bottom: 6,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
+                        bottom: space::TINY as i8,
                     })
                     .fill(fill),
             )
@@ -229,10 +226,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 2,
-                        bottom: 8,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
+                        bottom: space::SMALL as i8,
                     })
                     .fill(fill),
             )
@@ -242,7 +239,7 @@ impl App {
                 .show_separator_line(false)
                 .frame(
                     Frame::new()
-                        .inner_margin(Margin::symmetric(12, 6))
+                        .inner_margin(Margin::symmetric(POPUP_EDGE, space::TINY as i8))
                         .fill(fill),
                 )
                 .show(ui, |ui| {
@@ -261,10 +258,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 6,
-                        right: 6,
-                        top: 2,
-                        bottom: 6,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
+                        bottom: space::TINY as i8,
                     })
                     .fill(fill),
             )
@@ -363,9 +360,49 @@ fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
     Some((corner.to_vec2() / (scale * zoom)).to_pos2())
 }
 
+/// The popup's key hints: paste when there is a program to paste into,
+/// else copy, as the status bar does; then the numbers and F1. Keys turned
+/// off in Settings are left out.
+fn popup_hints(keys: &crate::config::Keys, can_paste: bool) -> Vec<(String, String)> {
+    let first = if can_paste {
+        (keys.paste.clone(), t!("popup-key-paste"))
+    } else {
+        (keys.copy_only.clone(), t!("popup-key-copy"))
+    };
+    [
+        first,
+        (t!("quick-paste-keys"), t!("popup-key-quick")),
+        ("F1".to_string(), t!("popup-key-all")),
+    ]
+    .into_iter()
+    .filter(|(keys, _)| !keys.trim().is_empty())
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a program to paste into the first hint is paste, else copy; a
+    /// key turned off goes with its word.
+    #[test]
+    fn the_first_hint_is_paste_only_with_a_program_to_paste_into() {
+        let keys = crate::config::Keys::default();
+        let first = |keys: &crate::config::Keys, can_paste| popup_hints(keys, can_paste)[0].clone();
+        assert_eq!(
+            first(&keys, true),
+            (keys.paste.clone(), t!("popup-key-paste"))
+        );
+        assert_eq!(
+            first(&keys, false),
+            (keys.copy_only.clone(), t!("popup-key-copy"))
+        );
+        let no_copy = crate::config::Keys {
+            copy_only: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(first(&no_copy, false).1, t!("popup-key-quick"));
+    }
 
     #[test]
     fn hints_spread_with_equal_gaps_and_shrink_them_before_wrapping() {

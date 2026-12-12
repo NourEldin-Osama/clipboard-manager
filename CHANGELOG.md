@@ -4,6 +4,94 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.13.0
+
+- New installs no longer start at sign-in, and keep a tray icon. Saved
+  settings keep their own choices.
+- Clicking a suggested tag in Details adds it. Before, the click closed
+  the tag field and added the half-typed text instead.
+- With several items selected, a Paste button comes first when there is
+  a program to paste into.
+- When the app can't press Ctrl+V in the other program, a message says
+  "Copied. Press Ctrl+V to paste." Before, nothing said so.
+- The filters wrap onto a second row in a narrow window, and Sort by
+  stays in view. In a very narrow or zoomed-in window the search field
+  moves under the buttons instead of running under them, and the tags
+  start their own row instead of leaving their dividing line alone.
+- In the quick popup, the selected row no longer sits half under the
+  fade at the bottom of the list, and a row of several copied files
+  says how many files it holds.
+- The keys sheet (F1) and Settings, Shortcuts list the keys that select
+  several items, select every item and bring back what was just deleted.
+- A shortcut set to a built-in key, or two shortcuts on the same keys,
+  are marked. In the shortcut field only Backspace turns a shortcut off.
+- The search mode menu says when search by meaning is off, with a link
+  to set it up.
+- Saving a backup: Enter in the first password field goes to the second,
+  and cancelling the file window keeps the typed password.
+- Deleting a server that holds a model in use says what turns off; text
+  in images is then read by Windows again.
+- With the arrow keys you can now leave a button or filter that has the
+  keyboard, and Shift with the arrows selects several cards in the grid.
+- The "+N tags" menu has a search when it is long; the getting-started
+  checklist closes once the steps that aren't optional are done; long
+  file names in Details are cut so their folder still shows; the quick
+  popup shows the copy key when there is no program to paste into.
+- Smaller fixes: a bigger close button on messages, no "skipped" line
+  after a restore that skipped nothing, clearer texts, and better names
+  for screen readers.
+- The keys sheet (F1) looks like the other sheets: what each key does
+  stands on the line of its key caps, and the keys start at one edge.
+  Its list keeps a clear gap before the scroll bar, also in Arabic.
+- The note at the corner of the screen has a close button; a right-click
+  on it closes it too.
+- Menus, pills, margins and gaps are evened out across the window, the
+  popup and Settings, also in Arabic. A tag's remove button in Details is
+  easier to hit.
+- The app no longer starts llama-server. A llama.cpp server's settings
+  show the command that starts it, with a Copy button. If the app
+  started llama-server for you before, a message gives you the command
+  once; the search index of that model is built once more.
+- Settings, Servers shows each model program on this PC: running, with
+  its models to use; installed, with the command that starts it while
+  the app waits for it; or where to download it. The app only looks for
+  the program's files in their usual places and on PATH. AI & Search
+  shows them too while search or reading has no model yet.
+- Reading models are all treated the same: the Model type menu is gone,
+  every model gets one prompt that you can change, and every answer
+  loses the model's thinking, special tokens and lines it repeated over
+  and over. Prompts you saved stay as they are.
+- Use on a model found on this PC now works for reading models too,
+  turns the job on and tests the model. Add keeps the reading models.
+- A model menu shows as soon as a saved server lists models, and Show
+  all models lists the ones whose names don't say what they do. The
+  server editor has Save and use.
+- Naming a well-known search model fills in its prompts. Prompts, vector
+  size and Send images sit under Advanced.
+- Search by meaning and reading text in images say why they don't work,
+  with the error and Try again. The question before sending to a server
+  outside this PC shows in the section it is about.
+- Clear history can be undone, as a delete can. So can adding files,
+  restoring a backup, removing a tag from every item and deleting a
+  privacy rule: their messages have Undo.
+- In the grid, the arrow keys move between cards while you search: Right
+  at the end of the search text goes to the next card, and then both
+  arrows move between cards.
+- Delete on its own deletes the selected item while the search is empty.
+- A message of more than two words stays 4 seconds. A "Not saved"
+  message forgets the copy's text after a minute that no window shows
+  it. With "hide the window after copying" on, no old "Copied" message
+  waits for the next open.
+- A picture shown full screen can be pasted, copied and deleted with the
+  usual keys, and a count such as "3 of 12" shows at the top.
+- The quick button on a row or card pastes when there is a program to
+  paste into.
+- The privacy rules name their fields; Change beside the key that skips
+  the next copy opens its shortcut, ready for the new keys; an empty
+  list with a tag chosen offers to search all items.
+- A running backup or restore can be stopped. A stopped backup leaves no
+  file; a stopped restore keeps what it added, with Undo.
+
 ## 0.12.5
 
 - Newer versions of the libraries the app is built on: egui for the

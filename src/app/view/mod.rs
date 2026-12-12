@@ -54,12 +54,14 @@ pub(crate) use field::Field;
 pub(crate) use grid::{CardHeights, CARD_CHIP_PADDING, CHIP_SIDE, GRID_GAP};
 pub(crate) use items::looks_like_code;
 pub(crate) use keyboard::Touchpad;
+pub(crate) use keys_sheet::select_rows;
 pub(crate) use messages::{Question, UpdateParts};
 pub(crate) use theme::{
     accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, choice_track,
-    chosen_face, chosen_pill, key_cap, line_color, lit, note_fill, radius, search_fill, search_hit,
-    semibold, set_accent, size, space, style, switch_edge, text_shade, warning_fill, ACCENTS,
-    AMBER, GREEN, READING_WIDTH, RED,
+    chosen_face, chosen_pill, key_cap, line_color, lit, menus, note_fill, pill_room, radius,
+    search_fill, search_hit, semibold, set_accent, size, space, style, switch_edge, text_shade,
+    warning_fill, ACCENTS, AMBER, BACK_ARROW, BACK_BUTTON, CLOSE_BUTTON, CLOSE_CROSS, GREEN,
+    ICON_GAP, READING_WIDTH, RED,
 };
 pub(crate) use viewer::Viewer;
 pub(crate) use widgets::{
@@ -69,6 +71,10 @@ pub(crate) use widgets::{
     set_choice_name, set_name, slow_spinner, start_anchor, steady_list, tip, title_lbl, txt,
     Reacts, PROGRESS_LINE,
 };
+
+/// How big the folder is in the note shown while files are dragged over
+/// the window.
+const DROP_ICON: f32 = 26.0;
 
 /// Where a view `view` tall scrolls to so that an item `top` from the
 /// content's start and `height` tall sits `at` below the top of what
@@ -130,19 +136,20 @@ impl App {
         }
         // The cards end 16 points from the window's edge, after the 12 the
         // grid keeps for its scroll bar; rows add their own 8 to the 8 here.
+        // Both start the same gap under the top bar.
         let margin = if self.cfg.view == ViewMode::Grid {
             Margin {
-                left: 16,
-                right: 4,
-                top: 8,
-                bottom: 4,
+                left: space::LARGE as i8,
+                right: space::TINY as i8,
+                top: space::SMALL as i8,
+                bottom: space::TINY as i8,
             }
         } else {
             Margin {
-                left: 8,
-                right: 8,
-                top: 4,
-                bottom: 4,
+                left: space::SMALL as i8,
+                right: space::SMALL as i8,
+                top: space::SMALL as i8,
+                bottom: space::TINY as i8,
             }
         };
         egui::CentralPanel::default()
@@ -246,7 +253,6 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.finish_deletes();
         self.install_on_exit();
-        crate::llama::stop_all();
         #[cfg(windows)]
         super::photos::delete_old_copies();
     }
@@ -364,9 +370,9 @@ impl eframe::App for App {
             });
             let row = Rect::from_center_size(
                 r.center(),
-                Vec2::new(26.0 + 6.0 + g.size().x, g.size().y.max(26.0)),
+                Vec2::new(DROP_ICON + ICON_GAP + g.size().x, g.size().y.max(DROP_ICON)),
             );
-            icons::paint_icon_text(&p, row, Icon::Folder, 26.0, g, Color32::WHITE);
+            icons::paint_icon_text(&p, row, Icon::Folder, DROP_ICON, g, Color32::WHITE);
         }
         if self.keyboard_focus {
             focus_outline(&ctx);

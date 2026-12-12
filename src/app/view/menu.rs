@@ -79,7 +79,7 @@ struct Picked {
 /// the keyboard.
 fn menu_rows(ui: &mut Ui, groups: &[Vec<Entry>], focus_first: bool) -> Picked {
     // Rows close together, so the menu covers less of the list.
-    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
     let entries = groups.iter().flatten();
     ui.set_width(menu_width(
         ui,

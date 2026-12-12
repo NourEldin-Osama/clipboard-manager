@@ -11,7 +11,7 @@ use super::background::{BackupProgress, RestoreRequest};
 use super::icons::{self, Icon};
 use super::view::{
     far, lbl, primary_button, radius, row, row_layout, row_of, set_name, size, slow_spinner, space,
-    text_shade, title_lbl, txt, warning_fill, Field, AMBER, RED,
+    text_shade, title_lbl, txt, warning_fill, Field, AMBER, CLOSE_BUTTON, CLOSE_CROSS, RED,
 };
 use super::*;
 use crate::backup::{Problem, Restored};
@@ -27,13 +27,12 @@ const SHORTEST_PASSWORD: usize = 8;
 const DIALOG_WIDTH: f32 = 400.0;
 const WINDOW_ROOM: f32 = 48.0;
 
-/// How tall the title's row and the buttons' row are.
-const BAR_HEIGHT: f32 = 32.0;
+/// How tall the title's row and the buttons' row are: as tall as the
+/// close button beside the title.
+const BAR_HEIGHT: f32 = CLOSE_BUTTON;
 
-/// How big the buttons beside the title and the password are, and their
-/// icons.
+/// How big the button beside the password is, and its icon.
 const ICON_BUTTON: f32 = 28.0;
-const CLOSE_CROSS: f32 = 13.0;
 const EYE: f32 = 16.0;
 
 /// How big the warning's icon is.
@@ -169,10 +168,18 @@ impl App {
                     self.backup_dialog = Some(dialog);
                     self.start_restore(file, password);
                 }
-                None => {
-                    self.close_backup_dialog();
-                    self.save_backup(dialog.password);
-                }
+                // A cancelled file window leaves the password window open
+                // with what was typed.
+                None => match self.pick_backup_file() {
+                    Some(file) => {
+                        self.close_backup_dialog();
+                        self.save_backup(file, dialog.password);
+                    }
+                    None => {
+                        dialog.focus = true;
+                        self.backup_dialog = Some(dialog);
+                    }
+                },
             },
         }
     }
@@ -189,9 +196,8 @@ impl App {
         self.after_dialog();
     }
 
-    /// Asks where to save a new backup locked with `password`, then writes
-    /// it on a thread of its own.
-    fn save_backup(&mut self, password: String) {
+    /// Asks where to save a new backup; `None` when the user cancelled.
+    fn pick_backup_file(&self) -> Option<PathBuf> {
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
         let name = t!("backup-file-name", date = date);
         let picked = rfd::FileDialog::new()
@@ -199,9 +205,12 @@ impl App {
             .add_filter(t!("backup-file-type"), &[EXTENSION])
             .save_file();
         self.after_dialog();
-        let Some(file) = picked else {
-            return;
-        };
+        picked
+    }
+
+    /// Writes a new backup locked with `password` to `file`, on a thread of
+    /// its own.
+    fn save_backup(&mut self, file: PathBuf, password: String) {
         let items = self.library.items().to_vec();
         let progress = Arc::new(BackupProgress::default());
         progress.total.store(items.len(), Ordering::Relaxed);
@@ -250,6 +259,21 @@ impl App {
         }
     }
 
+    /// Stops the running backup at its next item: a new backup leaves no
+    /// file, and a restore keeps what it added so far, with Undo.
+    pub(super) fn stop_backup(&mut self) {
+        if let Some(job) = &self.backup_job {
+            job.progress.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// A new backup was stopped before it was whole.
+    pub(super) fn backup_stopped(&mut self) {
+        self.backup_job = None;
+        log::info!("the backup was stopped; no file was saved");
+        self.toast(t!("toast-backup-stopped"));
+    }
+
     /// The password opened the backup: its window closes while the restore
     /// goes on.
     pub(super) fn backup_opened(&mut self) {
@@ -267,6 +291,7 @@ impl App {
                     for job in self.indexing_jobs(id, kind) {
                         self.worker.send_backfill(job);
                     }
+                    self.restored.push(id);
                 }
                 self.dirty = true;
             }
@@ -277,6 +302,7 @@ impl App {
     /// A restore is over: says what it added and skipped, or why it stopped.
     pub(super) fn restore_finished(&mut self, finished: Result<Restored, Problem>) {
         self.backup_job = None;
+        let restored_ids = std::mem::take(&mut self.restored);
         let asking = self.backup_dialog.as_ref().is_some_and(|d| d.checking);
         match finished {
             Ok(restored) => {
@@ -288,10 +314,16 @@ impl App {
                 if asking {
                     self.close_backup_dialog();
                 }
-                let text = t!("toast-backup-restored", count = restored.added);
-                let toast = self.toast_with(text, DONE_FOR);
-                toast.icon = Some(Icon::Check);
-                toast.detail = Some(t!("toast-backup-skipped", count = restored.skipped));
+                let text = if restored.stopped {
+                    t!("toast-backup-restore-stopped", count = restored.added)
+                } else {
+                    t!("toast-backup-restored", count = restored.added)
+                };
+                self.say_added(text, restored_ids);
+                if let Some(toast) = self.toasts.last_mut() {
+                    toast.detail = (restored.skipped > 0)
+                        .then(|| t!("toast-backup-skipped", count = restored.skipped));
+                }
                 // The history's limit and age apply to the items it brought.
                 self.prune(true);
             }
@@ -311,6 +343,11 @@ impl App {
                     self.close_backup_dialog();
                 }
                 self.say_backup_problem(&problem);
+                // Items added before it stopped can be taken out again.
+                if !restored_ids.is_empty() {
+                    let text = t!("toast-backup-restored", count = restored_ids.len());
+                    self.say_added(text, restored_ids);
+                }
             }
         }
     }
@@ -405,7 +442,7 @@ impl BackupDialog {
             title_lbl(ui, &title, size::LARGE, strong);
             far(ui, |ui| {
                 let close = ui.add_enabled_ui(!self.checking, |ui| {
-                    let size = Vec2::splat(ICON_BUTTON);
+                    let size = Vec2::splat(CLOSE_BUTTON);
                     let tip = t!("common-cancel");
                     icons::icon_button_ex(ui, Icon::Close, &tip, size, CLOSE_CROSS, None, None)
                 });
@@ -450,7 +487,12 @@ impl BackupDialog {
         if std::mem::take(&mut self.focus) {
             field.request_focus();
         }
-        entered |= enter_pressed(ui, &field);
+        // In a new backup Enter in the first field goes on to the second.
+        if self.file.is_none() && enter_pressed(ui, &field) {
+            ui.memory_mut(|m| m.request_focus(password_field(true)));
+        } else {
+            entered |= enter_pressed(ui, &field);
+        }
         if self.file.is_none() {
             ui.add_space(space::SMALL);
             row(ui, |ui| {

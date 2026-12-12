@@ -102,10 +102,41 @@ impl App {
         }
     }
 
-    /// The status bar's hint: the search model's full name, when there is one.
+    /// The state of reading the text in images, for its part of Settings,
+    /// worded as `meaning_state` words search by meaning's; none while
+    /// nothing reads.
+    pub(crate) fn reading_state(&self) -> Option<(Color32, String, String)> {
+        if self.cfg.text_reader() == crate::config::TextReader::Off {
+            return None;
+        }
+        Some(match &self.read_state {
+            ReadState::NotYet => (
+                Color32::GRAY,
+                t!("settings-read-chip-on"),
+                t!("settings-read-not-yet"),
+            ),
+            ReadState::Works => (
+                GREEN,
+                t!("settings-read-chip-working"),
+                t!("settings-read-works"),
+            ),
+            ReadState::Failed(_) => (
+                RED,
+                t!("settings-meaning-chip-not-working"),
+                t!("settings-read-failing"),
+            ),
+        })
+    }
+
+    /// The status bar's hint: the search model's full name, when there is
+    /// one, or why search by meaning doesn't work.
     fn model_tip(&self) -> String {
         if self.search_retry.is_some() {
             return t!("status-model-failing-tip");
+        }
+        let on = self.cfg.search_engine == SearchEngine::Server;
+        if let Some(error) = self.search_error.as_ref().filter(|_| on) {
+            return error.clone();
         }
         match self.search_model_names() {
             Some((_, server, id)) if matches!(self.backend, BackendState::Ready { .. }) => {
@@ -133,7 +164,7 @@ impl App {
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .inner_margin(Margin::symmetric(16, 6))
+                    .inner_margin(Margin::symmetric(space::LARGE as i8, STATUS_BAR_DOWN as i8))
                     .fill(fill),
             )
             .show(ui, |ui| {
@@ -187,7 +218,7 @@ impl App {
                     if self.imports_running > 0 {
                         slow_spinner(ui, 11.0, Some(weak));
                         ui.label(txt(
-                            &t!("status-adding-files", count = self.imported),
+                            &t!("status-adding-files", count = self.imported.len()),
                             size::SMALL,
                             Some(weak),
                         ));
@@ -207,10 +238,6 @@ impl App {
                     }
                     if !self.status.is_empty() {
                         ui.label(txt(&self.status, size::SMALL, Some(weak)));
-                    }
-                    if !self.reader_status.is_empty() {
-                        slow_spinner(ui, 11.0, Some(weak));
-                        ui.label(txt(&self.reader_status, size::SMALL, Some(weak)));
                     }
                     if self.recording_stopped {
                         let text = t!("status-recording-stopped");
@@ -292,6 +319,13 @@ impl App {
                 tip(icons::pill(ui, icon, job, color, false), &hint(text, keys)).clicked()
             };
             let plain = v.text_color();
+            // Paste first, as Enter does, when there is a program to paste
+            // into.
+            if paste::exists(self.win.previous.load(Ordering::SeqCst))
+                && button(ui, Icon::Clipboard, &t!("group-paste"), &k.paste, plain)
+            {
+                command = Some(Command::CopyTogether(group.to_vec(), Paste::Yes));
+            }
             let pin = if all_pinned {
                 t!("group-unpin")
             } else {
@@ -347,6 +381,9 @@ impl App {
         }
     }
 }
+
+/// The room above and below the status bar's content.
+const STATUS_BAR_DOWN: f32 = 6.0;
 
 /// Between two of the status bar's key hints, and between them and the
 /// bar's other parts.

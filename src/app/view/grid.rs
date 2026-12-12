@@ -4,8 +4,9 @@ use super::*;
 use crate::app::programs::Program;
 use crate::code_colors::Colored;
 
-/// Between cards, across and down.
-pub(crate) const GRID_GAP: f32 = 14.0;
+/// Between cards, across and down: as far as the cards keep from the
+/// window's edge.
+pub(crate) const GRID_GAP: f32 = space::LARGE;
 
 /// How many cards fit side by side in `width`, each at least 240 points
 /// wide.
@@ -742,7 +743,7 @@ pub(super) fn tag_chips(ui: &Ui, tags: &[String], room: f32, rest_tint: f32) -> 
             let c = tag_color(t);
             let shade = tag_shade(c, v.dark_mode);
             let fill = c.gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 });
-            (text(&format!("# {t}"), shade), shade, fill)
+            (text(&t!("tags-chip", tag = t.as_str()), shade), shade, fill)
         })
         .collect();
     let more = |n: usize| -> Chip {
@@ -1054,6 +1055,7 @@ impl App {
         };
         // The hover buttons' tips name their keys.
         let keys = self.cfg.keys.clone();
+        let quick_way = quick_copy_way(&keys, self.win.previous.load(Ordering::SeqCst));
         // While an item's menu is open, the cards under it stay calm.
         let menu_open = self.item_menu.as_ref().is_some_and(|m| !m.in_popup);
         let frame = ui.ctx().cumulative_pass_nr();
@@ -1185,9 +1187,9 @@ impl App {
                         ),
                         (
                             at(rect.right() - 8.0 - 2.0 * size - 4.0),
-                            Icon::Copy,
-                            hint(&t!("item-copy"), &keys.copy_only),
-                            Command::Copy(it.id, Paste::No),
+                            quick_way.0,
+                            quick_way.1.clone(),
+                            Command::Copy(it.id, quick_way.2),
                         ),
                         (
                             at(rect.right() - 8.0 - size),

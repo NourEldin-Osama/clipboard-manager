@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How big an accent colour's swatch is.
+const SWATCH: f32 = 24.0;
+
 pub(super) fn appearance_page(ui: &mut Ui, d: &mut Config) {
     let def = Config::default();
     section(ui, &t!("settings-look"), |ui| {
@@ -54,14 +57,27 @@ pub(super) fn appearance_page(ui: &mut Ui, d: &mut Config) {
             &mut d.accent,
             def.accent,
             |ui, chosen| {
-                for (i, c) in ACCENTS.iter().enumerate().rev() {
-                    let (rect, r) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                // One strip, the colours from its reading start, so the
+                // keyboard reaches them in reading order too.
+                let gap = ui.spacing().item_spacing.x;
+                let count = ACCENTS.len() as f32;
+                let strip_size = Vec2::new(count * SWATCH + (count - 1.0) * gap, SWATCH);
+                let (strip, _) = ui.allocate_exact_size(strip_size, Sense::hover());
+                for (i, c) in ACCENTS.iter().enumerate() {
+                    let at = strip.min + Vec2::new(i as f32 * (SWATCH + gap), 0.0);
+                    let rect = flip(strip, Rect::from_min_size(at, Vec2::splat(SWATCH)));
+                    let r = ui.interact(rect, egui::Id::unique(("accent", i)), Sense::click());
+                    let name = accent_name(i);
+                    let selected = *chosen == i;
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &name)
+                    });
                     ui.painter().circle_filled(rect.center(), 10.0, *c);
-                    if *chosen == i {
+                    if selected {
                         ui.painter()
                             .circle_stroke(rect.center(), 12.0, Stroke::new(2.0, *c));
                     }
-                    if tip(r, &accent_name(i)).clicked() {
+                    if tip(r, &name).clicked() {
                         *chosen = i;
                     }
                 }

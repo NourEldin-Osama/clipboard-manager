@@ -1,6 +1,7 @@
 //! Embedding backends and vector scoring.
 
 pub mod local;
+pub mod programs;
 pub mod server;
 
 use anyhow::Result;

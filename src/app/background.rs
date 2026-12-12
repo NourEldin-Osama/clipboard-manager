@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +30,8 @@ pub(super) struct BackupProgress {
     pub(super) done: AtomicUsize,
     /// How many items there are; none yet while a restore checks the file.
     pub(super) total: AtomicUsize,
+    /// Set by Stop: the thread stops at the next item.
+    pub(super) stop: AtomicBool,
 }
 
 /// What a restore needs from the window.
@@ -77,6 +79,8 @@ pub(super) enum Done {
     /// A backup was written: how many items it holds, and where; or why it
     /// wasn't.
     BackupSaved(Result<(usize, PathBuf), String>),
+    /// The user stopped the backup being written; no file was left.
+    BackupStopped,
     /// The password opened the backup being restored.
     BackupOpened,
     /// Items of a backup, with their formatting and pictures saved, to add
@@ -87,6 +91,8 @@ pub(super) enum Done {
     /// Explorer restarted for Win+V, or why it didn't (D109).
     #[cfg(windows)]
     ExplorerRestarted(Result<(), crate::win_v::RestartRefused>),
+    /// Pressing Ctrl+V in the program didn't work; the item is copied.
+    PasteFailed,
     /// A task crashed; the ones after it still run.
     Crashed,
 }
@@ -136,6 +142,18 @@ impl Background {
         let _ = self.tasks.send(Box::new(task));
     }
 
+    /// Brings `target` to the front and presses Ctrl+V in it, on a thread of
+    /// its own; says when that fails.
+    pub(super) fn paste_into(&self, target: crate::paste::Window) {
+        let reply = self.reply.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::paste::paste_into(target) {
+                log::warn!("pasting failed, the item is copied: {e:#}");
+                reply.send(Done::PasteFailed);
+            }
+        });
+    }
+
     /// Reads the files and folders on a new thread, sending them in batches.
     /// Always ends with `ImportFinished`.
     pub(super) fn import(&self, paths: Vec<PathBuf>) {
@@ -175,12 +193,23 @@ impl Background {
             .spawn(move || {
                 let wake = reply.ctx.clone();
                 let written = catch_unwind(AssertUnwindSafe(|| {
-                    crate::backup::export(&store, &items, &file, &password, |done| {
-                        progress.done.store(done, Ordering::Relaxed);
-                        wake.request_repaint_after(PROGRESS_EVERY);
-                    })
+                    crate::backup::export(
+                        &store,
+                        &items,
+                        &file,
+                        &password,
+                        &progress.stop,
+                        |done| {
+                            progress.done.store(done, Ordering::Relaxed);
+                            wake.request_repaint_after(PROGRESS_EVERY);
+                        },
+                    )
                 }));
                 let saved = match written {
+                    Ok(Err(e)) if e.is::<crate::backup::Stopped>() => {
+                        reply.send(Done::BackupStopped);
+                        return;
+                    }
                     Ok(Ok(count)) => Ok((count, file)),
                     Ok(Err(e)) => Err(format!("{e:#}")),
                     Err(_) => Err(log_error!("error-background-crash")),
@@ -242,6 +271,7 @@ impl Background {
                         &password,
                         &store,
                         &known,
+                        &progress.stop,
                         || ids.next(),
                         on_step,
                         |batch| reply.send(Done::Restored(batch)),

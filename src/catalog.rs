@@ -200,12 +200,12 @@ pub fn is_reading_model(id: &str) -> bool {
         .any(|part| name.contains(part))
 }
 
-/// The reading model the app has settings for that `id` names, if any.
+/// The reading model that `id` names, if it is one of the few that need an
+/// adjustment of their own (see `ocr::server`).
 pub fn reader_kind(id: &str) -> Option<ReaderModel> {
     let name = plain_name(id);
     ReaderModel::ALL
         .into_iter()
-        .filter(|kind| *kind != ReaderModel::Other)
         .find(|kind| name.contains(&plain_name(kind.served_name())))
 }
 
@@ -306,15 +306,15 @@ mod tests {
             reader_kind("deepseek-ai/DeepSeek-OCR-2"),
             Some(ReaderModel::DeepSeekOcr2)
         );
+        assert_eq!(reader_kind("MiniCPM-OCR-1_0-Q8_0.gguf"), None);
         assert_eq!(
-            reader_kind("MiniCPM-OCR-1_0-Q8_0.gguf"),
-            Some(ReaderModel::MiniCpmOcr)
+            reader_kind("Unlimited-OCR-2"),
+            Some(ReaderModel::UnlimitedOcr2)
         );
-        assert_eq!(
-            reader_kind("ggml-org/GLM-OCR-GGUF:Q8_0"),
-            Some(ReaderModel::GlmOcr)
-        );
+        // Other readers need nothing of their own.
+        assert_eq!(reader_kind("ggml-org/GLM-OCR-GGUF:Q8_0"), None);
         assert_eq!(reader_kind("qwen2.5-vl-7b-instruct"), None);
+        assert!(is_reading_model("ggml-org/GLM-OCR-GGUF:Q8_0"));
     }
 
     /// Downloads the real list (about 6 MB):

@@ -41,10 +41,10 @@ public feature descriptions only, and it shares no code or assets with Planck an
 | **English and Arabic** | Switch the language in *Settings → General*. Arabic lays the whole window out right to left, and Arabic text, whether part of the interface or something you copied, is shaped, ordered and wrapped correctly, even when it mixes in numbers or English. To add a language, see [docs/TRANSLATING.md](docs/TRANSLATING.md). The bundled fonts, [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Arabic](https://github.com/notofonts/arabic) in two weights (SIL Open Font License), mean it doesn't depend on the PC's fonts. |
 | **12- or 24-hour clock** | Times are stored in UTC and shown in your time zone, including daylight saving, with the clock you choose in *Settings → General*. |
 | **System tray and start at sign-in** | In *Settings → General*: keep the app running in the system tray (closing or minimising the window hides it there; click the icon to open it, right-click to pause recording or quit), and start it hidden when you sign in. |
-| **Text in images** | Text in images and screenshots becomes searchable. *Settings → AI & Search → Read text in images* chooses the engine: Windows' own (the default; it reads the languages installed in Windows), or a vision model on one of your servers (llama.cpp, vLLM, SGLang, Ollama…): DeepSeek-OCR-2, Unlimited-OCR-2, MiniCPM-OCR and GLM-OCR come with their own settings, and any other model works with your own prompt ([how to set one up](#reading-text-in-images-with-a-model-server)). |
+| **Text in images** | Text in images and screenshots becomes searchable. *Settings → AI & Search → Read text in images* chooses the engine: Windows' own (the default; it reads the languages installed in Windows), or a vision model on one of your servers (llama.cpp, vLLM, SGLang, Ollama…). Every model gets the same prompt, which you can change, and its answer is cleaned the same way ([how to set one up](#reading-text-in-images-with-a-model-server)). |
 | **Sort by** | The menu at the end of the filter row: *Best match* (while searching), *Recent*, *Oldest*, *A to Z* and *Most used* (items you copy back from the list most often). Searching and browsing each remember their own choice. *Settings → Appearance → Pinned on top* keeps pinned items first while browsing (not while searching). |
 | **Semantic search** | Smart mode ranks by meaning (similarity), with a boost for items that contain your words; results are ordered best first and the relevance bars match that order. You can also choose *Meaning* or *Keyword* only. |
-| **Your own model servers** | Save the servers your models run on, each with its type (llama.cpp, Ollama, LM Studio, vLLM, Unsloth, OpenRouter or another one, with its logo), address on any port and API key, and the models you use on it, each with its own name and settings. Pick the model in use from one menu: each model keeps its own index, so switching back needs no new indexing. **Test** checks a model, and **Fill in details** looks it up on [models.dev](https://models.dev) and fills in the prompts well-known models need. The app can also start `llama-server` for you, for search and for reading text, from a model file or a Hugging Face name. Multi-vector (ColBERT-style) output is detected and scored with MaxSim, and Matryoshka vectors can be shortened. |
+| **Your own model servers** | Save the servers your models run on, each with its type (llama.cpp, Ollama, LM Studio, vLLM, Unsloth, OpenRouter or another one, with its logo), address on any port and API key, and the models you use on it, each with its own name and settings. Pick the model in use from one menu: each model keeps its own index, so switching back needs no new indexing. **Test** checks a model, and **Fill in details** looks it up on [models.dev](https://models.dev); naming a well-known embedding model fills in the prompts it needs. *Settings → Servers* shows each model program on this PC: running (with **Use**), installed (with the command that starts it), or where to download it. For llama.cpp the app shows the `llama-server` command for your model, with a Copy button; it doesn't start it. Multi-vector (ColBERT-style) output is detected and scored with MaxSim, and Matryoshka vectors can be shortened. |
 | **Library import** | Drag files or folders onto the window, or use `＋ → Import folder…`. Images and text and code files are indexed alongside your clipboard. |
 | **Privacy** | Nothing leaves your machine, and on Windows your history is encrypted on disk with a key tied to your Windows account. Clipboard content that password managers mark as sensitive (`ExcludeClipboardContentFromMonitorProcessing`) is never recorded. Neither is anything that looks like an API key, token, private key or random password (on by default; you can turn it off in *Settings → Privacy*, or click **Save anyway** on the message when it guessed wrong). You can pause recording at any time. |
 | **Smart ranking** | Image and text similarities are each scaled by their best match before being merged, because text-to-image similarity scores are naturally much lower than text-to-text ones. Without this, photos would be buried under text. |
@@ -155,11 +155,11 @@ status bar shows progress.
    `--mmproj mmproj-F16.gguf -ub 4096 -b 4096` to the command, and turn on **Send images** for the model. **Test** says
    whether images work. With its default batch size, llama-server reads each image at a quarter of its detail.
 
-If you'd rather not keep a console open, turn on **Start llama-server for me** in the llama.cpp server's settings,
-browse to `llama-server.exe`, and choose the `.gguf` file or type the model's Hugging Face name (llama-server downloads
-it the first time). The app then starts the server without opening a window when one of its models is in use, and stops
-it when the app exits. It does the same for reading models; a search model and a reading model each need a server of
-their own, on its own port.
+The llama.cpp server's settings have **Command to start llama-server**: choose the `.gguf` file or type the model's
+Hugging Face name (llama-server downloads it the first time), and copy the command it shows. It has the arguments the
+model's job needs and the port in the server's address; your own **Extra arguments** come last and replace the app's
+for the same setting. The app never starts llama-server itself (up to 0.12.5 it could). A search model and a reading
+model each need a llama-server of their own, on its own port.
 
 #### Sentence Transformers: any model on the Hugging Face Hub
 Sentence Transformers has no HTTP server of its own, so one is included: [`tools/st_server.py`](tools/st_server.py)
@@ -197,16 +197,23 @@ vectors with late-interaction MaxSim.
 
 *Settings → AI & Search → Read text in images → Your own server* sends each image you copy to a reading model on one of
 your servers with an OpenAI-style `/chat/completions`, such as llama.cpp, vLLM, SGLang or Ollama. Add the model to its
-server with **Add a reading model**, pick its **Model type**, and choose it under **Read text in images → Model**.
-**Test** sends a small test image and shows what the model read.
+server with **Add a reading model**, and choose it under **Read text in images → Model**. *Settings → Servers* and the
+reading section also offer the reading models of servers running on this PC, with **Use**. **Test** sends a small test
+image and shows what the model read. The section shows whether reading works, and when it doesn't, the error and
+**Try again**.
 
-- **DeepSeek-OCR-2**, **Unlimited-OCR-2**, **MiniCPM-OCR** and **GLM-OCR** fill in the prompt from the model's guide,
-  and each request carries the settings the guide asks for. **Fill in details** picks the type from the model's name.
-  Their answer is saved as plain text: layout tags and boxes are removed, table cells are separated by spaces and rows
-  by lines, and formulas stay as written.
-- **Another model** sends your prompt as written and keeps the answer as it comes.
+Every model is handled the same way:
+- It gets one prompt, which you can change under the model's **Advanced**: *Read all the text in this image exactly as
+  written, in its original language. Keep the line breaks. Output only the text, with no comments.*
+- Each request asks the model to leave its thinking out (`chat_template_kwargs`), except on OpenRouter.
+- From each answer the app removes thinking (`<think>…</think>`), special tokens such as `<|ref|>` and DeepSeek's
+  layout boxes, and keeps one copy of a line the model repeated more than three times in a row. HTML, Markdown and
+  formulas in the text stay as written.
+- Each answer stops at 4096 tokens (about 3000 words), so a model that keeps repeating itself can't run for minutes.
 
-Each answer stops at 4096 tokens (about 3000 words), so a model that keeps repeating itself can't run for minutes.
+Only DeepSeek-OCR-2 and Unlimited-OCR-2 get something more, chosen by the model's name: vLLM's guard against repeated
+text (`vllm_xargs`), which works only with their own logits processor, and their special tokens kept, as their table
+tags are special tokens. The default prompt was not tested against real models.
 The commands below come from each model's guide; they were not tested with the app. vLLM and SGLang run on Linux or
 WSL2 with an NVIDIA GPU.
 
@@ -238,10 +245,10 @@ vllm serve openbmb/MiniCPM-OCR-1.0 --served-model-name minicpm-ocr --max-model-l
 ```powershell
 .\llama-server.exe -hf ggml-org/GLM-OCR-GGUF --port 8080
 ```
-The address is `http://127.0.0.1:8080/v1`. The app can also start it: add a **llama.cpp** server, turn on **Start
-llama-server for me**, and type `ggml-org/GLM-OCR-GGUF` as the Hugging Face name; give it a port of its own if a search
+The address is `http://127.0.0.1:8080/v1`. A **llama.cpp** server's **Command to start llama-server** gives this
+command too: type `ggml-org/GLM-OCR-GGUF` as the Hugging Face name, and give the server a port of its own if a search
 model's server already uses 8080. Other OCR models that llama.cpp runs the same way (LightOnOCR, PaddleOCR-VL,
-Dots.OCR, HunyuanOCR…) work as **Another model**, with the prompt their model card gives, often `OCR`.
+Dots.OCR, HunyuanOCR…) work too; some read better with the prompt their model card gives, often `OCR`.
 
 ## Performance
 
@@ -278,10 +285,12 @@ src/
   paste.rs       pasting into the program the user was in (brings it to the front, presses Ctrl+V)
   screen.rs      the mouse pointer and its screen, for placing the quick popup
   worker.rs      background indexer thread; owns the OCR engine + embedder; queries pre-empt indexing
-  llama.rs       starts and stops llama-server for the search model and the reading model
+  llama.rs       the command that starts llama-server, which Settings shows to copy
   embed/
     mod.rs       Embedding (dense / multi-vector), cosine & MaxSim, Embedder trait
     server.rs    OpenAI-compatible client
+    local.rs     model servers on this PC, and the models a server lists
+    programs.rs  which model programs are installed (fixed places and PATH only)
   ocr/
     mod.rs       the chosen text reader
     windows_reader.rs  Windows' own text reader (Windows.Media.Ocr)

@@ -285,8 +285,9 @@ impl Library {
         self.save_tags(id)
     }
 
-    /// Removes a tag from every item that has it. Returns how many had it.
-    pub fn delete_tag(&mut self, tag: &str) -> Result<usize> {
+    /// Removes a tag from every item that has it. Returns the ids of the
+    /// items that had it, for Undo.
+    pub fn delete_tag(&mut self, tag: &str) -> Result<Vec<u64>> {
         let ids: Vec<u64> = self
             .items
             .iter()
@@ -296,7 +297,7 @@ impl Library {
         for id in &ids {
             self.remove_tag(*id, tag)?;
         }
-        Ok(ids.len())
+        Ok(ids)
     }
 
     /// Saves an item's tags, and only them, so OCR text saved meanwhile stays.
@@ -424,9 +425,14 @@ impl Library {
             .collect()
     }
 
-    /// Deletes every clearable item. Returns the removed ids.
-    pub fn clear(&mut self) -> Result<Vec<u64>> {
-        self.remove_where(is_clearable)
+    /// The items Clear history deletes: copies that aren't pinned, tagged
+    /// or added as files.
+    pub fn clearable(&self) -> Vec<u64> {
+        self.items
+            .iter()
+            .filter(|i| is_clearable(i))
+            .map(|i| i.id)
+            .collect()
     }
 
     /// Deletes the matching items from the disk in one transaction, then from
@@ -537,8 +543,30 @@ mod tests {
         lib.add_tags(b, "work, work").unwrap();
         assert_eq!(lib.get(b).unwrap().tags, ["Work"]);
         assert_eq!(*lib.all_tags(), [("Work".to_string(), 2)]);
-        assert_eq!(lib.delete_tag("WORK").unwrap(), 2);
+        assert_eq!(lib.delete_tag("WORK").unwrap(), [a, b]);
         assert!(!lib.any_has_tag("work"));
+        drop(lib);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Undo after removing a tag everywhere puts it back on the items that
+    /// had it, and on no other.
+    #[test]
+    fn a_tag_removed_everywhere_goes_back_on_its_items() {
+        let (dir, mut lib) = open("tag-back");
+        let a = add(&mut lib, "a", 1);
+        let b = add(&mut lib, "b", 2);
+        let c = add(&mut lib, "c", 3);
+        lib.add_tags(a, "Work, Home").unwrap();
+        lib.add_tags(c, "Work").unwrap();
+        let had = lib.delete_tag("Work").unwrap();
+        assert_eq!(had, [a, c]);
+        for id in had {
+            lib.add_tags(id, "Work").unwrap();
+        }
+        assert_eq!(lib.get(a).unwrap().tags, ["Home", "Work"]);
+        assert!(lib.get(b).unwrap().tags.is_empty());
+        assert_eq!(lib.store.get(c).unwrap().unwrap().tags, ["Work"], "saved");
         drop(lib);
         std::fs::remove_dir_all(dir).ok();
     }
@@ -611,7 +639,9 @@ mod tests {
         assert_eq!(lib.clearable_count(), 2);
         assert_eq!(lib.prune(1).unwrap(), [old]);
         assert_eq!(lib.clearable_count(), 1);
-        assert_eq!(lib.clear().unwrap(), [new]);
+        assert_eq!(lib.clearable(), [new]);
+        let cleared = lib.take(new).unwrap();
+        lib.forget(cleared).unwrap();
         assert_eq!(lib.clearable_count(), 0);
         let left: Vec<u64> = lib.items().iter().map(|i| i.id).collect();
         assert_eq!(left, [pinned, tagged]);

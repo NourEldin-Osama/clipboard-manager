@@ -55,6 +55,16 @@ enum Preview {
     Ready(TextureHandle),
 }
 
+/// How reading the text in images went since the reader was chosen.
+#[derive(Clone, Debug, PartialEq)]
+enum ReadState {
+    /// No image was read yet.
+    NotYet,
+    Works,
+    /// The error the last failure showed.
+    Failed(String),
+}
+
 #[derive(PartialEq)]
 enum BackendState {
     Off,
@@ -62,13 +72,22 @@ enum BackendState {
     Ready { key: String, images: bool },
 }
 
-/// Model servers found on this PC (D66), asked again at most every 30
-/// seconds while a screen that offers them shows.
+/// What `LocalServers` finds: the model servers that answer, and the
+/// model programs installed.
+type FoundLocally = (
+    Vec<crate::embed::local::LocalServer>,
+    Vec<crate::embed::programs::Program>,
+);
+
+/// Model servers found on this PC (D66), and the model programs installed
+/// on it (D113), asked again at most every 30 seconds while a screen that
+/// offers them shows, or more often while one waits for a server.
 #[derive(Default)]
 struct LocalServers {
     found: Vec<crate::embed::local::LocalServer>,
+    programs: Vec<crate::embed::programs::Program>,
     asked: Option<Instant>,
-    pending: Option<Receiver<Vec<crate::embed::local::LocalServer>>>,
+    pending: Option<Receiver<FoundLocally>>,
 }
 
 impl LocalServers {
@@ -76,7 +95,18 @@ impl LocalServers {
 
     /// Looks for them, unless that is running or was done just now.
     fn look(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() || self.asked.is_some_and(|t| t.elapsed() < Self::AGAIN) {
+        self.look_every(ctx, Self::AGAIN);
+    }
+
+    /// Looks for them unless that is running or was done less than `every`
+    /// ago, and draws again then, to look again.
+    fn look_every(&mut self, ctx: &egui::Context, every: Duration) {
+        // The thread wakes the window when it is done.
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(asked) = self.asked.filter(|t| t.elapsed() < every) {
+            ctx.request_repaint_after(every.saturating_sub(asked.elapsed()));
             return;
         }
         let (tx, rx) = channel();
@@ -84,7 +114,10 @@ impl LocalServers {
         let started = std::thread::Builder::new()
             .name("local-servers".into())
             .spawn(move || {
-                let _ = tx.send(crate::embed::local::find());
+                let servers = crate::embed::local::find();
+                let places = crate::embed::programs::Places::from_env();
+                let programs = crate::embed::programs::find(&places);
+                let _ = tx.send((servers, programs));
                 wake.request_repaint();
             });
         if started.is_ok() {
@@ -96,8 +129,9 @@ impl LocalServers {
     fn poll(&mut self) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok(found) => {
+                Ok((found, programs)) => {
                     self.found = found;
+                    self.programs = programs;
                     self.pending = None;
                 }
                 Err(TryRecvError::Disconnected) => self.pending = None,
@@ -468,6 +502,9 @@ struct Toast {
     drawn: bool,
     /// Tells the messages apart, for egui.
     id: u64,
+    /// When a window last showed it: a held-back copy's text leaves memory
+    /// a minute after that (`forget_unseen_secret`).
+    seen_at: Instant,
     /// Makes this the update's message (D65): its text, buttons and progress
     /// follow `App::update`, and it lasts until the update is done or closed.
     update: Option<view::UpdateParts>,
@@ -477,6 +514,18 @@ struct Toast {
 }
 
 impl Toast {
+    /// A newer message may push it out: not the update's, not a question
+    /// waiting for its answer, and not one that stays until it is closed.
+    fn can_be_pushed_out(&self) -> bool {
+        self.update.is_none() && self.question.is_none() && self.how_long != Duration::MAX
+    }
+
+    /// It holds the text of a copy that wasn't saved: for Show, or in its
+    /// Save anyway.
+    fn holds_secret(&self) -> bool {
+        self.secret.is_some() || matches!(self.action, Some((_, Command::SaveSkipped(_))))
+    }
+
     /// The number of the delete its button brings back, if it has one.
     fn undoes(&self) -> Option<u64> {
         match self.action {
@@ -486,9 +535,51 @@ impl Toast {
     }
 }
 
+/// How long a "Not saved" message keeps the copy's text while no window
+/// shows it (D57). Its own time waits meanwhile, which could be hours.
+const SECRET_UNSEEN_FOR: Duration = Duration::from_secs(60);
+
+/// Lets go of the copy's text that `toast` holds once no window showed it
+/// for `SECRET_UNSEEN_FOR` up to `now`; the message stays, without Show and
+/// Save anyway. `seen`: a window shows it now. Returns how long it may keep
+/// the text from now on, if it holds any.
+fn forget_unseen_secret(toast: &mut Toast, now: Instant, seen: bool) -> Option<Duration> {
+    if !toast.holds_secret() {
+        return None;
+    }
+    if now.saturating_duration_since(toast.seen_at) >= SECRET_UNSEEN_FOR {
+        toast.secret = None;
+        toast.action = None;
+        return None;
+    }
+    if seen {
+        toast.seen_at = now;
+    }
+    Some(SECRET_UNSEEN_FOR.saturating_sub(now.saturating_duration_since(toast.seen_at)))
+}
+
+/// How long a message without a button shows: a word or two at a glance, a
+/// sentence as long as a message that names a key.
+fn message_time(text: &str) -> Duration {
+    if text.split_whitespace().count() > 2 {
+        KEY_HINT_FOR
+    } else {
+        SHORT_MESSAGE_FOR
+    }
+}
+
 /// At most this many messages show at once; a newer one pushes out the
-/// oldest.
+/// oldest that may go (`Toast::can_be_pushed_out`). When none may, the new
+/// one shows too.
 const MAX_TOASTS: usize = 3;
+
+/// The message a new one pushes out, if the stack is full.
+fn toast_to_push_out(toasts: &[Toast]) -> Option<usize> {
+    if toasts.len() < MAX_TOASTS {
+        return None;
+    }
+    toasts.iter().position(Toast::can_be_pushed_out)
+}
 
 /// An item's menu, opened by a right-click or by Shift+F10.
 struct ItemMenu {
@@ -517,6 +608,11 @@ pub(super) enum Command {
     RemoveTag(u64, String),
     /// Removes a tag from every item that has it.
     DeleteTag(String),
+    /// Puts a tag back on these items: Undo after `DeleteTag`.
+    PutTagBack(Vec<u64>, String),
+    /// Puts a privacy rule back at its place in the list: Undo after
+    /// deleting it in Settings, Privacy.
+    PutRuleBack(usize, crate::rules::Rule),
     Import(Vec<PathBuf>),
     /// Asks for a backup's file and password, and restores it.
     ImportBackup,
@@ -555,6 +651,8 @@ pub(super) enum Command {
     StartRecordingAgain,
     /// Asks the search server again now, instead of at the next retry.
     TrySearchAgain,
+    /// Makes the reader again and reads the images that failed again.
+    TryReadingAgain,
     /// Puts the address where Unsloth Studio runs now, `studio`, in the saved
     /// Unsloth servers at `from`, and uses it (D112).
     UseStudioAddress {
@@ -627,6 +725,8 @@ const GLIDE_TIME: f32 = 0.2;
 const UNDO_KEYS: &str = "Ctrl+Z";
 /// How long a message that names a key stays.
 const KEY_HINT_FOR: Duration = Duration::from_secs(4);
+/// How long a message of one or two words stays.
+const SHORT_MESSAGE_FOR: Duration = Duration::from_millis(1400);
 /// The text the app copies or pastes for `it`, when the Advanced settings
 /// change it: without its Markdown marks (text items), without the spaces
 /// and blank lines around it (text and links). None when it stays as it is,
@@ -855,6 +955,10 @@ pub struct App {
     search_retry: Option<Retry>,
     /// Images whose text couldn't be read; they offer Try again.
     ocr_failed: HashSet<u64>,
+    /// The last error of search by meaning, until it works again.
+    search_error: Option<String>,
+    /// How reading the text in images went since the reader was chosen.
+    read_state: ReadState,
 
     query: String,
     query_changed: Option<Instant>,
@@ -903,6 +1007,9 @@ pub struct App {
     /// How wide the top bar's buttons were in the last frame, so the
     /// search field takes the rest.
     top_actions_w: f32,
+    /// How wide Sort by and the result count were in the last frame, so
+    /// the filter chips wrap in the rest of the row.
+    filter_end_w: f32,
     /// A text field in Settings had the keyboard when the keys were last
     /// looked at (see `keyboard`).
     settings_typing: bool,
@@ -914,8 +1021,6 @@ pub struct App {
     programs: programs::Programs,
     /// The window pasting goes to and its program, read once per window.
     paste_program: (paste::Window, Option<PathBuf>),
-    /// What the reading model's llama-server is doing while it starts.
-    reader_status: String,
     /// The window's place and size as eframe last saved them while it was
     /// not minimized (see `keep_window_state`).
     window_state: Option<String>,
@@ -953,6 +1058,8 @@ pub struct App {
     /// A choice that would send to a server outside this PC, waiting for
     /// the user's yes.
     pending_send: Option<PendingSend>,
+    /// The test of the model the last Use on a found server put in use.
+    use_test: Option<settings::UseTest>,
     /// Scroll offset and visible height of the list, from the last frame.
     list_view: (f32, f32),
     /// The same for the list in the popup.
@@ -996,6 +1103,9 @@ pub struct App {
     hide_took_effect: bool,
     /// The shortcut field listening for keys in Settings, and why the last try was refused.
     recording: Option<ShortcutField>,
+    /// The recording shortcut's row scrolls into view in the next frame:
+    /// Change, beside the key in Settings, Privacy, started it.
+    scroll_to_recording: bool,
     record_problem: Option<String>,
     update: UpdateState,
     update_rx: Option<Receiver<UpdateMsg>>,
@@ -1050,7 +1160,11 @@ pub struct App {
     background: Background,
     /// Imports still reading files, and the files they added so far.
     imports_running: usize,
-    imported: usize,
+    /// The items the running imports added so far, for the Undo of their
+    /// message.
+    imported: Vec<u64>,
+    /// The items the running restore added so far, for the same.
+    restored: Vec<u64>,
     /// The backup being written or restored, while it runs.
     backup_job: Option<BackupJob>,
     /// The window that asks for a backup's password, while it is open.
@@ -1154,6 +1268,8 @@ impl App {
             next_age_prune: None,
             search_retry: None,
             ocr_failed: HashSet::new(),
+            search_error: None,
+            read_state: ReadState::NotYet,
             query: String::new(),
             query_changed: None,
             query_seq: 0,
@@ -1187,6 +1303,7 @@ impl App {
             keyboard_focus: false,
             settings_typing: false,
             top_actions_w: 300.0,
+            filter_end_w: 120.0,
             preview: None,
             viewer: None,
             loader: {
@@ -1195,7 +1312,6 @@ impl App {
             },
             programs: programs::Programs::new(ctx.clone()),
             paste_program: (paste::NO_WINDOW, None),
-            reader_status: String::new(),
             window_state: cc.storage.and_then(|s| s.get_string(WINDOW_KEY)),
             start_size_checked: false,
             detail: None,
@@ -1216,6 +1332,7 @@ impl App {
             server_editor: None,
             server_drafts: HashMap::new(),
             pending_send: None,
+            use_test: None,
             list_view: (0.0, 0.0),
             popup_list_view: (0.0, 0.0),
             popup_at: None,
@@ -1251,10 +1368,12 @@ impl App {
             tag_focus: false,
             background: Background::spawn(ctx.clone()),
             imports_running: 0,
-            imported: 0,
+            imported: Vec::new(),
+            restored: Vec::new(),
             backup_job: None,
             backup_dialog: None,
             recording: None,
+            scroll_to_recording: false,
             record_problem: None,
             cfg,
         };
@@ -1332,6 +1451,16 @@ impl App {
                 update_rolled_back(toast, version);
             }
         }
+        // Remove in the version after next (D33, D113).
+        let moved_before = app.cfg.launcher_moved;
+        let launched = app.cfg.stop_launching();
+        if !moved_before {
+            app.save_config();
+        }
+        if !launched.is_empty() {
+            let toast = app.toast_with(String::new(), Duration::MAX);
+            launcher_gone(toast, &launched);
+        }
         #[cfg(windows)]
         photos::delete_old_copies();
         let win = app.win.clone();
@@ -1346,6 +1475,7 @@ impl App {
         self.query_vec = None;
         // A new choice starts fresh; the worker says if this one fails too.
         self.search_retry = None;
+        self.search_error = None;
         self.backend = if b == EmbedBackend::None {
             BackendState::Off
         } else {
@@ -2045,7 +2175,9 @@ impl App {
     }
 
     fn toast(&mut self, s: impl Into<String>) {
-        self.toast_for(s, Duration::from_millis(1400));
+        let text = s.into();
+        let how_long = message_time(&text);
+        self.toast_for(text, how_long);
     }
 
     fn toast_for(&mut self, s: impl Into<String>, how_long: Duration) {
@@ -2053,13 +2185,12 @@ impl App {
     }
 
     /// Adds a message in front of the others, to be given a button or a
-    /// second line. With three showing, the oldest goes, never the update's;
-    /// a delete it could undo stays in the undo history for Ctrl+Z.
+    /// second line. With three showing, the oldest that may go goes, never
+    /// the update's or a question; a delete it could undo stays in the undo
+    /// history for Ctrl+Z.
     fn toast_with(&mut self, s: impl Into<String>, how_long: Duration) -> &mut Toast {
-        if self.toasts.len() >= MAX_TOASTS {
-            if let Some(at) = self.toasts.iter().position(|t| t.update.is_none()) {
-                self.toasts.remove(at);
-            }
+        if let Some(at) = toast_to_push_out(&self.toasts) {
+            self.toasts.remove(at);
         }
         self.toast_seq += 1;
         self.toasts.push(Toast {
@@ -2074,6 +2205,7 @@ impl App {
             on_screen: false,
             drawn: false,
             id: self.toast_seq,
+            seen_at: Instant::now(),
             update: None,
             question: None,
         });
@@ -2091,6 +2223,15 @@ impl App {
             return;
         }
         let step = last.map_or(Duration::ZERO, |last| now - last);
+        // A note on the screen shows its message while the window doesn't.
+        let keep_secret_for = self
+            .toasts
+            .iter_mut()
+            .filter_map(|toast| forget_unseen_secret(toast, now, shown || toast.on_screen))
+            .min();
+        if let Some(wait) = keep_secret_for {
+            ctx.request_repaint_after(wait);
+        }
         // A long gap means no window drew meanwhile: that time doesn't count.
         if step < Duration::from_secs(1) {
             for toast in &mut self.toasts {
@@ -2193,6 +2334,8 @@ impl App {
             Command::AddTags(id, tags) => self.add_tags(id, &tags),
             Command::RemoveTag(id, tag) => self.remove_tag(id, &tag),
             Command::DeleteTag(tag) => self.delete_tag(&tag),
+            Command::PutTagBack(ids, tag) => self.put_tag_back(&ids, &tag),
+            Command::PutRuleBack(index, rule) => self.put_rule_back(index, rule),
             Command::Import(paths) => self.import(paths),
             Command::ImportBackup => self.ask_backup_file(),
             Command::ClearHistory => self.clear_history(),
@@ -2232,6 +2375,14 @@ impl App {
                 // Asked now; if it still fails, the waits start over.
                 self.worker.send(Job::Probe);
                 self.search_retry = Some(Retry::new(Instant::now()));
+            }
+            Command::TryReadingAgain => {
+                self.read_state = ReadState::NotYet;
+                self.worker.send(Job::SetTextReader(self.cfg.text_reader()));
+                for id in std::mem::take(&mut self.ocr_failed) {
+                    self.worker.send(Job::OcrAgain(id));
+                }
+                self.dirty = true;
             }
             Command::RestartExplorer => {
                 #[cfg(windows)]
@@ -2636,21 +2787,18 @@ impl App {
                 self.dirty = true;
                 let target = self.win.previous.load(Ordering::SeqCst);
                 let hint = self.copy_hint.take();
-                if how == Paste::No || !paste::exists(target) {
-                    // Named only where the message can be seen.
-                    let hint = hint.filter(|keys| {
-                        !self.cfg.minimize_after_copy
-                            && !keys.trim().is_empty()
-                            && self.taught.insert(keys.clone())
-                    });
+                if (how == Paste::No || !paste::exists(target)) && self.cfg.minimize_after_copy {
+                    // No message: it would wait for the window and show,
+                    // old, the next time it opens.
+                    self.win.hide();
+                } else if how == Paste::No || !paste::exists(target) {
+                    let hint = hint
+                        .filter(|keys| !keys.trim().is_empty() && self.taught.insert(keys.clone()));
                     match hint {
                         Some(keys) => {
                             self.toast_for(t!("toast-copied-key", keys = keys), KEY_HINT_FOR)
                         }
                         None => self.toast(t!("toast-copied")),
-                    }
-                    if self.cfg.minimize_after_copy {
-                        self.win.hide();
                     }
                 } else if paste::is_out_of_reach(target) {
                     // Windows doesn't let this app press keys there: the
@@ -2662,12 +2810,15 @@ impl App {
                         self.cfg.checklist.pasted = true;
                         self.save_config();
                     }
-                    std::thread::spawn(move || {
-                        if let Err(e) = paste::paste_into(target) {
-                            log::warn!("pasting failed, the item is copied: {e:#}");
-                        }
-                    });
+                    self.background.paste_into(target);
                 }
+            }
+            Done::PasteFailed => {
+                // On the screen while notes are on; otherwise in the window
+                // when it next shows (D56).
+                let on_screen = self.note_wanted();
+                let toast = self.toast_with(t!("toast-paste-failed"), Duration::from_secs(8));
+                toast.on_screen = on_screen;
             }
             Done::Copied { result: Err(e), .. } => {
                 self.set_error(log_error!("error-copying", error = e.to_string()))
@@ -2686,11 +2837,7 @@ impl App {
                         self.cfg.checklist.pasted = true;
                         self.save_config();
                     }
-                    std::thread::spawn(move || {
-                        if let Err(e) = paste::paste_into(target) {
-                            log::warn!("pasting failed, the items are copied: {e:#}");
-                        }
-                    });
+                    self.background.paste_into(target);
                 } else {
                     let text = if pictures > 0 {
                         t!(
@@ -2727,7 +2874,7 @@ impl App {
                             self.worker.send_backfill(job);
                         }
                     }
-                    self.imported += added.len();
+                    self.imported.extend(added.iter().map(|(id, _)| *id));
                     self.dirty = true;
                 }
                 Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
@@ -2735,11 +2882,12 @@ impl App {
             Done::ImportFinished => {
                 self.imports_running = self.imports_running.saturating_sub(1);
                 if self.imports_running == 0 {
-                    let n = std::mem::take(&mut self.imported);
-                    self.toast(t!("toast-imported", count = n));
+                    let ids = std::mem::take(&mut self.imported);
+                    self.say_added(t!("toast-imported", count = ids.len()), ids);
                 }
             }
             Done::BackupSaved(saved) => self.backup_saved(saved),
+            Done::BackupStopped => self.backup_stopped(),
             Done::BackupOpened => self.backup_opened(),
             Done::Restored(items) => self.add_restored(items),
             Done::RestoreFinished(finished) => self.restore_finished(finished),
@@ -2791,8 +2939,10 @@ impl App {
         while let Ok(e) = self.events.try_recv() {
             match e {
                 Event::Status(s) => self.status = s,
-                Event::ReaderStatus(s) => self.reader_status = s,
                 Event::Error(s) => self.set_error(s),
+                Event::SearchFailed(s) => self.search_error = Some(s),
+                Event::ReadFailed(s) => self.read_state = ReadState::Failed(s),
+                Event::ReadWorks => self.read_state = ReadState::Works,
                 Event::StudioElsewhere { from, studio } => self.offer_studio(from, studio),
                 Event::Queue(n) => {
                     self.queue_total = run_total(self.queue_total, self.queue, n);
@@ -2835,6 +2985,7 @@ impl App {
                     }
                     self.library.set_embeddings(stored);
                     self.status.clear();
+                    self.search_error = None;
                     self.backend = BackendState::Ready { key, images };
                     // Loaded on a retry: this already sends what is missing.
                     self.search_retry = None;
@@ -2852,6 +3003,7 @@ impl App {
                     }
                 }
                 Event::SearchServer { answering: true } => {
+                    self.search_error = None;
                     // Items that failed or waited meanwhile go again.
                     if self.search_retry.take().is_some() {
                         self.index_missing();
@@ -3143,15 +3295,44 @@ impl App {
         self.drop_stale_tag_filter();
     }
 
-    /// Removes a tag from every item that has it.
+    /// Removes a tag from every item that has it; Undo puts it back on them.
     fn delete_tag(&mut self, tag: &str) {
         let removed = self.library.delete_tag(tag);
         self.dirty = true;
         self.drop_stale_tag_filter();
         match removed {
-            Ok(n) => self.toast(t!("toast-tag-removed", tag = tag, count = n)),
+            Ok(ids) => {
+                let text = t!("toast-tag-removed", tag = tag, count = ids.len());
+                let toast = self.toast_with(text, DELETED_MESSAGE_FOR);
+                toast.icon = Some(icons::Icon::Tag);
+                let undo = Command::PutTagBack(ids, tag.to_string());
+                toast.action = Some((t!("toast-undo"), undo));
+            }
             Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
         }
+    }
+
+    /// Says that `ids` were just added (files, or a backup's items), with
+    /// an Undo that deletes them again, as a delete of its own that can be
+    /// undone in turn. Only the ids wait in the message.
+    fn say_added(&mut self, text: String, ids: Vec<u64>) {
+        let toast = self.toast_with(text, DELETED_MESSAGE_FOR);
+        toast.icon = Some(icons::Icon::Check);
+        if !ids.is_empty() {
+            toast.action = Some((t!("toast-undo"), Command::DeleteGroup(ids)));
+        }
+    }
+
+    /// Puts `tag` back on the items of `ids` that are still in the history:
+    /// Undo after removing it from every item.
+    fn put_tag_back(&mut self, ids: &[u64], tag: &str) {
+        for &id in ids {
+            if let Err(e) = self.library.add_tags(id, tag) {
+                self.set_error(log_error!("error-saving-item", error = e.to_string()));
+                break;
+            }
+        }
+        self.dirty = true;
     }
 
     fn drop_stale_tag_filter(&mut self) {
@@ -3393,6 +3574,10 @@ impl App {
     fn delete_group(&mut self, ids: &[u64]) {
         let row = self.results.iter().position(|h| ids.contains(&h.id));
         let removed = self.take_items(ids);
+        // All gone already, as after the Undo of files added.
+        if removed.is_empty() {
+            return;
+        }
         self.drop_stale_tag_filter();
         self.drop_stale_program_filter();
         self.drop_removed(ids);
@@ -3585,15 +3770,22 @@ impl App {
         self.detail.as_ref().unwrap()
     }
 
-    /// Deletes clipboard items; pinned, tagged and imported items stay.
+    /// Deletes clipboard items; pinned, tagged and imported items stay. One
+    /// Undo brings them all back while the undo history keeps them (D55).
     fn clear_history(&mut self) {
-        match self.library.clear() {
-            Ok(removed) => {
-                self.drop_removed(&removed);
-                self.toast(t!("toast-cleared", count = removed.len()));
-            }
-            Err(e) => self.set_error(log_error!("error-deleting", error = e.to_string())),
+        let ids = self.library.clearable();
+        if ids.is_empty() {
+            return;
         }
+        let removed = self.take_items(&ids);
+        self.drop_stale_tag_filter();
+        self.drop_stale_program_filter();
+        self.drop_removed(&ids);
+        self.clear_marks();
+        self.selected = self.results.first().map(|h| h.id);
+        let count = removed.len();
+        self.keep_for_undo(t!("toast-cleared", count = count), removed);
+        self.dirty = true;
     }
 }
 
@@ -3663,6 +3855,22 @@ fn write_clipboard(
         flags.ignore_next.store(false, Ordering::SeqCst);
     }
     result.map_err(|e| format!("{e:#}"))
+}
+
+/// The message for the llama.cpp servers in use that the app started
+/// itself before (D113): the commands that start them now, to copy. It
+/// stays until closed. Remove in the version after next (D33).
+fn launcher_gone(toast: &mut Toast, launched: &[(crate::config::Server, crate::llama::Role)]) {
+    let commands: Vec<String> = launched
+        .iter()
+        .map(|(server, role)| settings::llama_command(server, *role, None))
+        .collect();
+    let commands = commands.join("\n");
+    toast.text = t!("toast-launcher-gone");
+    toast.detail = Some(commands.clone());
+    toast.icon = Some(icons::Icon::Info);
+    toast.how_long = Duration::MAX;
+    toast.action = Some((t!("toast-copy-command"), Command::CopyText(commands)));
 }
 
 /// The message of the previous version, back in place of an update to
@@ -3994,5 +4202,87 @@ mod tests {
     fn an_unknown_window_never_counts_as_shown() {
         let frames = [(true, None), (true, None), (true, Some(true))];
         assert_eq!(outside_shows(&frames), [false, false, false]);
+    }
+
+    /// A message of `how_long`, as `toast_with` makes it.
+    fn message(id: u64, how_long: Duration) -> Toast {
+        Toast {
+            text: format!("message {id}"),
+            detail: None,
+            icon: None,
+            how_long,
+            shown_for: Duration::ZERO,
+            action: None,
+            keys: None,
+            secret: None,
+            on_screen: false,
+            drawn: false,
+            id,
+            seen_at: Instant::now(),
+            update: None,
+            question: None,
+        }
+    }
+
+    /// A held-back copy's text stays while a window shows its message, and
+    /// leaves memory after a minute that none did; the message stays.
+    #[test]
+    fn a_held_back_copy_leaves_memory_a_minute_after_it_was_last_seen() {
+        let start = Instant::now();
+        let mut toast = message(1, Duration::from_secs(8));
+        toast.seen_at = start;
+        toast.secret = Some("hunter2".into());
+        let later = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(
+            forget_unseen_secret(&mut toast, later(50), true),
+            Some(SECRET_UNSEEN_FOR)
+        );
+        assert_eq!(
+            forget_unseen_secret(&mut toast, later(100), false),
+            Some(Duration::from_secs(10)),
+            "seen 50 seconds ago"
+        );
+        assert_eq!(forget_unseen_secret(&mut toast, later(110), true), None);
+        assert!(toast.secret.is_none() && !toast.holds_secret());
+        assert_eq!(
+            forget_unseen_secret(&mut message(2, Duration::MAX), later(999), false),
+            None
+        );
+    }
+
+    /// One or two words show for a glance; a sentence as long as a message
+    /// that names a key.
+    #[test]
+    fn a_sentence_shows_longer_than_a_word_or_two() {
+        assert_eq!(message_time("Copied"), SHORT_MESSAGE_FOR);
+        assert_eq!(message_time("Deleted 3"), SHORT_MESSAGE_FOR);
+        assert_eq!(
+            message_time("Pictures can't be copied together"),
+            KEY_HINT_FOR
+        );
+    }
+
+    /// A full stack pushes out its oldest timed message, never the
+    /// update's, a question or one that stays until it is closed; when none
+    /// may go, nothing does.
+    #[test]
+    fn a_new_message_pushes_out_the_oldest_that_may_go() {
+        let timed = Duration::from_secs(2);
+        let mut update = message(1, Duration::MAX);
+        update.update = Some(view::UpdateParts::default());
+        let mut question = message(2, Duration::MAX);
+        question.question = Some(view::Question {
+            in_popup: false,
+            focus: false,
+        });
+        let stays = message(3, Duration::MAX);
+        let mut toasts = vec![update, question, stays];
+        assert_eq!(toast_to_push_out(&toasts), None);
+        toasts.push(message(4, timed));
+        assert_eq!(toast_to_push_out(&toasts), Some(3));
+        let not_full = vec![message(5, timed), message(6, timed)];
+        assert_eq!(toast_to_push_out(&not_full), None);
+        let full = vec![message(7, timed), message(8, timed), message(9, timed)];
+        assert_eq!(toast_to_push_out(&full), Some(0));
     }
 }
