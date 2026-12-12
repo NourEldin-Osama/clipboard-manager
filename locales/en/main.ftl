@@ -134,6 +134,7 @@ list-search-all-not-links = Search all items, not just links
 list-search-all-not-images = Search all items, not just images
 list-search-all-not-files = Search all items, not just files
 list-search-all-not-pinned = Search all items, not just pinned ones
+list-search-all-tags = Search all items, not just #{ $tag }
 list-show-all-programs = Show the copies from every program
 list-none-yet = Nothing here yet
 list-none-yet-text = No text yet

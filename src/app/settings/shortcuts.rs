@@ -78,6 +78,9 @@ impl App {
                     true,
                     &mut self.record_problem,
                 );
+                if self.recording == Some(id) && std::mem::take(&mut self.scroll_to_recording) {
+                    ui.scroll_to_cursor(Some(egui::Align::Center));
+                }
                 if invalid {
                     icons::chip(ui, Icon::Warning, &t!("settings-shortcut-not-usable"), RED);
                 } else if twice {

@@ -41,8 +41,14 @@ impl App {
                 },
             );
         });
+        // Change goes to the key's own row in Shortcuts, listening.
         if change {
             self.settings_page = SettingsPage::Shortcuts;
+            self.record_problem = None;
+            self.hotkeys = None;
+            self.hotkeys_paused = true;
+            self.recording = Some(ShortcutField::IgnoreNext);
+            self.scroll_to_recording = true;
         }
         self.rules_section(ui, d);
         self.where_data_goes(ui, d);
@@ -332,6 +338,9 @@ fn data_rows(ui: &mut Ui, rows: &[(String, (String, Color32))]) {
 const RULE_PROGRAM_WIDTH: f32 = 120.0;
 const RULE_PATTERN_WIDTH: f32 = 160.0;
 
+/// Between a rule field's name and the field, over the first rule.
+const RULE_LABEL_GAP: f32 = space::TINY;
+
 /// How wide the menu of "Add a rule" is.
 const RULE_MENU_WIDTH: f32 = 340.0;
 
@@ -342,9 +351,17 @@ const RULE_LIST_HEIGHT: f32 = 300.0;
 /// rule deleted in this frame, with its place in the list.
 fn rule_rows(ui: &mut Ui, d: &mut Config) -> Option<(usize, crate::rules::Rule)> {
     let mut remove = None;
+    let label_font = FontId::proportional(size::SMALL);
     for (index, rule) in d.rules.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
             card_row(ui, false, |ui| {
+                // The fields' names over the first row, as their hints go
+                // once something is typed.
+                let labelled = index == 0;
+                if labelled {
+                    let line = ui.fonts_mut(|f| f.row_height(&label_font));
+                    ui.add_space(line + RULE_LABEL_GAP);
+                }
                 row(ui, |ui| {
                     let program = ui.add(
                         Field::singleline(&mut rule.app)
@@ -358,6 +375,23 @@ fn rule_rows(ui: &mut Ui, d: &mut Config) -> Option<(usize, crate::rules::Rule)>
                             .desired_width(RULE_PATTERN_WIDTH),
                     );
                     set_name(&pattern, &t!("settings-rule-pattern"));
+                    if labelled {
+                        let weak = ui.visuals().weak_text_color();
+                        for (field, name) in [
+                            (&program, t!("settings-rule-program")),
+                            (&pattern, t!("settings-rule-pattern")),
+                        ] {
+                            let start = if i18n::rtl() {
+                                field.rect.right()
+                            } else {
+                                field.rect.left()
+                            };
+                            let above = Pos2::new(start, field.rect.top() - RULE_LABEL_GAP);
+                            let anchor = start_anchor(egui::Align::Max);
+                            let font = label_font.clone();
+                            paint_text(ui, ui.painter(), above, anchor, &name, font, weak);
+                        }
+                    }
                     tip(
                         toggle(ui, &mut rule.is_regex),
                         &t!("settings-rule-regex-help"),

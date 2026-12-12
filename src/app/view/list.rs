@@ -1559,12 +1559,26 @@ impl App {
                     self.filter = Filter::All;
                     self.dirty = true;
                 }
+                self.every_tag_link(ui);
                 self.every_program_link(ui);
             } else {
                 ui.label(txt(&none_yet(self.filter), size::BODY, Some(weak)));
+                self.every_tag_link(ui);
                 self.every_program_link(ui);
             }
         });
+    }
+
+    /// The link that leaves the tag filter, under an empty list.
+    fn every_tag_link(&mut self, ui: &mut Ui) {
+        let Some(tag) = self.tag_filter.clone() else {
+            return;
+        };
+        let text = t!("list-search-all-tags", tag = tag);
+        if ui.link(txt(&text, size::BODY, None)).clicked() {
+            self.tag_filter = None;
+            self.dirty = true;
+        }
     }
 
     /// The link that leaves the program filter, under an empty list.

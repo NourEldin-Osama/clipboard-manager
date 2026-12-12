@@ -148,6 +148,7 @@ list-search-all-not-links = ابحث في كل العناصر، لا في الر
 list-search-all-not-images = ابحث في كل العناصر، لا في الصور فقط
 list-search-all-not-files = ابحث في كل العناصر، لا في الملفات فقط
 list-search-all-not-pinned = ابحث في كل العناصر، لا في المثبتة فقط
+list-search-all-tags = ابحث في كل العناصر، لا في #{ $tag } فقط
 list-show-all-programs = اعرض النسخ من كل البرامج
 list-none-yet = لا شيء هنا بعد
 list-none-yet-text = لا يوجد نص بعد

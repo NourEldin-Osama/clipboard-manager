@@ -1103,6 +1103,9 @@ pub struct App {
     hide_took_effect: bool,
     /// The shortcut field listening for keys in Settings, and why the last try was refused.
     recording: Option<ShortcutField>,
+    /// The recording shortcut's row scrolls into view in the next frame:
+    /// Change, beside the key in Settings, Privacy, started it.
+    scroll_to_recording: bool,
     record_problem: Option<String>,
     update: UpdateState,
     update_rx: Option<Receiver<UpdateMsg>>,
@@ -1370,6 +1373,7 @@ impl App {
             backup_job: None,
             backup_dialog: None,
             recording: None,
+            scroll_to_recording: false,
             record_problem: None,
             cfg,
         };
