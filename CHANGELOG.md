@@ -4,6 +4,38 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## Unreleased
+
+- New installs no longer start at sign-in, and keep a tray icon. Saved
+  settings keep their own choices.
+- Clicking a suggested tag in Details adds it. Before, the click closed
+  the tag field and added the half-typed text instead.
+- With several items selected, a Paste button comes first when there is
+  a program to paste into.
+- When the app can't press Ctrl+V in the other program, a message says
+  "Copied. Press Ctrl+V to paste." Before, nothing said so.
+- The filters wrap onto a second row in a narrow window, and Sort by
+  stays in view.
+- The keys sheet (F1) and Settings, Shortcuts list the keys that select
+  several items, select every item and bring back what was just deleted.
+- A shortcut set to a built-in key, or two shortcuts on the same keys,
+  are marked. In the shortcut field only Backspace turns a shortcut off.
+- The search mode menu says when search by meaning is off, with a link
+  to set it up.
+- Saving a backup: Enter in the first password field goes to the second,
+  and cancelling the file window keeps the typed password.
+- Deleting a server that holds a model in use says what turns off; text
+  in images is then read by Windows again.
+- With the arrow keys you can now leave a button or filter that has the
+  keyboard, and Shift with the arrows selects several cards in the grid.
+- The "+N tags" menu has a search when it is long; the getting-started
+  checklist closes once the steps that aren't optional are done; long
+  file names in Details are cut so their folder still shows; the quick
+  popup shows the copy key when there is no program to paste into.
+- Smaller fixes: a bigger close button on messages, no "skipped" line
+  after a restore that skipped nothing, clearer texts, and better names
+  for screen readers.
+
 ## 0.12.5
 
 - Newer versions of the libraries the app is built on: egui for the
