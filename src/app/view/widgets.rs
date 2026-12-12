@@ -418,6 +418,28 @@ pub(super) fn hint(what: &str, keys: &str) -> String {
     }
 }
 
+/// The quick button on a hovered row or card: Paste, as Enter does, when
+/// the window opened over a program to paste into (`target`); else Copy.
+/// Its icon, its hover text with the keys, and how it puts the item back.
+pub(super) fn quick_copy_way(
+    keys: &crate::config::Keys,
+    target: paste::Window,
+) -> (Icon, String, Paste) {
+    if paste::exists(target) {
+        (
+            Icon::Clipboard,
+            hint(&t!("item-paste"), &keys.paste),
+            Paste::Yes,
+        )
+    } else {
+        (
+            Icon::Copy,
+            hint(&t!("item-copy"), &keys.copy_only),
+            Paste::No,
+        )
+    }
+}
+
 /// What sits before a menu button's text: a program's own icon, or one of
 /// the app's.
 pub(super) enum Lead<'a> {

@@ -1055,6 +1055,7 @@ impl App {
         };
         // The hover buttons' tips name their keys.
         let keys = self.cfg.keys.clone();
+        let quick_way = quick_copy_way(&keys, self.win.previous.load(Ordering::SeqCst));
         // While an item's menu is open, the cards under it stay calm.
         let menu_open = self.item_menu.as_ref().is_some_and(|m| !m.in_popup);
         let frame = ui.ctx().cumulative_pass_nr();
@@ -1186,9 +1187,9 @@ impl App {
                         ),
                         (
                             at(rect.right() - 8.0 - 2.0 * size - 4.0),
-                            Icon::Copy,
-                            hint(&t!("item-copy"), &keys.copy_only),
-                            Command::Copy(it.id, Paste::No),
+                            quick_way.0,
+                            quick_way.1.clone(),
+                            Command::Copy(it.id, quick_way.2),
                         ),
                         (
                             at(rect.right() - 8.0 - size),

@@ -1250,6 +1250,9 @@ impl App {
         };
         // The hover buttons' tips name their keys.
         let keys = self.cfg.keys.clone();
+        // The hover button pastes, as Enter does, when there is a program
+        // to paste into; else it copies.
+        let quick_way = quick_copy_way(&keys, self.win.previous.load(Ordering::SeqCst));
         // While an item's menu is open, the rows under it stay calm.
         let menu_open = self
             .item_menu
@@ -1409,9 +1412,9 @@ impl App {
                                 ),
                                 (pin.0, pin.1, Command::Pin(it.id)),
                                 (
-                                    Icon::Copy,
-                                    hint(&t!("item-copy"), &keys.copy_only),
-                                    Command::Copy(it.id, Paste::No),
+                                    quick_way.0,
+                                    quick_way.1.clone(),
+                                    Command::Copy(it.id, quick_way.2),
                                 ),
                             ];
                             if can_open {
