@@ -94,7 +94,7 @@ search-mode-smart-help = Exact words and similar meanings together (recommended)
 search-mode-meaning-help = Only by meaning: "trip" finds "flight to Jeddah"
 search-mode-words-help = Only items containing the words you type
 top-sort-by = Sort by
-top-sort-by-heading = SORT BY
+top-sort-by-heading = Sort by
 top-results =
     { $count ->
         [one] 1 result
@@ -350,7 +350,7 @@ details-reading-text = reading text…
 details-read-failed = couldn't read the text
 details-read-again = Try again
 details-image-missing = The image file is missing.
-details-text-in-image = TEXT IN IMAGE
+details-text-in-image = Text in image
 details-copy-text = Copy text
 details-select-an-item = Select an item to see it here
 details-key-move = move
@@ -552,7 +552,7 @@ settings-rule-regex = Regular expression
 settings-rule-regex-help = Off: * stands for any text and ? for one character, and the pattern must match the whole copy, so *word* finds a word anywhere. On: a regular expression, found anywhere in the copy.
 settings-rule-delete = Delete this rule
 settings-rule-add = Add a rule
-settings-rule-programs-title = PROGRAMS IN YOUR HISTORY
+settings-rule-programs-title = Programs in your history
 settings-rule-add-other = A text pattern, or another program
 settings-rule-search = Search the programs
 settings-rule-none-match = No programs match

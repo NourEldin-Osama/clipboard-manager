@@ -212,7 +212,7 @@ pub(super) fn paint_header(ui: &Ui, rect: Rect, label: Group, count: usize) {
     } else {
         rect.left() + ROW_PADDING
     };
-    let title = section_title(&label.text().to_uppercase(), weak).into_galley(
+    let title = section_title(&label.text(), weak).into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
         f32::INFINITY,

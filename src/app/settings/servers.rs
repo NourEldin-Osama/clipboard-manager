@@ -562,7 +562,7 @@ fn server_heading(ui: &mut Ui, width: f32, server: &Server) {
         p,
         flip(rect, at).min,
         start_anchor(egui::Align::Center),
-        &server.label().to_uppercase(),
+        server.label(),
         FontId::proportional(size::SMALL),
         weak,
     );

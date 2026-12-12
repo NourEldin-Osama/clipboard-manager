@@ -21,6 +21,8 @@ the notes here before a push that makes a release.
 - When another program holds the clipboard, the message says so in the
   app's language. Before, part of it was in English.
 - A row and Details count several copied files the same way: "3 files".
+- Small headings, such as Today in the list and Sort by in its menu, are
+  no longer in capital letters.
 
 ## 0.13.0
 

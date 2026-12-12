@@ -154,24 +154,11 @@ pub(crate) fn title_lbl(ui: &mut Ui, text: &str, size: f32, color: Color32) -> e
     ui.label(title_txt(text, size, Some(color)))
 }
 
-/// A small section title in SemiBold. Latin letters get a little space
-/// between them; Arabic letters join, so they get none.
+/// A small section title in SemiBold, written as a sentence starts: no
+/// capital letters throughout and no space between the letters, so it
+/// looks the same in English as in Arabic, which has neither.
 pub(crate) fn section_title(text: &str, color: Color32) -> egui::WidgetText {
-    if bidi::has_rtl(text) {
-        return title_txt(text, size::SMALL, Some(color));
-    }
-    let mut job = LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        TextFormat {
-            font_id: semibold(size::SMALL),
-            color,
-            extra_letter_spacing: 0.6,
-            ..Default::default()
-        },
-    );
-    job.into()
+    title_txt(text, size::SMALL, Some(color))
 }
 
 /// One line of `text` in reading order, cut with "…" to fit `width`; hovering
