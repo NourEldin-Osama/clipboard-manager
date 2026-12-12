@@ -229,23 +229,12 @@ impl App {
     /// of the first row, in the room they took in the last frame.
     pub(super) fn filter_chips(&mut self, ui: &mut Ui) {
         let whole = ui.available_rect_before_wrap();
-        let chips_width = (whole.width() - self.filter_end_w - space::MEDIUM).max(0.0);
-        let chips_room = flip(
-            whole,
-            Rect::from_min_size(whole.min, Vec2::new(chips_width, whole.height())),
-        );
-        let chips_layout = row_layout().with_main_wrap(true);
-        let mut chips = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(chips_room)
-                .layout(chips_layout),
-        );
-        chips.spacing_mut().item_spacing = Vec2::splat(FILTER_GAP);
-        self.chips(&mut chips);
         // As tall as the chips' first row, so Sort by sits on its line.
         let text_height = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size::CONTROL)));
         let first_row = icons::pill_height(text_height).max(ui.spacing().interact_size.y);
-        let end_room = Rect::from_min_size(whole.min, Vec2::new(whole.width(), first_row));
+        let (chips_room, end_room) = filter_rooms(whole, self.filter_end_w, first_row);
+        let mut chips = filter_chips_ui(ui, chips_room);
+        self.chips(&mut chips);
         let mut end = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(end_room)
@@ -648,6 +637,33 @@ const TAG_LIST_HEIGHT: f32 = 320.0;
 /// Between two filter chips, and between their rows when they wrap.
 const FILTER_GAP: f32 = 4.0;
 
+/// Where the filter chips and Sort by go in `whole`, the room left under
+/// the search field, with Sort by and the count `end_width` wide: the chips
+/// from the reading start, Sort by at the far end of their first row.
+/// Both are one row (`first_row`) tall: the chips wrap onto more rows below
+/// it. A taller room would centre the chips' first row in it, and the top
+/// panel, which takes the height of what it holds, would keep that height.
+fn filter_rooms(whole: Rect, end_width: f32, first_row: f32) -> (Rect, Rect) {
+    let chips_width = (whole.width() - end_width - space::MEDIUM).max(0.0);
+    let chips_room = flip(
+        whole,
+        Rect::from_min_size(whole.min, Vec2::new(chips_width, first_row)),
+    );
+    let end_room = Rect::from_min_size(whole.min, Vec2::new(whole.width(), first_row));
+    (chips_room, end_room)
+}
+
+/// The wrapping row the filter chips go in, in `room` from `filter_rooms`.
+fn filter_chips_ui(ui: &mut Ui, room: Rect) -> Ui {
+    let mut chips = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(room)
+            .layout(row_layout().with_main_wrap(true)),
+    );
+    chips.spacing_mut().item_spacing = Vec2::splat(FILTER_GAP);
+    chips
+}
+
 /// How tall the search field is, the room inside its end, before its
 /// buttons, and how thick its edge is while it is in use.
 const SEARCH_HEIGHT: f32 = 40.0;
@@ -979,6 +995,83 @@ mod tests {
     fn the_search_buttons_fit_in_arabic() {
         if crate::i18n::arabic_run() {
             check_search_buttons_fit();
+        }
+    }
+
+    /// One frame of a top panel holding filter chips `width` wide, or a
+    /// block `stale` tall in its place: where the panel ends and the chips
+    /// are.
+    fn chips_frame(ctx: &egui::Context, width: f32, stale: Option<f32>) -> (Rect, Vec<Rect>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 800.0))),
+            ..Default::default()
+        };
+        let mut panel = Rect::NOTHING;
+        let mut chips = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| {
+            panel = egui::Panel::top("top")
+                .show(ui, |ui| {
+                    if let Some(height) = stale {
+                        ui.allocate_exact_size(Vec2::new(10.0, height), Sense::hover());
+                        return;
+                    }
+                    let whole = ui.available_rect_before_wrap();
+                    let (room, _) = filter_rooms(whole, 120.0, 28.0);
+                    let mut row = filter_chips_ui(ui, room);
+                    for _ in 0..12 {
+                        let (chip, _) =
+                            row.allocate_exact_size(Vec2::new(80.0, 28.0), Sense::hover());
+                        chips.push(chip);
+                    }
+                    ui.advance_cursor_after_rect(row.min_rect());
+                })
+                .response
+                .rect;
+        });
+        output.textures_delta.clear();
+        (panel, chips)
+    }
+
+    /// The chips start at the top of the room under the search field and
+    /// wrap below it, even when the top panel remembers a much taller
+    /// height, as an old app.ron can; the panel then shrinks to the chips.
+    fn check_chips_stay_at_the_top() {
+        let ctx = egui::Context::default();
+        // The height an earlier start left in egui's memory.
+        chips_frame(&ctx, 1600.0, Some(700.0));
+        for width in [500.0, 1600.0] {
+            let mut last = (Rect::NOTHING, Vec::new());
+            for _ in 0..3 {
+                last = chips_frame(&ctx, width, None);
+            }
+            let (panel, chips) = last;
+            let top = chips.iter().map(|c| c.top()).fold(f32::INFINITY, f32::min);
+            let bottom = chips.iter().map(|c| c.bottom()).fold(0.0, f32::max);
+            let at = format!("rtl {}, {width} wide: {panel:?}, {chips:?}", i18n::rtl());
+            assert!(top - panel.top() < 20.0, "{at}");
+            assert!(panel.bottom() - bottom < 20.0, "{at}");
+            let rows = if width < 1000.0 { 3 } else { 1 };
+            let tops: std::collections::BTreeSet<i32> =
+                chips.iter().map(|c| c.top() as i32).collect();
+            assert!(tops.len() >= rows, "{at}");
+        }
+    }
+
+    #[test]
+    fn the_filter_chips_stay_at_the_top_of_a_tall_remembered_panel() {
+        check_chips_stay_at_the_top();
+    }
+
+    #[test]
+    fn the_filter_chips_stay_at_the_top_right_to_left() {
+        crate::i18n::passes_in_arabic(module_path!(), "the_filter_chips_stay_at_the_top_in_arabic");
+    }
+
+    #[test]
+    #[ignore = "run in a process of its own by the_filter_chips_stay_at_the_top_right_to_left"]
+    fn the_filter_chips_stay_at_the_top_in_arabic() {
+        if crate::i18n::arabic_run() {
+            check_chips_stay_at_the_top();
         }
     }
 
