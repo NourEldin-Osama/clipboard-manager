@@ -394,41 +394,42 @@ impl App {
                 if enter_in(ui, &field) {
                     toggled = shown.first().map(|p| p.key.clone());
                 }
-                if words.is_empty()
-                    && check_row(
-                        ui,
-                        &t!("filter-programs-all"),
-                        self.list.program_filter.is_empty(),
-                    )
-                    .clicked()
-                {
-                    every = true;
-                }
                 if shown.is_empty() {
                     let none = t!("filter-programs-none-match");
                     nothing_matches(ui, PROGRAM_MENU_WIDTH, &none);
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(PROGRAM_LIST_HEIGHT)
-                    .show(ui, |ui| {
-                        for p in shown {
-                            let picked = self.list.program_filter.contains(&p.key);
-                            let row = ui
-                                .scope(|ui| {
-                                    // A program choosing would show
-                                    // nothing of is dimmed, as the chips are.
-                                    if p.count == 0 && !picked {
-                                        ui.multiply_opacity(0.45);
-                                    }
-                                    let count = p.count.to_string();
-                                    program_row(ui, &p.name, p.icon.as_ref(), &count, Some(picked))
-                                })
-                                .inner;
-                            if row.clicked() {
-                                toggled = Some(p.key.clone());
-                            }
+                // The list keeps its height while the search narrows it, so
+                // the menu stays on its side of the button (D94).
+                let list_id = button.id.with("list");
+                steady_list(ui, list_id, opened, PROGRAM_LIST_HEIGHT, |ui| {
+                    if words.is_empty()
+                        && check_row(
+                            ui,
+                            &t!("filter-programs-all"),
+                            self.list.program_filter.is_empty(),
+                        )
+                        .clicked()
+                    {
+                        every = true;
+                    }
+                    for p in shown {
+                        let picked = self.list.program_filter.contains(&p.key);
+                        let row = ui
+                            .scope(|ui| {
+                                // A program choosing would show
+                                // nothing of is dimmed, as the chips are.
+                                if p.count == 0 && !picked {
+                                    ui.multiply_opacity(0.45);
+                                }
+                                let count = p.count.to_string();
+                                program_row(ui, &p.name, p.icon.as_ref(), &count, Some(picked))
+                            })
+                            .inner;
+                        if row.clicked() {
+                            toggled = Some(p.key.clone());
                         }
-                    });
+                    }
+                });
             });
         if every {
             self.list.program_filter.clear();
