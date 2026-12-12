@@ -55,10 +55,20 @@ impl App {
                 |c| &mut c.ignore_next_hotkey,
             ),
         ];
+        let current: Vec<(ShortcutField, String)> = globals
+            .iter()
+            .map(|(id, _, _, field)| (*id, field(&mut d.clone()).clone()))
+            .collect();
         for (id, label, line, field) in globals {
             let default = field(&mut def.clone()).clone();
             let value = field(d);
             let invalid = !value.trim().is_empty() && HotKey::from_str(value.trim()).is_err();
+            // Two of these on the same keys: the second can't be registered,
+            // which is not another app's doing.
+            let twice = !value.trim().is_empty()
+                && current
+                    .iter()
+                    .any(|(other, keys)| *other != id && same_global_keys(keys, value));
             let mut result = shortcut::Recorded::Nothing;
             let reset = setting(ui, &label, &line, "", *value != default, |ui| {
                 result = shortcut::recorder(
@@ -70,6 +80,8 @@ impl App {
                 );
                 if invalid {
                     icons::chip(ui, Icon::Warning, &t!("settings-shortcut-not-usable"), RED);
+                } else if twice {
+                    chip(ui, t!("settings-shortcut-used-twice"), AMBER);
                 } else if self.hotkey_conflicts.iter().any(|k| k == value.trim()) {
                     chip(ui, t!("settings-shortcut-taken"), RED);
                 }
@@ -207,7 +219,8 @@ impl App {
             let clash = !value.is_empty()
                 && current
                     .iter()
-                    .any(|(other, v)| *other != id && v.eq_ignore_ascii_case(value));
+                    .any(|(other, v)| *other != id && same_keys(v, value));
+            let built_in = !value.is_empty() && is_built_in(value);
             let mut result = shortcut::Recorded::Nothing;
             let reset = setting(ui, &label, &line, &details, *value != default, |ui| {
                 result = shortcut::recorder(
@@ -217,7 +230,9 @@ impl App {
                     false,
                     &mut self.record_problem,
                 );
-                if clash {
+                if built_in {
+                    chip(ui, t!("settings-shortcut-built-in-clash"), AMBER);
+                } else if clash {
                     chip(ui, t!("settings-shortcut-used-twice"), AMBER);
                 }
             });
@@ -232,20 +247,101 @@ impl App {
                 shortcut::Recorded::Nothing => {}
             }
         }
-        let quick = t!("quick-paste-keys");
-        for (label, keys) in [
-            (t!("settings-shortcut-move"), "Up+Down"),
-            (t!("settings-shortcut-move-grid"), "Left+Right"),
-            (t!("settings-shortcut-quick-paste"), quick.as_str()),
-            (t!("settings-shortcut-menu"), "Shift+F10"),
-            (t!("settings-shortcut-full-screen"), "F11"),
-            (t!("settings-shortcut-keys"), "F1"),
-            (t!("settings-shortcut-escape"), "Escape"),
-        ] {
+        let built_in = [
+            (t!("settings-shortcut-move"), "Up+Down".to_string()),
+            (t!("settings-shortcut-move-grid"), "Left+Right".to_string()),
+            (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
+            (t!("settings-shortcut-undo-delete"), "Ctrl+Z".to_string()),
+        ]
+        .into_iter()
+        .chain(crate::app::view::select_rows())
+        .chain([
+            (t!("settings-shortcut-menu"), "Shift+F10".to_string()),
+            (t!("settings-shortcut-full-screen"), "F11".to_string()),
+            (t!("settings-shortcut-keys"), "F1".to_string()),
+            (t!("settings-shortcut-escape"), "Escape".to_string()),
+        ]);
+        for (label, keys) in built_in {
             plain_setting(ui, &label, &t!("settings-shortcut-built-in"), "", |ui| {
-                shortcut::fixed(ui, keys)
+                shortcut::fixed(ui, &keys)
             });
         }
         note(ui, &t!("settings-shortcuts-note"));
+    }
+}
+
+/// Whether two of the window's shortcuts are the same keys, however they
+/// are written ("shift+ctrl+p" is "Ctrl+Shift+P").
+fn same_keys(a: &str, b: &str) -> bool {
+    match (shortcut::parse(a), shortcut::parse(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.trim().eq_ignore_ascii_case(b.trim()),
+    }
+}
+
+/// `same_keys` for the shortcuts that work in every program.
+fn same_global_keys(a: &str, b: &str) -> bool {
+    match (HotKey::from_str(a.trim()), HotKey::from_str(b.trim())) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.trim().eq_ignore_ascii_case(b.trim()),
+    }
+}
+
+/// The keys built into the window, which can't be changed: a shortcut on
+/// one of them would never work.
+const BUILT_IN_KEYS: [&str; 14] = [
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Shift+Up",
+    "Shift+Down",
+    "Shift+Left",
+    "Shift+Right",
+    "Ctrl+A",
+    "Ctrl+Z",
+    "Shift+F10",
+    "F11",
+    "F1",
+    "Escape",
+];
+
+/// Whether `keys` are one of the window's built-in keys, Ctrl+1 to 9
+/// included.
+fn is_built_in(keys: &str) -> bool {
+    let digits = (1..=9).map(|digit| format!("Ctrl+{digit}"));
+    BUILT_IN_KEYS
+        .iter()
+        .map(|keys| keys.to_string())
+        .chain(digits)
+        .any(|built_in| same_keys(&built_in, keys))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shortcut_on_a_built_in_key_is_found() {
+        for keys in ["Ctrl+A", "ctrl+z", "F1", "Escape", "Ctrl+5", "Shift+Up"] {
+            assert!(is_built_in(keys), "{keys}");
+        }
+        for keys in [
+            "Ctrl+P",
+            "Shift+Delete",
+            "Alt+Enter",
+            "Enter",
+            "Ctrl+Shift+A",
+        ] {
+            assert!(!is_built_in(keys), "{keys}");
+        }
+    }
+
+    #[test]
+    fn the_same_keys_written_two_ways_are_the_same() {
+        assert!(same_keys("Shift+Ctrl+P", "Ctrl+Shift+P"));
+        assert!(!same_keys("Ctrl+P", "Ctrl+Shift+P"));
+        assert!(same_global_keys("Alt+Shift+V", "shift+alt+v"));
+        assert!(!same_global_keys("Alt+V", "Alt+Shift+V"));
     }
 }

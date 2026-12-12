@@ -29,7 +29,10 @@ impl App {
             list.push((t!("settings-shortcut-details"), k.details.clone()));
         }
         list.push((t!("settings-shortcut-delete"), k.delete.clone()));
+        list.push((t!("settings-shortcut-undo-delete"), "Ctrl+Z".into()));
+        // The popup keeps one item selected at a time.
         if !in_popup {
+            list.extend(select_rows());
             list.push((t!("settings-shortcut-view"), k.view.clone()));
         }
         list.push((t!("settings-shortcut-menu"), "Shift+F10".into()));
@@ -70,6 +73,26 @@ impl App {
             self.keys_sheet = None;
         }
     }
+}
+
+/// The keys that select several items, for the sheet and Settings.
+pub(crate) fn select_rows() -> [KeyRow; 4] {
+    let click = t!("keys-click");
+    [
+        (
+            t!("settings-shortcut-select-one-more"),
+            format!("Ctrl+{click}"),
+        ),
+        (
+            t!("settings-shortcut-select-in-a-row"),
+            format!("Shift+{click}"),
+        ),
+        (
+            t!("settings-shortcut-select-in-a-row"),
+            "Shift+Up+Down".into(),
+        ),
+        (t!("settings-shortcut-select-all"), "Ctrl+A".into()),
+    ]
 }
 
 /// The sheet of the keys in `groups` over the window; whether it was

@@ -160,15 +160,8 @@ impl App {
     /// the numbers and F1 for the rest, so it stays one line; keys turned
     /// off in Settings are left out.
     fn key_hints(&self, ui: &mut Ui) {
-        let k = &self.cfg.keys;
-        let hints: Vec<(String, String)> = [
-            (k.paste.clone(), t!("popup-key-paste")),
-            (t!("quick-paste-keys"), t!("popup-key-quick")),
-            ("F1".to_string(), t!("popup-key-all")),
-        ]
-        .into_iter()
-        .filter(|(keys, _)| !keys.trim().is_empty())
-        .collect();
+        let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
+        let hints = popup_hints(&self.cfg.keys, can_paste);
         // While searching, how many results there are, as the window says
         // beside its filters.
         if !self.query.trim().is_empty() {
@@ -363,9 +356,49 @@ fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
     Some((corner.to_vec2() / (scale * zoom)).to_pos2())
 }
 
+/// The popup's key hints: paste when there is a program to paste into,
+/// else copy, as the status bar does; then the numbers and F1. Keys turned
+/// off in Settings are left out.
+fn popup_hints(keys: &crate::config::Keys, can_paste: bool) -> Vec<(String, String)> {
+    let first = if can_paste {
+        (keys.paste.clone(), t!("popup-key-paste"))
+    } else {
+        (keys.copy_only.clone(), t!("popup-key-copy"))
+    };
+    [
+        first,
+        (t!("quick-paste-keys"), t!("popup-key-quick")),
+        ("F1".to_string(), t!("popup-key-all")),
+    ]
+    .into_iter()
+    .filter(|(keys, _)| !keys.trim().is_empty())
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a program to paste into the first hint is paste, else copy; a
+    /// key turned off goes with its word.
+    #[test]
+    fn the_first_hint_is_paste_only_with_a_program_to_paste_into() {
+        let keys = crate::config::Keys::default();
+        let first = |keys: &crate::config::Keys, can_paste| popup_hints(keys, can_paste)[0].clone();
+        assert_eq!(
+            first(&keys, true),
+            (keys.paste.clone(), t!("popup-key-paste"))
+        );
+        assert_eq!(
+            first(&keys, false),
+            (keys.copy_only.clone(), t!("popup-key-copy"))
+        );
+        let no_copy = crate::config::Keys {
+            copy_only: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(first(&no_copy, false).1, t!("popup-key-quick"));
+    }
 
     #[test]
     fn hints_spread_with_equal_gaps_and_shrink_them_before_wrapping() {

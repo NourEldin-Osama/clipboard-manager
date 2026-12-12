@@ -433,13 +433,16 @@ impl App {
         }
         // Typing in a field other than search (a tag, say) isn't a command.
         // The tag field counts even before egui has moved focus to it.
-        let typing = self.tag_input.is_some()
-            || self.group_tag.is_some()
-            || ctx
-                .memory(|m| m.focused())
-                .is_some_and(|id| id != search_id());
+        let focused = ctx.memory(|m| m.focused()).filter(|&id| id != search_id());
+        let typing = self.tag_input.is_some() || self.group_tag.is_some() || focused.is_some();
+        // A button or chip that has the keyboard takes Enter and Space, but
+        // not the arrows: they move through the items, and the keyboard goes
+        // back to the search field.
+        let on_button = self.tag_input.is_none()
+            && self.group_tag.is_none()
+            && focused.is_some_and(|id| TextEditState::load(ctx, id).is_none());
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
-        let (down, up, left, right) = if typing {
+        let (down, up, left, right) = if typing && !on_button {
             (false, false, false, false)
         } else {
             ctx.input(|i| {
@@ -451,6 +454,9 @@ impl App {
                 )
             })
         };
+        if on_button && (down || up || left || right) {
+            ctx.memory_mut(|m| m.request_focus(search_id()));
+        }
         let k = self.cfg.keys.clone();
         let [paste, paste_plain, copy_only, del, pin, tag, view, details] = if typing {
             [false; 8]
@@ -527,48 +533,39 @@ impl App {
         // Cards as tall as their content stack in columns: ↑ ↓ move within
         // one, ← → to the nearest card in the next one (D69).
         let stacked = grid && !self.grid_places.is_empty();
+        // With Shift, the arrows take the items passed over into the ones
+        // selected together; without, one item is selected again.
+        let shift = !in_popup && ctx.input(|i| i.modifiers.shift);
         if stacked {
             for (pressed, down) in [(down, true), (up, false)] {
                 if pressed {
-                    self.clear_marks();
-                    self.step_in_column(down);
-                    self.anchor = self.selected;
+                    self.step_or_extend(shift, |app| app.step_in_column(down));
                 }
             }
         }
-        // With Shift, Up and Down take the items passed over into the ones
-        // selected together; without, one item is selected again.
-        let shift = !in_popup && ctx.input(|i| i.modifiers.shift);
         for (pressed, delta) in [(down, step), (up, -step)] {
             if !pressed || stacked {
                 continue;
             }
-            let from = self.anchor.or(self.selected);
-            if !shift {
-                self.clear_marks();
-            }
-            self.move_selection(delta);
-            match (shift, self.selected) {
-                (true, Some(to)) => {
-                    self.anchor = from;
-                    self.mark_range(to);
-                }
-                _ => self.anchor = self.selected,
-            }
+            self.step_or_extend(shift, |app| app.move_selection(delta));
         }
         if grid && self.query.is_empty() {
             // Cards fill from the reading start, so in Arabic the next card is
             // to the left.
             let forward = if i18n::rtl() { -1 } else { 1 };
-            if right || left {
-                self.clear_marks();
-            }
-            match (stacked, right, left) {
-                (true, true, _) => self.step_across(forward),
-                (true, _, true) => self.step_across(-forward),
-                (false, true, _) => self.move_selection(forward),
-                (false, _, true) => self.move_selection(-forward),
-                _ => {}
+            let across = match (right, left) {
+                (true, _) => Some(forward),
+                (_, true) => Some(-forward),
+                _ => None,
+            };
+            if let Some(across) = across {
+                self.step_or_extend(shift, |app| {
+                    if stacked {
+                        app.step_across(across);
+                    } else {
+                        app.move_selection(across);
+                    }
+                });
             }
         }
         if let Some(id) = quick.and_then(|n| self.results.get(n)).map(|hit| hit.id) {
@@ -629,6 +626,24 @@ impl App {
                 self.query_vec = None;
                 self.dirty = true;
             }
+        }
+    }
+
+    /// Moves the selection with `step`. With `shift`, the items from where
+    /// the selection started to where it lands are selected together;
+    /// without, one item is selected again.
+    fn step_or_extend(&mut self, shift: bool, step: impl FnOnce(&mut Self)) {
+        let from = self.anchor.or(self.selected);
+        if !shift {
+            self.clear_marks();
+        }
+        step(self);
+        match (shift, self.selected) {
+            (true, Some(to)) => {
+                self.anchor = from;
+                self.mark_range(to);
+            }
+            _ => self.anchor = self.selected,
         }
     }
 }

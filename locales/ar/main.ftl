@@ -128,12 +128,16 @@ list-empty-title = سيظهر سجل الحافظة هنا
 list-empty-help =
     انسخ أي شيء، أو أفلت الملفات هنا.
     اضغط { $key } في أي مكان لتختار نسخة وتلصقها.
+list-empty-help-no-key =
+    انسخ أي شيء، أو أفلت الملفات هنا.
+    افتح هذه النافذة فوق برنامج آخر لتختار نسخة وتلصقها.
 list-no-matches = لا نتائج لـ «{ $query }»
 list-meaning-finds-more = البحث بالمعنى يجد الكلمات المرتبطة أيضًا.
 list-set-up-meaning = فعّل البحث بالمعنى
 popup-open-window = فتح النافذة الكاملة
 popup-close = إغلاق
 popup-key-paste = لصق
+popup-key-copy = نسخ
 popup-key-quick = لصق سريع
 popup-key-all = كل الاختصارات
 quick-paste-keys = Ctrl+1 حتى 9
@@ -311,6 +315,7 @@ group-selected =
     }
 group-pin = تثبيت
 group-unpin = إلغاء التثبيت
+group-paste = لصق معًا
 group-tag = إضافة وسم
 group-copy = نسخ معًا
 group-delete = حذف
@@ -864,9 +869,15 @@ settings-shortcut-tag = إضافة وسم
 settings-shortcut-view = التبديل بين الشبكة والقائمة والتفاصيل
 settings-shortcut-details = فتح التفاصيل
 settings-shortcut-used-twice = مستخدم مرتين
+settings-shortcut-built-in-clash = مفتاح مدمج
 settings-shortcut-move = التنقل في القائمة
 settings-shortcut-move-grid = التنقل بين البطاقات في الشبكة
 settings-shortcut-quick-paste = لصق أحد العناصر التسعة الأولى
+settings-shortcut-undo-delete = استعادة ما حُذف للتو
+settings-shortcut-select-one-more = تحديد عنصر آخر، أو إلغاء تحديده
+settings-shortcut-select-in-a-row = تحديد العناصر المتتالية
+settings-shortcut-select-all = تحديد كل العناصر الظاهرة
+keys-click = نقرة
 settings-shortcut-menu = فتح قائمة العنصر المحدد
 settings-shortcut-full-screen = عرض الصورة المحددة بملء الشاشة
 settings-shortcut-keys = عرض كل المفاتيح

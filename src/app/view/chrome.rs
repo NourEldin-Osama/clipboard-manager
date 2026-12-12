@@ -292,6 +292,13 @@ impl App {
                 tip(icons::pill(ui, icon, job, color, false), &hint(text, keys)).clicked()
             };
             let plain = v.text_color();
+            // Paste first, as Enter does, when there is a program to paste
+            // into.
+            if paste::exists(self.win.previous.load(Ordering::SeqCst))
+                && button(ui, Icon::Clipboard, &t!("group-paste"), &k.paste, plain)
+            {
+                command = Some(Command::CopyTogether(group.to_vec(), Paste::Yes));
+            }
             let pin = if all_pinned {
                 t!("group-unpin")
             } else {

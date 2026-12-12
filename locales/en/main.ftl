@@ -114,12 +114,16 @@ list-empty-title = Your clipboard history will appear here
 list-empty-help =
     Copy anything, or drop files here.
     Press { $key } anywhere to pick a copy and paste it.
+list-empty-help-no-key =
+    Copy anything, or drop files here.
+    Open this window over another program to pick a copy and paste it.
 list-no-matches = No matches for “{ $query }”
 list-meaning-finds-more = Searching by meaning finds related words too.
-list-set-up-meaning = Set up meaning search
+list-set-up-meaning = Set up search by meaning
 popup-open-window = Open the full window
 popup-close = Close
 popup-key-paste = paste
+popup-key-copy = copy
 popup-key-quick = quick paste
 popup-key-all = all shortcuts
 quick-paste-keys = Ctrl+1 to 9
@@ -271,6 +275,7 @@ group-selected =
     }
 group-pin = Pin
 group-unpin = Unpin
+group-paste = Paste together
 group-tag = Add a tag
 group-copy = Copy together
 group-delete = Delete
@@ -791,9 +796,15 @@ settings-shortcut-tag = Add a tag
 settings-shortcut-view = Switch between Grid, List and Detail
 settings-shortcut-details = Open details
 settings-shortcut-used-twice = Used twice
+settings-shortcut-built-in-clash = A built-in key
 settings-shortcut-move = Move through the list
 settings-shortcut-move-grid = Move between cards in the grid
 settings-shortcut-quick-paste = Paste one of the first nine items
+settings-shortcut-undo-delete = Bring back what was just deleted
+settings-shortcut-select-one-more = Select one more item, or unselect it
+settings-shortcut-select-in-a-row = Select the items in a row
+settings-shortcut-select-all = Select every item shown
+keys-click = click
 settings-shortcut-menu = Open the menu of the selected item
 settings-shortcut-full-screen = Show the selected image full screen
 settings-shortcut-keys = Show every key
