@@ -10,10 +10,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 16,
-                        right: 16,
-                        top: 12,
-                        bottom: 6,
+                        left: space::LARGE as i8,
+                        right: space::LARGE as i8,
+                        top: space::MEDIUM as i8,
+                        bottom: space::TINY as i8,
                     })
                     .fill(fill),
             )
@@ -24,7 +24,8 @@ impl App {
                     // each side). When their width changes, a second pass of
                     // the same frame lays the bar out again.
                     let gap = ui.spacing().item_spacing.x;
-                    let w = (ui.available_width() - self.top_actions_w - gap - 3.0).max(200.0);
+                    let outline = 2.0 * SEARCH_FOCUS_EDGE;
+                    let w = (ui.available_width() - self.top_actions_w - gap - outline).max(200.0);
                     self.search_field(ui, w);
                     let used = far(ui, |ui| {
                         // On the button background of the controls beside it.
@@ -91,28 +92,28 @@ impl App {
             .corner_radius(CornerRadius::same(radius::MEDIUM))
             // A thin edge while it is not in use, so it still reads as a field.
             .stroke(if focused_before {
-                Stroke::new(1.5, accent())
+                Stroke::new(SEARCH_FOCUS_EDGE, accent())
             } else {
                 Stroke::new(1.0, line_color(ui.visuals().dark_mode))
             })
             .inner_margin(if i18n::rtl() {
                 Margin {
-                    left: 6,
-                    right: 12,
+                    left: SEARCH_END_ROOM as i8,
+                    right: space::MEDIUM as i8,
                     top: 0,
                     bottom: 0,
                 }
             } else {
                 Margin {
-                    left: 12,
-                    right: 6,
+                    left: space::MEDIUM as i8,
+                    right: SEARCH_END_ROOM as i8,
                     top: 0,
                     bottom: 0,
                 }
             })
             .show(ui, |ui| {
-                ui.set_width(width - 18.0);
-                ui.set_height(40.0);
+                ui.set_width(width - space::MEDIUM - SEARCH_END_ROOM);
+                ui.set_height(SEARCH_HEIGHT);
                 ui.with_layout(row_layout(), |ui| {
                     icons::glyph(ui, Icon::Search, 16.0, ui.visuals().weak_text_color());
                     let hint = match &self.backend {
@@ -173,7 +174,7 @@ impl App {
                         egui::Popup::menu(&b).show(|ui| {
                             let width = mode_menu_width(ui);
                             ui.set_width(width);
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
                             for m in MODES {
                                 if mode_option(ui, m, mode == m, width).clicked() {
                                     self.cfg.search_mode = m;
@@ -207,7 +208,7 @@ impl App {
                                 Icon::Close,
                                 &t!("search-clear"),
                                 Vec2::splat(CLEAR_BUTTON),
-                                11.0,
+                                SMALL_CLOSE_CROSS,
                                 None,
                                 None,
                             )
@@ -371,7 +372,7 @@ impl App {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_width(PROGRAM_MENU_WIDTH);
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
                 let (field, words) = menu_search_words(
                     ui,
                     button.id.with("search"),
@@ -571,14 +572,11 @@ impl App {
                 clicked = Some(t.clone());
             }
             r.context_menu(|ui| {
-                if ui
-                    .button(txt(
-                        &t!("tags-remove-everywhere", tag = t.as_str(), count = *all),
-                        size::BODY,
-                        None,
-                    ))
-                    .clicked()
-                {
+                // A row as the other menus' rows.
+                let text = t!("tags-remove-everywhere", tag = t.as_str(), count = *all);
+                ui.set_width(menu_width(ui, [(text.as_str(), "")]));
+                let icon = Some(MenuIcon::Glyph(Icon::Delete));
+                if menu_entry(ui, &text, "", Some(RED), icon).clicked() {
                     delete = Some(t.clone());
                 }
             });
@@ -650,12 +648,21 @@ const TAG_LIST_HEIGHT: f32 = 320.0;
 /// Between two filter chips, and between their rows when they wrap.
 const FILTER_GAP: f32 = 4.0;
 
+/// How tall the search field is, the room inside its end, before its
+/// buttons, and how thick its edge is while it is in use.
+const SEARCH_HEIGHT: f32 = 40.0;
+const SEARCH_END_ROOM: f32 = 6.0;
+const SEARCH_FOCUS_EDGE: f32 = 1.5;
+
 /// How big the search field's clear button is.
-const CLEAR_BUTTON: f32 = 26.0;
+const CLEAR_BUTTON: f32 = SMALL_CLOSE_BUTTON;
 
 /// Around the note under the search modes when search by meaning is off:
 /// its text starts where the modes' names start.
-const MODE_NOTE_MARGIN: Margin = Margin::symmetric(14, 6);
+const MODE_NOTE_MARGIN: Margin = Margin::symmetric(MODE_TEXT_START as i8, MODE_NOTE_DOWN as i8);
+
+/// The room above and below the note's text.
+const MODE_NOTE_DOWN: f32 = 6.0;
 
 /// The room the search field leaves after its text for its buttons, in any
 /// language: the gap, the button of search mode `mode` and the clear
@@ -932,7 +939,15 @@ mod tests {
                         |ui| {
                             mode_button(ui, &mode_label(mode), false);
                             let size = Vec2::splat(CLEAR_BUTTON);
-                            icon_button_ex(ui, Icon::Close, "x", size, 11.0, None, None);
+                            icon_button_ex(
+                                ui,
+                                Icon::Close,
+                                "x",
+                                size,
+                                SMALL_CLOSE_CROSS,
+                                None,
+                                None,
+                            );
                             ui.min_rect().width()
                         },
                     )

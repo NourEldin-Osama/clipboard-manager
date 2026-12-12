@@ -536,7 +536,10 @@ pub(crate) fn chip(ui: &mut Ui, text: impl Into<String>, color: Color32) -> egui
     Frame::new()
         .fill(color.gamma_multiply(0.14))
         .corner_radius(CornerRadius::same(radius::ROUND))
-        .inner_margin(Margin::symmetric(8, 3))
+        .inner_margin(Margin::symmetric(
+            pill_room::SMALL.x as i8,
+            pill_room::SMALL.y as i8,
+        ))
         .show(ui, |ui| ui.label(txt(&text, size::SMALL, Some(shade))))
         .response
 }
@@ -700,7 +703,8 @@ pub(crate) fn program_row(
     end: &str,
     checked: Option<bool>,
 ) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+    let (rect, r) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), menus::ROW), Sense::click());
     match checked {
         Some(checked) => {
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, name))
@@ -718,12 +722,14 @@ pub(crate) fn program_row(
     let at = flip(
         rect,
         Rect::from_center_size(
-            Pos2::new(rect.left() + 18.0, rect.center().y),
-            Vec2::splat(18.0),
+            Pos2::new(rect.left() + menus::ICON_MIDDLE, rect.center().y),
+            Vec2::splat(menus::ICON),
         ),
     );
     match icon {
-        Some(texture) => egui::Image::new((texture.id(), Vec2::splat(18.0))).paint_at(ui, at),
+        Some(texture) => {
+            egui::Image::new((texture.id(), Vec2::splat(menus::ICON))).paint_at(ui, at)
+        }
         None => icons::paint(ui.painter(), at, Icon::AppGeneric, v.weak_text_color()),
     }
     let picked = checked == Some(true);
@@ -734,7 +740,10 @@ pub(crate) fn program_row(
     };
     let start = flip(
         rect,
-        Rect::from_min_size(Pos2::new(rect.left() + 36.0, rect.center().y), Vec2::ZERO),
+        Rect::from_min_size(
+            Pos2::new(rect.left() + menus::TEXT_AFTER_ICON, rect.center().y),
+            Vec2::ZERO,
+        ),
     )
     .min;
     paint_text(
@@ -746,17 +755,11 @@ pub(crate) fn program_row(
         FontId::proportional(size::BODY),
         color,
     );
-    let mut end_x = rect.right() - 8.0;
+    let mut end_x = rect.right() - menus::TEXT_START;
     if picked {
-        let mark = flip(
-            rect,
-            Rect::from_center_size(
-                Pos2::new(rect.right() - 16.0, rect.center().y),
-                Vec2::splat(14.0),
-            ),
-        );
-        icons::paint(ui.painter(), mark, Icon::Check, color);
-        end_x = rect.right() - 30.0;
+        let place = check_place(rect);
+        icons::paint(ui.painter(), flip(rect, place), Icon::Check, color);
+        end_x = place.left() - space::SMALL;
     }
     let end_at = flip(
         rect,
@@ -783,7 +786,7 @@ pub(crate) fn program_row(
 /// A menu row with a check mark at the far end when `checked`.
 pub(super) fn check_row(ui: &mut Ui, text: &str, checked: bool) -> egui::Response {
     let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), menus::ROW), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, text));
     let v = ui.visuals();
     if resp.hovered() {
@@ -802,7 +805,10 @@ pub(super) fn check_row(ui: &mut Ui, text: &str, checked: bool) -> egui::Respons
     };
     let at = flip(
         rect,
-        Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.center().y), Vec2::ZERO),
+        Rect::from_min_size(
+            Pos2::new(rect.left() + menus::TEXT_START, rect.center().y),
+            Vec2::ZERO,
+        ),
     )
     .min;
     paint_text(
@@ -815,16 +821,27 @@ pub(super) fn check_row(ui: &mut Ui, text: &str, checked: bool) -> egui::Respons
         color,
     );
     if checked {
-        let mark = flip(
-            rect,
-            Rect::from_center_size(
-                Pos2::new(rect.right() - 16.0, rect.center().y),
-                Vec2::splat(14.0),
-            ),
+        icons::paint(
+            ui.painter(),
+            flip(rect, check_place(rect)),
+            Icon::Check,
+            color,
         );
-        icons::paint(ui.painter(), mark, Icon::Check, color);
     }
     resp
+}
+
+/// How big a menu row's check mark is, and how far its middle is from the
+/// row's far end.
+const CHECK: f32 = 14.0;
+const CHECK_MIDDLE: f32 = 16.0;
+
+/// Where a menu row's check mark is in `row`, before mirroring.
+fn check_place(row: Rect) -> Rect {
+    Rect::from_center_size(
+        Pos2::new(row.right() - CHECK_MIDDLE, row.center().y),
+        Vec2::splat(CHECK),
+    )
 }
 
 /// A menu entry: its text at the reading start and its keys at the far end.
@@ -847,7 +864,7 @@ pub(super) fn menu_entry(
     icon: Option<MenuIcon>,
 ) -> egui::Response {
     let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), MENU_ROW), Sense::click());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), menus::ROW), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, ui.is_enabled(), text));
     let v = ui.visuals();
     // The keyboard moves through a menu by focus.
@@ -877,8 +894,8 @@ pub(super) fn menu_entry(
             let place = flip(
                 rect,
                 Rect::from_center_size(
-                    Pos2::new(rect.left() + 18.0, rect.center().y),
-                    Vec2::splat(16.0),
+                    Pos2::new(rect.left() + menus::ICON_MIDDLE, rect.center().y),
+                    Vec2::splat(menus::ICON),
                 ),
             );
             match icon {
@@ -888,9 +905,9 @@ pub(super) fn menu_entry(
                     ui.painter().image(picture, place, whole, Color32::WHITE);
                 }
             }
-            rect.left() + 34.0
+            rect.left() + menus::TEXT_AFTER_ICON
         }
-        None => rect.left() + 10.0,
+        None => rect.left() + menus::TEXT_START,
     };
     paint_text(
         ui,
@@ -910,7 +927,7 @@ pub(super) fn menu_entry(
         paint_text(
             ui,
             ui.painter(),
-            at(rect.right() - 10.0),
+            at(rect.right() - menus::TEXT_START),
             end,
             keys,
             FontId::proportional(size::SMALL),
@@ -919,9 +936,6 @@ pub(super) fn menu_entry(
     }
     resp
 }
-
-/// How tall a menu's row is.
-const MENU_ROW: f32 = 28.0;
 
 /// Wide enough for the widest of `entries`, each its text and its keys.
 pub(super) fn menu_width<'a>(
@@ -964,7 +978,7 @@ pub(super) const MODES: [SearchMode; 3] = [
 ];
 
 /// Where a search-mode choice's name and help start, from the row's edge.
-const MODE_TEXT_START: f32 = 14.0;
+pub(super) const MODE_TEXT_START: f32 = 14.0;
 
 /// The room a choice's name leaves at the row's end for the tick, which
 /// ends 11 points from the edge.

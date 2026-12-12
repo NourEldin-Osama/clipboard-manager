@@ -41,6 +41,17 @@ const LIST_LEAST_WIDTH: f32 = 320.0;
 /// The details pane's name in egui, which keeps the pane's width under it.
 const PANE_NAME: &str = "details-pane";
 
+/// Between two tags' pills, across and down.
+const TAG_GAP: f32 = 6.0;
+
+/// A tag's remove button in its pill: how big it looks and its cross, the
+/// gap before it, and how far past its edge it takes clicks, so its target
+/// is 24 points across.
+const TAG_REMOVE_BUTTON: f32 = 18.0;
+const TAG_REMOVE_CROSS: f32 = 8.0;
+const TAG_REMOVE_GAP: f32 = 2.0;
+const TAG_REMOVE_REACH: f32 = 3.0;
+
 /// The details pane on the reading-end side of `ui`, beside the list or
 /// the grid, with `add` in it. One panel in every view, so it keeps one
 /// width; the user can drag its edge, and a double click on the edge gives
@@ -73,12 +84,7 @@ pub(super) fn details_panel<R>(
         .default_size(first)
         .frame(
             Frame::new()
-                .inner_margin(Margin {
-                    left: 20,
-                    right: 20,
-                    top: 14,
-                    bottom: 14,
-                })
+                .inner_margin(Margin::same(space::LARGE as i8))
                 .fill(fill),
         )
         .show(ui, |ui| {
@@ -153,8 +159,16 @@ fn actions_over_content<T>(
 fn actions_row(ui: &mut Ui, back: bool, add: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
     row_of(ui, BUTTON_HEIGHT, |ui| {
         let back = back.then(|| {
-            let size = Vec2::splat(30.0);
-            icon_button_ex(ui, Icon::Back, &t!("details-close"), size, 20.0, None, None)
+            let size = Vec2::splat(BACK_BUTTON);
+            icon_button_ex(
+                ui,
+                Icon::Back,
+                &t!("details-close"),
+                size,
+                BACK_ARROW,
+                None,
+                None,
+            )
         });
         add(ui);
         back
@@ -428,21 +442,28 @@ impl App {
         let mut filter: Option<String> = None;
         let mut close_input = false;
         row_wrapped(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+            // The remove button at the pill's end, on the left in Arabic.
+            let (start, end) = (pill_room::SMALL.x as i8, space::TINY as i8);
+            let (left, right) = if i18n::rtl() {
+                (end, start)
+            } else {
+                (start, end)
+            };
             for t in &it.tags {
                 let c = tag_color(t);
                 let shade = tag_shade(c, ui.visuals().dark_mode);
                 Frame::new()
                     .fill(c.gamma_multiply(if ui.visuals().dark_mode { 0.3 } else { 0.13 }))
-                    .corner_radius(CornerRadius::same(radius::LARGE))
+                    .corner_radius(CornerRadius::same(radius::ROUND))
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 4,
-                        top: 2,
-                        bottom: 2,
+                        left,
+                        right,
+                        top: pill_room::SMALL.y as i8,
+                        bottom: pill_room::SMALL.y as i8,
                     })
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.spacing_mut().item_spacing.x = TAG_REMOVE_GAP;
                         if tip(
                             ui.add(
                                 egui::Label::new(txt(
@@ -458,13 +479,12 @@ impl App {
                         {
                             filter = Some(t.clone());
                         }
-                        if icon_button_ex(
+                        if icons::reaching_button(
                             ui,
-                            Icon::Close,
+                            egui::Id::unique(("remove-tag", it.id, t)),
+                            (Icon::Close, TAG_REMOVE_CROSS),
                             &t!("details-remove-tag"),
-                            Vec2::splat(18.0),
-                            8.0,
-                            None,
+                            (TAG_REMOVE_BUTTON, TAG_REMOVE_REACH),
                             Some(shade),
                         )
                         .clicked()
@@ -702,7 +722,7 @@ impl App {
                     Frame::new()
                         .fill(code_bg)
                         .corner_radius(CornerRadius::same(radius::MEDIUM))
-                        .inner_margin(Margin::same(12))
+                        .inner_margin(Margin::same(space::MEDIUM as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let text: egui::WidgetText = match &colored {
@@ -722,7 +742,7 @@ impl App {
                     // The text itself, the pane's main content, lined up with
                     // the facts under it; a box around it read as a field.
                     Frame::new()
-                        .inner_margin(Margin::symmetric(0, 4))
+                        .inner_margin(Margin::symmetric(0, space::TINY as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             reading_text(ui, &d.shown);

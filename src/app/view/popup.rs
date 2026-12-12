@@ -7,6 +7,10 @@ use super::*;
 /// The popup's size, in points.
 const POPUP_SIZE: Vec2 = Vec2::new(440.0, 520.0);
 
+/// Where everything in the popup starts and ends, from its sides: its
+/// bar, its search field, its list, its key hints and its error.
+const POPUP_EDGE: i8 = space::MEDIUM as i8;
+
 fn popup_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("popup")
 }
@@ -193,9 +197,9 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 6,
-                        right: 6,
-                        top: 4,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
                         bottom: 0,
                     })
                     .fill(fill),
@@ -206,10 +210,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 4,
-                        bottom: 6,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
+                        bottom: space::TINY as i8,
                     })
                     .fill(fill),
             )
@@ -222,10 +226,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 2,
-                        bottom: 8,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
+                        bottom: space::SMALL as i8,
                     })
                     .fill(fill),
             )
@@ -235,7 +239,7 @@ impl App {
                 .show_separator_line(false)
                 .frame(
                     Frame::new()
-                        .inner_margin(Margin::symmetric(12, 6))
+                        .inner_margin(Margin::symmetric(POPUP_EDGE, space::TINY as i8))
                         .fill(fill),
                 )
                 .show(ui, |ui| {
@@ -254,10 +258,10 @@ impl App {
             .frame(
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 6,
-                        right: 6,
-                        top: 2,
-                        bottom: 6,
+                        left: POPUP_EDGE,
+                        right: POPUP_EDGE,
+                        top: space::TINY as i8,
+                        bottom: space::TINY as i8,
                     })
                     .fill(fill),
             )

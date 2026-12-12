@@ -133,7 +133,7 @@ impl App {
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .inner_margin(Margin::symmetric(16, 6))
+                    .inner_margin(Margin::symmetric(space::LARGE as i8, STATUS_BAR_DOWN as i8))
                     .fill(fill),
             )
             .show(ui, |ui| {
@@ -354,6 +354,9 @@ impl App {
         }
     }
 }
+
+/// The room above and below the status bar's content.
+const STATUS_BAR_DOWN: f32 = 6.0;
 
 /// Between two of the status bar's key hints, and between them and the
 /// bar's other parts.

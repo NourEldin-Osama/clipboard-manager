@@ -8,12 +8,12 @@ use super::icons::{self, Icon};
 use super::shortcut;
 use super::view::{
     accent, accent_name, button_fill, card_frame, chip, choice_track, chosen_face, cut_line,
-    divider, enter_in, far, far_layout, flip, lbl, line_color, matches, menu_search_words,
+    divider, enter_in, far, far_layout, flip, lbl, line_color, matches, menu_search_words, menus,
     note_fill, nothing_matches, paint_progress, paint_text, part_corners, primary_button,
     program_row, radius, reveal, row, row_layout, row_of, search_hit, set_choice_name, set_name,
     size, slow_spinner, space, start_anchor, steady_list, switch_edge, text_shade, tip, title_lbl,
-    txt, warning_fill, Field, Reacts, ACCENTS, AMBER, CARD_CHIP_PADDING, CHIP_SIDE, GREEN,
-    PROGRESS_LINE, RED,
+    txt, warning_fill, Field, Reacts, ACCENTS, AMBER, BACK_ARROW, BACK_BUTTON, CARD_CHIP_PADDING,
+    CHIP_SIDE, GREEN, PROGRESS_LINE, RED,
 };
 use super::*;
 use crate::config::{
@@ -330,15 +330,23 @@ impl App {
 /// button was clicked.
 fn top_bar(ui: &mut Ui, saved_note: bool) -> bool {
     let mut back = false;
+    // The back button's own room makes up the step less at the start; the
+    // sides swap in Arabic.
+    let (start, end) = (space::MEDIUM as i8, space::LARGE as i8);
+    let (left, right) = if i18n::rtl() {
+        (end, start)
+    } else {
+        (start, end)
+    };
     egui::Panel::top("settings_top")
         .show_separator_line(false)
         .frame(
             Frame::new()
                 .inner_margin(Margin {
-                    left: 12,
-                    right: 16,
-                    top: 12,
-                    bottom: 8,
+                    left,
+                    right,
+                    top: space::MEDIUM as i8,
+                    bottom: space::SMALL as i8,
                 })
                 .fill(ui.visuals().panel_fill),
         )
@@ -362,8 +370,8 @@ fn top_bar(ui: &mut Ui, saved_note: bool) -> bool {
                         ui,
                         Icon::Back,
                         &t!("settings-back"),
-                        Vec2::splat(34.0),
-                        22.0,
+                        Vec2::splat(BACK_BUTTON),
+                        BACK_ARROW,
                         None,
                         None,
                     )
@@ -408,7 +416,7 @@ fn page_list_panel(fill: Color32) -> egui::Panel {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .inner_margin(Margin::symmetric(PAGE_LIST_PADDING, 8))
+                .inner_margin(Margin::symmetric(PAGE_LIST_PADDING, space::SMALL as i8))
                 .fill(fill),
         )
 }
@@ -430,8 +438,8 @@ fn page_column(ui: &mut Ui, page: SettingsPage, add: impl FnOnce(&mut Ui)) {
                 .inner_margin(Margin {
                     left,
                     right,
-                    top: 8,
-                    bottom: 16,
+                    top: space::SMALL as i8,
+                    bottom: space::LARGE as i8,
                 })
                 .fill(ui.visuals().panel_fill),
         )

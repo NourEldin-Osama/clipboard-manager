@@ -74,7 +74,7 @@ impl App {
         Frame::new()
             .fill(v.extreme_bg_color)
             .corner_radius(CornerRadius::same(radius::LARGE))
-            .inner_margin(Margin::symmetric(16, 12))
+            .inner_margin(Margin::symmetric(space::LARGE as i8, space::MEDIUM as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 row(ui, |ui| {

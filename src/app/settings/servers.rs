@@ -665,7 +665,7 @@ fn model_field(
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_width(MODEL_LIST_WIDTH);
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
                 let (field, words) = menu_search_words(
                     ui,
                     b.id.with("search"),
@@ -1367,7 +1367,7 @@ impl App {
                 .show_ui(ui, |ui| {
                     let width = ui.available_width().max(MODEL_LIST_WIDTH);
                     ui.set_width(width);
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
                     let (field, words) = menu_search_words(
                         ui,
                         menu_id.with("search"),
@@ -1546,8 +1546,8 @@ impl App {
                 ui,
                 Icon::Back,
                 &t!("settings-server-back"),
-                Vec2::splat(30.0),
-                18.0,
+                Vec2::splat(BACK_BUTTON),
+                BACK_ARROW,
                 None,
                 None,
             )

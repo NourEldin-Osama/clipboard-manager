@@ -7,7 +7,7 @@
 use eframe::egui::load::{SizeHint, TexturePoll};
 use eframe::egui::{Painter, Pos2, Rect, TextureOptions, Ui};
 
-use super::view::{self, radius, size};
+use super::view::{self, menus, pill_room, radius, size, ICON_GAP};
 use crate::config::ServerKind;
 use crate::store::Kind;
 
@@ -394,6 +394,24 @@ pub(super) fn icon_button_ex(
     view::tip(resp, tip)
 }
 
+/// A small icon button, `size` across, that takes clicks up to `reach`
+/// points past its edge, so it is easier to hit than it looks: for a
+/// button inside a pill. `id` tells it apart from the others like it.
+pub(super) fn reaching_button(
+    ui: &mut Ui,
+    id: egui::Id,
+    (icon, glyph): (Icon, f32),
+    tip: &str,
+    (size, reach): (f32, f32),
+    fg: Option<Color32>,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let resp = ui.interact(rect.expand(reach), id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
+    paint_button(ui, rect, &resp, icon, glyph, None, fg);
+    view::tip(resp, tip)
+}
+
 /// An icon button with the Dropdown arrow turned to point up: it closes
 /// what it opened, as a group's arrow does in the list.
 pub(super) fn collapse_button(ui: &mut Ui, tip: &str, size: Vec2, glyph: f32) -> egui::Response {
@@ -508,7 +526,7 @@ pub(super) fn icon_text_size(
         f32::INFINITY,
         FontId::proportional(size),
     );
-    let gap = if g.size().x > 0.0 { 6.0 } else { 0.0 };
+    let gap = if g.size().x > 0.0 { ICON_GAP } else { 0.0 };
     let w = icon + gap + g.size().x;
     let size = Vec2::new(w, g.size().y.max(icon));
     (g, size)
@@ -532,9 +550,9 @@ pub(super) fn paint_icon_text(
     );
     paint(p, ic, icon, color);
     let x = if i18n::rtl() {
-        ic.left() - 6.0 - g.size().x
+        ic.left() - ICON_GAP - g.size().x
     } else {
-        ic.right() + 6.0
+        ic.right() + ICON_GAP
     };
     p.galley(Pos2::new(x, rect.center().y - g.size().y / 2.0), g, color);
 }
@@ -549,7 +567,7 @@ pub(super) fn chip(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> egui:
         size::SMALL,
         12.0,
     );
-    let pad = Vec2::new(8.0, 3.0);
+    let pad = pill_room::SMALL;
     let (rect, resp) =
         ui.allocate_exact_size(size + pad * 2.0 + Vec2::new(0.0, 2.0), Sense::hover());
     ui.painter().rect_filled(
@@ -562,11 +580,14 @@ pub(super) fn chip(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> egui:
 }
 
 /// The room around a pill's icon and label.
-const PILL_PAD: Vec2 = Vec2::new(10.0, 5.0);
+const PILL_PAD: Vec2 = pill_room::CONTROL;
+
+/// How big a pill's icon is.
+const PILL_ICON: f32 = 14.0;
 
 /// The height of a pill whose label is `text_height` tall.
 pub(super) fn pill_height(text_height: f32) -> f32 {
-    text_height.max(14.0) + PILL_PAD.y * 2.0
+    text_height.max(PILL_ICON) + PILL_PAD.y * 2.0
 }
 
 /// A pill button with an icon and a label; tinted while `selected`.
@@ -600,7 +621,7 @@ fn pill_with(
     icon_color: Option<Color32>,
 ) -> egui::Response {
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let width = 14.0 + 6.0 + g.size().x + PILL_PAD.x * 2.0;
+    let width = PILL_ICON + ICON_GAP + g.size().x + PILL_PAD.x * 2.0;
     let size = Vec2::new(width, pill_height(g.size().y));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let v = ui.visuals();
@@ -626,7 +647,7 @@ fn pill_with(
         ui.painter(),
         rect.shrink2(PILL_PAD),
         icon,
-        14.0,
+        PILL_ICON,
         g,
         icon_color,
     );
@@ -644,7 +665,7 @@ pub(super) fn tinted_button(
 ) -> egui::Response {
     let g = ui.fonts_mut(|f| f.layout_job(job));
     let pad = 14.0;
-    let size = Vec2::new(pad + 14.0 + 6.0 + g.size().x + pad, height);
+    let size = Vec2::new(pad + PILL_ICON + ICON_GAP + g.size().x + pad, height);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let tint = if resp.hovered() { 0.2 } else { 0.13 };
     ui.painter().rect_filled(
@@ -674,7 +695,7 @@ pub(super) fn glyph(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> egui:
 /// A full-width menu entry with an icon.
 pub(super) fn menu_item(ui: &mut Ui, icon: Icon, text: &str) -> egui::Response {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, menus::ROW), Sense::click());
     let v = ui.visuals();
     if resp.hovered() {
         ui.painter().rect_filled(
@@ -693,8 +714,8 @@ pub(super) fn menu_item(ui: &mut Ui, icon: Icon, text: &str) -> egui::Response {
         view::flip(
             rect,
             Rect::from_center_size(
-                Pos2::new(rect.left() + 16.0, rect.center().y),
-                Vec2::splat(15.0),
+                Pos2::new(rect.left() + menus::ICON_MIDDLE, rect.center().y),
+                Vec2::splat(menus::ICON),
             ),
         ),
         icon,
@@ -702,7 +723,10 @@ pub(super) fn menu_item(ui: &mut Ui, icon: Icon, text: &str) -> egui::Response {
     );
     let at = view::flip(
         rect,
-        Rect::from_min_size(Pos2::new(rect.left() + 34.0, rect.center().y), Vec2::ZERO),
+        Rect::from_min_size(
+            Pos2::new(rect.left() + menus::TEXT_AFTER_ICON, rect.center().y),
+            Vec2::ZERO,
+        ),
     )
     .min;
     view::paint_text(

@@ -1500,7 +1500,7 @@ impl App {
             let weak = ui.visuals().weak_text_color();
             let strong = ui.visuals().strong_text_color();
             if self.library.items().is_empty() {
-                icons::glyph(ui, Icon::Clipboard, 40.0, weak);
+                icons::glyph(ui, Icon::Clipboard, EMPTY_ICON, weak);
                 ui.add_space(space::SMALL);
                 title_lbl(ui, &t!("list-empty-title"), size::LARGE, strong);
                 ui.add_space(space::TINY);
@@ -1518,7 +1518,7 @@ impl App {
                     });
                 }
             } else if !self.query.trim().is_empty() {
-                icons::glyph(ui, Icon::Search, 36.0, weak);
+                icons::glyph(ui, Icon::Search, EMPTY_ICON, weak);
                 ui.add_space(space::SMALL);
                 let none = t!("list-no-matches", query = self.query.trim());
                 ui.label(txt(&none, size::BODY, Some(strong)));

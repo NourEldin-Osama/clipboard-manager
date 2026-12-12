@@ -19,10 +19,6 @@ const LIST_HEIGHT: f32 = 480.0;
 /// How tall the title's row and the Close button's row are.
 const BAR_HEIGHT: f32 = 36.0;
 
-/// How big the close button beside the title is, and its cross.
-const CLOSE_BUTTON: f32 = 36.0;
-const CLOSE_CROSS: f32 = 18.0;
-
 /// How wide the place of a note's dot is.
 const DOT_PLACE: f32 = 12.0;
 

@@ -11,7 +11,7 @@ use super::background::{BackupProgress, RestoreRequest};
 use super::icons::{self, Icon};
 use super::view::{
     far, lbl, primary_button, radius, row, row_layout, row_of, set_name, size, slow_spinner, space,
-    text_shade, title_lbl, txt, warning_fill, Field, AMBER, RED,
+    text_shade, title_lbl, txt, warning_fill, Field, AMBER, CLOSE_BUTTON, CLOSE_CROSS, RED,
 };
 use super::*;
 use crate::backup::{Problem, Restored};
@@ -27,13 +27,12 @@ const SHORTEST_PASSWORD: usize = 8;
 const DIALOG_WIDTH: f32 = 400.0;
 const WINDOW_ROOM: f32 = 48.0;
 
-/// How tall the title's row and the buttons' row are.
-const BAR_HEIGHT: f32 = 32.0;
+/// How tall the title's row and the buttons' row are: as tall as the
+/// close button beside the title.
+const BAR_HEIGHT: f32 = CLOSE_BUTTON;
 
-/// How big the buttons beside the title and the password are, and their
-/// icons.
+/// How big the button beside the password is, and its icon.
 const ICON_BUTTON: f32 = 28.0;
-const CLOSE_CROSS: f32 = 13.0;
 const EYE: f32 = 16.0;
 
 /// How big the warning's icon is.
@@ -416,7 +415,7 @@ impl BackupDialog {
             title_lbl(ui, &title, size::LARGE, strong);
             far(ui, |ui| {
                 let close = ui.add_enabled_ui(!self.checking, |ui| {
-                    let size = Vec2::splat(ICON_BUTTON);
+                    let size = Vec2::splat(CLOSE_BUTTON);
                     let tip = t!("common-cancel");
                     icons::icon_button_ex(ui, Icon::Close, &tip, size, CLOSE_CROSS, None, None)
                 });

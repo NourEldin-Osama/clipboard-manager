@@ -4,8 +4,9 @@ use super::*;
 use crate::app::programs::Program;
 use crate::code_colors::Colored;
 
-/// Between cards, across and down.
-pub(crate) const GRID_GAP: f32 = 14.0;
+/// Between cards, across and down: as far as the cards keep from the
+/// window's edge.
+pub(crate) const GRID_GAP: f32 = space::LARGE;
 
 /// How many cards fit side by side in `width`, each at least 240 points
 /// wide.
