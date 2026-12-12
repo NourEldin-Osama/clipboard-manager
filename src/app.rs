@@ -854,6 +854,16 @@ impl App {
         }
     }
 
+    /// Says that a copy failed: in the interface language when another
+    /// program held the clipboard open, else with the error as it came.
+    fn copy_failed(&mut self, error: CopyError) {
+        let text = match error {
+            CopyError::Busy => log_error!("error-clipboard-busy"),
+            CopyError::Other(error) => log_error!("error-copying", error = error),
+        };
+        self.set_error(text);
+    }
+
     /// Shows `e` in the status bar. Make it with `log_error!`, which also
     /// writes it to the log.
     fn set_error(&mut self, e: String) {
@@ -1425,9 +1435,7 @@ impl App {
                 let toast = self.toast_with(t!("toast-paste-failed"), Duration::from_secs(8));
                 toast.on_screen = on_screen;
             }
-            Done::Copied { result: Err(e), .. } => {
-                self.set_error(log_error!("error-copying", error = e.to_string()))
-            }
+            Done::Copied { result: Err(e), .. } => self.copy_failed(e),
             Done::TextCopied(Ok(())) => self.toast(t!("toast-copied-text")),
             Done::CopiedTogether {
                 count,
@@ -1456,12 +1464,8 @@ impl App {
                     self.toast_for(text, Duration::from_secs(4));
                 }
             }
-            Done::CopiedTogether { result: Err(e), .. } => {
-                self.set_error(log_error!("error-copying", error = e.to_string()))
-            }
-            Done::TextCopied(Err(e)) => {
-                self.set_error(log_error!("error-copying", error = e.to_string()))
-            }
+            Done::CopiedTogether { result: Err(e), .. } => self.copy_failed(e),
+            Done::TextCopied(Err(e)) => self.copy_failed(e),
             #[cfg(windows)]
             Done::CopiedForPhotos(copy) => {
                 // Started from the window's thread, which has COM set up, as
@@ -1993,13 +1997,13 @@ fn watch_clipboard(ctx: &egui::Context, flags: &Arc<Flags>) -> Receiver<Capture>
 fn write_clipboard(
     flags: &Flags,
     write: impl FnOnce() -> anyhow::Result<()>,
-) -> Result<(), String> {
+) -> Result<(), CopyError> {
     flags.ignore_next.store(true, Ordering::SeqCst);
     let result = write();
     if result.is_err() {
         flags.ignore_next.store(false, Ordering::SeqCst);
     }
-    result.map_err(|e| format!("{e:#}"))
+    result.map_err(CopyError::from)
 }
 
 /// The message for the llama.cpp servers in use that the app started
@@ -2037,7 +2041,7 @@ mod updating;
 mod view;
 mod window;
 
-use background::{Background, Done};
+use background::{Background, CopyError, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
 use hotkeys::*;
 use results::*;

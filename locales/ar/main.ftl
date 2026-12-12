@@ -944,6 +944,7 @@ error-saving-image = تعذّر حفظ الصورة: { $error }
 error-saving-settings = تعذّر حفظ الإعدادات: { $error }
 error-deleting = تعذّر الحذف: { $error }
 error-copying = تعذّر النسخ: { $error }
+error-clipboard-busy = تعذّر النسخ: برنامج آخر يُبقي الحافظة مفتوحة. حاول مرة أخرى.
 error-opening-folder = تعذّر فتح المجلد: { $error }
 error-opening-in-photos = تعذّر فتح الصورة في تطبيق الصور: { $error }
 error-background-crash = توقفت مهمة في الخلفية بسبب خطأ. التفاصيل في ملف السجل.

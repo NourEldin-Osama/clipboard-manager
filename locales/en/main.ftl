@@ -868,6 +868,7 @@ error-saving-image = Could not save the image: { $error }
 error-saving-settings = Could not save the settings: { $error }
 error-deleting = Could not delete: { $error }
 error-copying = Could not copy: { $error }
+error-clipboard-busy = Could not copy: another program is holding the clipboard open. Try again.
 error-opening-folder = Could not open the folder: { $error }
 error-opening-in-photos = Could not open the image in Photos: { $error }
 error-background-crash = A background task stopped because of an error. The log file has the details.

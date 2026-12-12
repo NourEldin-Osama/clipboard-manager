@@ -44,6 +44,25 @@ pub(super) struct RestoreRequest {
     pub(super) ids: Ids,
 }
 
+/// Why nothing was put on the clipboard.
+pub(super) enum CopyError {
+    /// Another program held the clipboard open the whole time the app
+    /// tried (`clipboard::Busy`).
+    Busy,
+    /// Anything else, as the error said it.
+    Other(String),
+}
+
+impl From<anyhow::Error> for CopyError {
+    fn from(error: anyhow::Error) -> Self {
+        if error.is::<crate::clipboard::Busy>() {
+            Self::Busy
+        } else {
+            Self::Other(format!("{error:#}"))
+        }
+    }
+}
+
 /// A finished piece of background work.
 pub(super) enum Done {
     /// A copied image, with its PNG file written, or why it wasn't.
@@ -55,10 +74,10 @@ pub(super) enum Done {
     Copied {
         id: u64,
         paste: Paste,
-        result: Result<(), String>,
+        result: Result<(), CopyError>,
     },
     /// Text read from an image put on the clipboard, or why it wasn't.
-    TextCopied(Result<(), String>),
+    TextCopied(Result<(), CopyError>),
     /// A picture written as a PNG for Photos: where, or why it wasn't.
     #[cfg(windows)]
     CopiedForPhotos(Result<PathBuf, String>),
@@ -70,7 +89,7 @@ pub(super) enum Done {
         /// Pictures left out.
         pictures: usize,
         paste: Paste,
-        result: Result<(), String>,
+        result: Result<(), CopyError>,
     },
     /// Files read by an import, not saved yet.
     Imported(Vec<Item>),
@@ -334,5 +353,18 @@ mod tests {
         background.import(vec![dir.join("missing")]);
         assert!(matches!(next(&background), Done::ImportFinished));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A clipboard another program held open is told apart from the other
+    /// errors, also under the words a caller added, so the window says it
+    /// in its own language.
+    #[test]
+    fn a_busy_clipboard_is_told_apart_from_other_errors() {
+        let busy = anyhow::Error::from(crate::clipboard::Busy).context("copying the image");
+        assert!(matches!(CopyError::from(busy), CopyError::Busy));
+        let other = anyhow::anyhow!("missing image");
+        assert!(
+            matches!(CopyError::from(other), CopyError::Other(text) if text == "missing image")
+        );
     }
 }

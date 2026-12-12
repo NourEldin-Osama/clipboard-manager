@@ -82,6 +82,20 @@ pub struct Flags {
 /// Browsers and Office can take well over arboard's built-in ~25 ms.
 const BUSY_RETRY_FOR: Duration = Duration::from_secs(2);
 
+/// Another program held the clipboard open for as long as the app tried
+/// (`BUSY_RETRY_FOR`), so nothing was copied. An error of its own, so the
+/// window can say it in the interface language.
+#[derive(Debug)]
+pub struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the clipboard is busy (another program is holding it open)")
+    }
+}
+
+impl std::error::Error for Busy {}
+
 /// A copy that crashes the watcher is skipped and the watcher goes on; this
 /// many crashes within `CRASH_WINDOW` stop it, so a clipboard that keeps
 /// crashing it is not read again and again. The window then offers to start
@@ -435,7 +449,7 @@ fn copy_formatted(text: &str, formats: &Formats) -> anyhow::Result<()> {
             Err(_) if start.elapsed() < BUSY_RETRY_FOR => {
                 std::thread::sleep(Duration::from_millis(50))
             }
-            Err(_) => anyhow::bail!("the clipboard is busy (another program is holding it open)"),
+            Err(_) => return Err(Busy.into()),
         }
     };
     let failed = |e: clipboard_win::ErrorCode| anyhow::anyhow!("writing to the clipboard: {e}");
@@ -475,7 +489,7 @@ fn write(f: impl Fn(&mut arboard::Clipboard) -> Result<(), arboard::Error>) -> a
                 delay = (delay * 2).min(Duration::from_millis(250));
             }
             Err(arboard::Error::ClipboardOccupied) => {
-                anyhow::bail!("the clipboard is busy (another program is holding it open)")
+                return Err(Busy.into());
             }
             Err(e) => return Err(e.into()),
         }
