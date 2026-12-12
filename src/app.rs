@@ -290,17 +290,9 @@ pub struct App {
     status: String,
     error: Option<(String, Instant)>,
     /// The messages showing, the oldest first.
-    toasts: Vec<Toast>,
-    /// The last message's id.
-    toast_seq: u64,
-    /// The pointer is on the messages: they open up and their time stops.
-    toasts_hovered: bool,
-    /// When the messages' time last ran.
-    toasts_tick: Option<Instant>,
+    messages: Messages,
     /// The message whose Show is held down: its copy's whole text shows.
     toast_showing: Option<u64>,
-    /// The pointer is on the note at the screen's corner: its time stops.
-    note_hovered: bool,
     /// The note's height for its message, learned as it draws.
     note_height: f32,
     /// Where the note's window is, from when it appeared.
@@ -620,12 +612,8 @@ impl App {
             queue_total: 0,
             status: String::new(),
             error: None,
-            toasts: Vec::new(),
-            toast_seq: 0,
-            toasts_hovered: false,
-            toasts_tick: None,
+            messages: Messages::default(),
             toast_showing: None,
-            note_hovered: false,
             note_height: 64.0,
             note_at: None,
             note_window_handle: None,
@@ -1227,7 +1215,7 @@ impl App {
         toast.secret = secret;
         toast.action = kept.map(|c| (t!("toast-save-anyway"), Command::SaveSkipped(c)));
         let on_screen = self.note_wanted();
-        if let Some(toast) = self.toasts.last_mut() {
+        if let Some(toast) = self.messages.list.last_mut() {
             toast.on_screen = on_screen;
         }
     }
@@ -1870,7 +1858,7 @@ impl App {
     /// newest that can still be undone.
     fn name_undo_keys(&mut self) {
         let newest = self.undo_history.newest();
-        for toast in &mut self.toasts {
+        for toast in &mut self.messages.list {
             if let Some(number) = toast.undoes() {
                 toast.keys = (Some(number) == newest).then(|| UNDO_KEYS.to_string());
             }
@@ -1884,7 +1872,8 @@ impl App {
         if numbers.is_empty() {
             return;
         }
-        self.toasts
+        self.messages
+            .list
             .retain(|t| t.undoes().is_none_or(|number| !numbers.contains(&number)));
         self.forget(removed);
     }
@@ -1906,7 +1895,7 @@ impl App {
     /// Brings back the items of the delete `number`, while it can still be
     /// undone.
     fn undo_delete(&mut self, number: u64) {
-        self.toasts.retain(|t| t.undoes() != Some(number));
+        self.messages.list.retain(|t| t.undoes() != Some(number));
         let Some(ids) = self.undo_history.undo(number, &mut self.library) else {
             return;
         };

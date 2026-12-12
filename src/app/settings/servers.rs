@@ -1088,7 +1088,7 @@ impl App {
         let saved = self.cfg.servers.iter().any(|server| {
             server.kind == ServerKind::Unsloth && crate::net::same_place(&server.base_url, &from)
         });
-        let showing = self.toasts.iter().any(|toast| {
+        let showing = self.messages.list.iter().any(|toast| {
             matches!(
                 &toast.action,
                 Some((_, Command::UseStudioAddress { studio: offered, .. })) if *offered == studio

@@ -355,8 +355,8 @@ impl App {
     /// full window: the rule waits for Never record. It replaces a
     /// question asked before.
     fn ask_to_ignore_app(&mut self, app: &str, name: &str, in_popup: bool, by_key: bool) {
-        close_question(&mut self.toasts, true);
-        close_question(&mut self.toasts, false);
+        close_question(&mut self.messages.list, true);
+        close_question(&mut self.messages.list, false);
         let toast = self.toast_with(String::new(), Duration::MAX);
         ask_to_ignore(toast, app, name, in_popup, by_key);
     }

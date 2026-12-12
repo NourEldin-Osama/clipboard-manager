@@ -66,7 +66,7 @@ impl App {
                 self.scroll_to_selected = true;
             }
             // A question the popup asked goes with it, answered no.
-            super::messages::close_question(&mut self.toasts, true);
+            super::messages::close_question(&mut self.messages.list, true);
         }
     }
 

@@ -233,15 +233,15 @@ impl App {
         } else {
             update_message(&self.update)
         };
-        let at = self.toasts.iter().position(|t| t.update.is_some());
+        let at = self.messages.list.iter().position(|t| t.update.is_some());
         let Some((title, detail, icon, parts)) = message else {
             if let Some(at) = at {
-                self.toasts.remove(at);
+                self.messages.list.remove(at);
             }
             return;
         };
         let toast = match at {
-            Some(at) => &mut self.toasts[at],
+            Some(at) => &mut self.messages.list[at],
             // Its time never runs out.
             None => self.toast_with(String::new(), Duration::MAX),
         };
@@ -279,9 +279,9 @@ impl App {
                 && !(popup && t.update.is_some())
                 && t.question.as_ref().is_none_or(|q| q.in_popup == popup)
         };
-        let shown: Vec<&Toast> = self.toasts.iter().filter(|t| in_window(t)).collect();
+        let shown: Vec<&Toast> = self.messages.list.iter().filter(|t| in_window(t)).collect();
         if shown.is_empty() {
-            self.toasts_hovered = false;
+            self.messages.hovered = false;
             return;
         }
         let content = ctx.content_rect();
@@ -292,7 +292,7 @@ impl App {
         } else {
             (Align2::RIGHT_BOTTOM, -EDGE)
         };
-        let open = self.toasts_hovered;
+        let open = self.messages.hovered;
         let showing = self.toast_showing;
         let mut asked = Asked::default();
         let mut stack = Rect::NOTHING;
@@ -329,9 +329,9 @@ impl App {
                     });
                 }
             });
-        self.toasts_hovered = ctx.pointer_hover_pos().is_some_and(|p| stack.contains(p));
+        self.messages.hovered = ctx.pointer_hover_pos().is_some_and(|p| stack.contains(p));
         let mut moving = gliding;
-        for toast in self.toasts.iter_mut().filter(|t| in_window(t)) {
+        for toast in self.messages.list.iter_mut().filter(|t| in_window(t)) {
             let (shift, opacity) = motion(ctx, toast);
             moving |= shift > 0.0 || opacity < 1.0;
             toast.drawn = true;
@@ -341,7 +341,7 @@ impl App {
         }
         self.toast_showing = asked.show;
         if let Some(id) = asked.focused {
-            let question = self.toasts.iter_mut().find(|t| t.id == id);
+            let question = self.messages.list.iter_mut().find(|t| t.id == id);
             if let Some(question) = question.and_then(|t| t.question.as_mut()) {
                 question.focus = false;
             }
@@ -349,8 +349,8 @@ impl App {
             self.keyboard_focus = true;
         }
         if let Some(id) = asked.action {
-            if let Some(at) = self.toasts.iter().position(|t| t.id == id) {
-                let toast = self.toasts.remove(at);
+            if let Some(at) = self.messages.list.iter().position(|t| t.id == id) {
+                let toast = self.messages.list.remove(at);
                 // Typing goes to the search field again, as after a menu.
                 if toast.question.is_some() {
                     self.focus_search.store(true, Ordering::SeqCst);
@@ -361,16 +361,16 @@ impl App {
             }
         }
         if let Some(id) = asked.cancel {
-            self.toasts.retain(|t| t.id != id);
+            self.messages.list.retain(|t| t.id != id);
             self.focus_search.store(true, Ordering::SeqCst);
         }
         // Only the message goes: a delete it could undo stays in the undo
         // history, for Ctrl+Z.
         if let Some(at) = asked
             .close
-            .and_then(|id| self.toasts.iter().position(|t| t.id == id))
+            .and_then(|id| self.messages.list.iter().position(|t| t.id == id))
         {
-            let toast = self.toasts.remove(at);
+            let toast = self.messages.list.remove(at);
             // A question closed so answers no, as Cancel does.
             if toast.question.is_some() {
                 self.focus_search.store(true, Ordering::SeqCst);

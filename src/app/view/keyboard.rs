@@ -644,7 +644,7 @@ impl App {
         }
         if esc {
             // A question waiting for its answer closes first, with no.
-            if super::messages::close_question(&mut self.toasts, in_popup) {
+            if super::messages::close_question(&mut self.messages.list, in_popup) {
                 self.focus_search.store(true, Ordering::SeqCst);
             } else if self.group_tag.is_some() {
                 self.group_tag = None;

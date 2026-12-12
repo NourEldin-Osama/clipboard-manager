@@ -119,6 +119,98 @@ pub(super) const KEY_HINT_FOR: Duration = Duration::from_secs(4);
 /// How long a message of one or two words stays.
 pub(super) const SHORT_MESSAGE_FOR: Duration = Duration::from_millis(1400);
 
+/// The messages showing, the newest last, and what runs their time.
+#[derive(Default)]
+pub(super) struct Messages {
+    pub(super) list: Vec<Toast>,
+    /// The number the newest message got.
+    newest_id: u64,
+    /// The pointer is on the stack in the window: their time stops.
+    pub(super) hovered: bool,
+    /// The pointer is on the note on the screen: its message's time stops.
+    pub(super) note_hovered: bool,
+    /// When the time last ran.
+    last_tick: Option<Instant>,
+}
+
+/// What a step of the messages' time leaves the app to do.
+pub(super) struct Ticked {
+    /// The time that ran for what the window shows under no pointer: the
+    /// deletes that can still be undone wait as long.
+    pub(super) window_time: Duration,
+    /// When to look again, to let go of a held-back copy nobody saw.
+    pub(super) forget_secret_in: Option<Duration>,
+    /// Something shows a message, so its time needs more frames.
+    pub(super) is_showing: bool,
+}
+
+impl Messages {
+    /// Adds a message in front of the others, to be given a button or a
+    /// second line. With three showing, the oldest that may go goes, never
+    /// the update's or a question; a delete it could undo stays in the undo
+    /// history for Ctrl+Z.
+    pub(super) fn push(&mut self, text: String, how_long: Duration) -> &mut Toast {
+        if let Some(at) = toast_to_push_out(&self.list) {
+            self.list.remove(at);
+        }
+        self.newest_id += 1;
+        self.list.push(Toast {
+            text,
+            detail: None,
+            icon: None,
+            how_long,
+            shown_for: Duration::ZERO,
+            action: None,
+            keys: None,
+            secret: None,
+            on_screen: false,
+            drawn: false,
+            id: self.newest_id,
+            seen_at: Instant::now(),
+            update: None,
+            question: None,
+        });
+        self.list.last_mut().expect("a message was just added")
+    }
+
+    /// Runs the messages' time up to `now`: only while something shows
+    /// them (`shown` for the window, the note for its own message) and the
+    /// pointer is not on them. A message whose time is up goes.
+    pub(super) fn tick(&mut self, now: Instant, shown: bool) -> Ticked {
+        let last = self.last_tick.replace(now);
+        let step = last.map_or(Duration::ZERO, |last| now - last);
+        // A note on the screen shows its message while the window doesn't.
+        let forget_secret_in = self
+            .list
+            .iter_mut()
+            .filter_map(|toast| forget_unseen_secret(toast, now, shown || toast.on_screen))
+            .min();
+        // A long gap means no window drew meanwhile: that time doesn't count.
+        let step = if step < Duration::from_secs(1) {
+            step
+        } else {
+            Duration::ZERO
+        };
+        let window_runs = shown && !self.hovered;
+        for toast in &mut self.list {
+            let runs = if toast.on_screen {
+                !self.note_hovered
+            } else {
+                window_runs
+            };
+            if runs {
+                toast.shown_for += step;
+            }
+        }
+        self.list.retain(|t| t.shown_for < t.how_long);
+        Ticked {
+            window_time: if window_runs { step } else { Duration::ZERO },
+            forget_secret_in,
+            is_showing: shown || self.list.iter().any(|t| t.on_screen),
+        }
+    }
+}
+
 impl App {
     pub(super) fn toast(&mut self, s: impl Into<String>) {
         let text = s.into();
@@ -130,32 +222,10 @@ impl App {
         self.toast_with(s, how_long);
     }
 
-    /// Adds a message in front of the others, to be given a button or a
-    /// second line. With three showing, the oldest that may go goes, never
-    /// the update's or a question; a delete it could undo stays in the undo
-    /// history for Ctrl+Z.
+    /// Adds a message in front of the others (`Messages::push`), to be
+    /// given a button or a second line.
     pub(super) fn toast_with(&mut self, s: impl Into<String>, how_long: Duration) -> &mut Toast {
-        if let Some(at) = toast_to_push_out(&self.toasts) {
-            self.toasts.remove(at);
-        }
-        self.toast_seq += 1;
-        self.toasts.push(Toast {
-            text: s.into(),
-            detail: None,
-            icon: None,
-            how_long,
-            shown_for: Duration::ZERO,
-            action: None,
-            keys: None,
-            secret: None,
-            on_screen: false,
-            drawn: false,
-            id: self.toast_seq,
-            seen_at: Instant::now(),
-            update: None,
-            question: None,
-        });
-        self.toasts.last_mut().expect("a message was just added")
+        self.messages.push(s.into(), how_long)
     }
 
     /// Runs the messages' time: only while a window shows them and the
@@ -163,40 +233,17 @@ impl App {
     /// which a delete can be undone runs the same way, also after its
     /// message is gone; when it is over, the delete becomes final.
     pub(super) fn tick_toasts(&mut self, ctx: &egui::Context, shown: bool) {
-        let now = Instant::now();
-        let last = self.toasts_tick.replace(now);
-        if self.toasts.is_empty() && self.undo_history.is_empty() {
+        let nothing_waits = self.messages.list.is_empty() && self.undo_history.is_empty();
+        let ticked = self.messages.tick(Instant::now(), shown);
+        if nothing_waits {
             return;
         }
-        let step = last.map_or(Duration::ZERO, |last| now - last);
-        // A note on the screen shows its message while the window doesn't.
-        let keep_secret_for = self
-            .toasts
-            .iter_mut()
-            .filter_map(|toast| forget_unseen_secret(toast, now, shown || toast.on_screen))
-            .min();
-        if let Some(wait) = keep_secret_for {
+        if let Some(wait) = ticked.forget_secret_in {
             ctx.request_repaint_after(wait);
         }
-        // A long gap means no window drew meanwhile: that time doesn't count.
-        if step < Duration::from_secs(1) {
-            for toast in &mut self.toasts {
-                let runs = if toast.on_screen {
-                    !self.note_hovered
-                } else {
-                    shown && !self.toasts_hovered
-                };
-                if runs {
-                    toast.shown_for += step;
-                }
-            }
-            if shown && !self.toasts_hovered {
-                self.undo_history.tick(step);
-            }
-        }
-        self.toasts.retain(|t| t.shown_for < t.how_long);
+        self.undo_history.tick(ticked.window_time);
         self.finish_expired_deletes();
-        if shown || self.toasts.iter().any(|t| t.on_screen) {
+        if ticked.is_showing {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -250,6 +297,96 @@ mod tests {
             forget_unseen_secret(&mut message(2, Duration::MAX), later(999), false),
             None
         );
+    }
+
+    /// A message's four seconds run only while the window shows it and the
+    /// pointer is off the stack; the deletes that can be undone wait as long.
+    #[test]
+    fn a_message_s_time_runs_only_while_it_shows_under_no_pointer() {
+        let start = Instant::now();
+        let at = |tenths: u64| start + Duration::from_millis(tenths * 100);
+        let mut messages = Messages::default();
+        messages.push("Copied".into(), Duration::from_secs(4));
+        let first = messages.tick(at(0), true);
+        assert_eq!(first.window_time, Duration::ZERO, "no step before it");
+
+        let shown = messages.tick(at(5), true);
+        assert_eq!(shown.window_time, Duration::from_millis(500));
+        assert!(shown.is_showing);
+
+        let hidden = messages.tick(at(10), false);
+        assert_eq!(hidden.window_time, Duration::ZERO);
+        assert!(!hidden.is_showing, "nothing shows it: no frames needed");
+
+        messages.hovered = true;
+        let under_pointer = messages.tick(at(15), true);
+        assert_eq!(under_pointer.window_time, Duration::ZERO);
+        assert_eq!(messages.list[0].shown_for, Duration::from_millis(500));
+    }
+
+    /// A step of a second or more means no window drew meanwhile (the PC
+    /// slept, the window was hidden): the message still gets its full time.
+    #[test]
+    fn a_long_gap_takes_nothing_from_a_message_s_time() {
+        let start = Instant::now();
+        let mut messages = Messages::default();
+        messages.push("Copied".into(), Duration::from_secs(4));
+        messages.tick(start, true);
+        let after_sleep = messages.tick(start + Duration::from_secs(60), true);
+        assert_eq!(after_sleep.window_time, Duration::ZERO);
+        assert_eq!(messages.list[0].shown_for, Duration::ZERO);
+    }
+
+    /// A message goes when its time is up, and the others stay.
+    #[test]
+    fn a_message_goes_when_its_time_is_up() {
+        let start = Instant::now();
+        let at = |tenths: u64| start + Duration::from_millis(tenths * 100);
+        let mut messages = Messages::default();
+        messages.push("Copied".into(), Duration::from_millis(900));
+        messages.push("Deleted 3".into(), Duration::from_secs(8));
+        for tenths in 0..=10 {
+            messages.tick(at(tenths), true);
+        }
+        let left: Vec<&str> = messages.list.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(left, ["Deleted 3"]);
+    }
+
+    /// The note on the screen shows its message while the window is hidden:
+    /// its time runs then, and stops only under the pointer on the note.
+    #[test]
+    fn a_note_s_message_runs_while_the_window_is_hidden() {
+        let start = Instant::now();
+        let at = |tenths: u64| start + Duration::from_millis(tenths * 100);
+        let mut messages = Messages::default();
+        messages
+            .push("Copied".into(), Duration::from_secs(4))
+            .on_screen = true;
+        messages.tick(at(0), false);
+        let hidden = messages.tick(at(5), false);
+        assert!(hidden.is_showing, "the note needs frames for its time");
+        assert_eq!(hidden.window_time, Duration::ZERO);
+        assert_eq!(messages.list[0].shown_for, Duration::from_millis(500));
+
+        // The pointer on the stack in the window is not on the note.
+        messages.hovered = true;
+        messages.tick(at(10), true);
+        assert_eq!(messages.list[0].shown_for, Duration::from_secs(1));
+
+        messages.note_hovered = true;
+        messages.tick(at(15), false);
+        assert_eq!(messages.list[0].shown_for, Duration::from_secs(1));
+    }
+
+    /// Each message gets the next number, also after an older one left, so
+    /// the window never takes a new message for one it already drew.
+    #[test]
+    fn each_message_gets_its_own_number() {
+        let mut messages = Messages::default();
+        let first = messages.push("Copied".into(), Duration::from_secs(4)).id;
+        messages.list.clear();
+        let second = messages.push("Copied".into(), Duration::from_secs(4)).id;
+        assert_ne!(first, second);
     }
 
     /// One or two words show for a glance; a sentence as long as a message
