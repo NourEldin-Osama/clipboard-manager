@@ -88,7 +88,7 @@ impl App {
             if d.search_engine == SearchEngine::Off {
                 note(ui, &t!("settings-model-off-note"));
             } else {
-                if models_for(d, true).is_empty() {
+                if models_for(d, true).is_empty() && !self.servers_list_models(d) {
                     self.no_models(ui, d, &t!("settings-model-none-search"));
                 } else if !model_in_use {
                     self.model_menu(ui, d, true);
@@ -134,7 +134,7 @@ impl App {
                     self.use_test_line(ui, d.search_model);
                 }
             }
-            self.send_question(ui, d);
+            self.send_question(ui, d, true);
         });
 
         section(ui, &t!("settings-search"), |ui| {
@@ -186,10 +186,16 @@ impl App {
             if d.read_engine != engine && !is_model_for(d, d.read_model, false) {
                 d.read_model = models_for(d, false).first().copied();
             }
+            let model_in_use = is_model_for(d, d.read_model, false);
+            if d.read_engine == ReadEngine::Server && !model_in_use {
+                self.found_rows(ui, d, false);
+            }
             match d.read_engine {
                 ReadEngine::Off => note(ui, &t!("settings-read-off-note")),
                 ReadEngine::Windows => note(ui, &t!("settings-read-windows-note")),
-                ReadEngine::Server if models_for(d, false).is_empty() => {
+                ReadEngine::Server
+                    if models_for(d, false).is_empty() && !self.servers_list_models(d) =>
+                {
                     self.no_models(ui, d, &t!("settings-model-none-read"))
                 }
                 ReadEngine::Server => {
@@ -197,6 +203,7 @@ impl App {
                     self.use_test_line(ui, d.read_model);
                 }
             }
+            self.send_question(ui, d, false);
         });
     }
 

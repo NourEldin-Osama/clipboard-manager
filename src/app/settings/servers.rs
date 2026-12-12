@@ -29,6 +29,9 @@ pub(in crate::app) struct ServerEditor {
     /// Saving would start sending to servers outside this PC: the search
     /// server's and the reader's addresses, asked about first.
     ask_send: Option<(Option<String>, Option<String>)>,
+    /// "Save and use" was clicked: saving also turns on the jobs that are
+    /// off with this server's models.
+    use_on_save: bool,
 }
 
 impl ServerEditor {
@@ -43,6 +46,7 @@ impl ServerEditor {
             fills: HashMap::new(),
             deleting: false,
             ask_send: None,
+            use_on_save: false,
         }
     }
 }
@@ -1570,10 +1574,18 @@ impl App {
         let in_use = chosen
             .and_then(|at| d.server(at.server))
             .map(|server| server.kind);
-        // Models a saved server has that aren't added to it yet (D67).
+        // Models a saved server has that aren't added to it yet (D67): the
+        // ones whose names say they do the job, or all of them.
         let mut added: Option<(u32, String)> = None;
+        let show_all_id = egui::Id::unique(("model-menu-show-all", search));
+        let show_all = ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(show_all_id))
+            .unwrap_or(false);
         let fits = |id: &str| {
-            if search {
+            if show_all {
+                true
+            } else if search {
                 catalog::is_search_model(id)
             } else {
                 catalog::is_reading_model(id)
@@ -1694,6 +1706,20 @@ impl App {
                         }
                     });
                     divider(ui);
+                    // Names don't always tell: every model the servers list.
+                    let text = if show_all {
+                        t!("settings-model-show-fitting")
+                    } else {
+                        t!("settings-model-show-all")
+                    };
+                    let row = icons::menu_item(ui, Icon::List, &text);
+                    row.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::CheckBox, true, show_all, &text)
+                    });
+                    if row.clicked() {
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(show_all_id, !show_all));
+                    }
                     let text = t!("settings-model-add-server");
                     let row = icons::menu_item(ui, Icon::Add, &text);
                     row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
@@ -1723,11 +1749,24 @@ impl App {
         }
     }
 
-    /// The question before anything goes to a server outside this PC.
-    pub(super) fn send_question(&mut self, ui: &mut Ui, d: &mut Config) {
+    /// Whether a saved server lists any model, which its model menu offers
+    /// (D67).
+    pub(super) fn servers_list_models(&self, d: &Config) -> bool {
+        d.servers
+            .iter()
+            .any(|server| !self.server_lists.models(server).is_empty())
+    }
+
+    /// The question before anything goes to a server outside this PC, in
+    /// the section it is about: search by meaning's when the history would
+    /// go (`for_search`), else the reading section's.
+    pub(super) fn send_question(&mut self, ui: &mut Ui, d: &mut Config, for_search: bool) {
         let Some(pending) = &self.pending_send else {
             return;
         };
+        if pending.search.is_some() != for_search {
+            return;
+        }
         let answer = send_question_row(
             ui,
             &pending.search,
@@ -2202,11 +2241,25 @@ impl App {
                     agreed = true;
                     save = true;
                 }
-                Some(false) => editor.ask_send = None,
+                Some(false) => {
+                    editor.ask_send = None;
+                    editor.use_on_save = false;
+                }
                 None => {}
             }
         }
 
+        // The jobs that are off and that this server has a model for: Save
+        // and use turns them on with it.
+        let has = |search: bool| editor.server.models.iter().any(|m| is_search(m) == search);
+        let search_off = has(true)
+            && !is_model_for(
+                d,
+                d.search_model
+                    .filter(|_| d.search_engine == SearchEngine::Server),
+                true,
+            );
+        let read_off = has(false) && d.read_engine != ReadEngine::Server;
         // Save and Cancel on the page under the cards, on their edges.
         ui.add_space(space::LARGE);
         if editor.deleting {
@@ -2287,6 +2340,22 @@ impl App {
                 {
                     save = true;
                 }
+                if (search_off || read_off)
+                    && ui
+                        .add_enabled(
+                            can_save,
+                            egui::Button::new(txt(
+                                &t!("settings-server-save-and-use"),
+                                size::BODY,
+                                None,
+                            ))
+                            .min_size(Vec2::new(0.0, 32.0)),
+                        )
+                        .clicked()
+                {
+                    save = true;
+                    editor.use_on_save = true;
+                }
                 if ui
                     .button(txt(&t!("common-cancel"), size::BODY, None))
                     .clicked()
@@ -2352,6 +2421,16 @@ impl App {
             if !is_model_for(&candidate, candidate.read_model, false) {
                 candidate.read_model = first(false);
             }
+            if editor.use_on_save {
+                if search_off {
+                    candidate.search_engine = SearchEngine::Server;
+                    candidate.search_model = first(true);
+                }
+                if read_off {
+                    candidate.read_engine = ReadEngine::Server;
+                    candidate.read_model = first(false);
+                }
+            }
             let (search, reader) = self.unagreed(&candidate);
             if agreed {
                 for url in search.iter().chain(&reader) {
@@ -2382,18 +2461,20 @@ fn model_settings(
     fill_clicked: &mut Option<u32>,
 ) {
     let id = model.id;
-    let lookup_name = match model.model.trim() {
-        "" => default_name.unwrap_or_default().to_string(),
-        name => name.to_string(),
-    };
     plain_setting(
         ui,
         &t!("settings-model-on-the-server"),
         &t!("settings-model-on-the-server-hint"),
         &t!("settings-model-on-the-server-help"),
         |ui| {
+            let before = model.model.clone();
             let name = Some(&mut model.name);
             model_field(ui, &mut model.model, name, listed, names, default_name);
+            if model.model != before {
+                if let ModelJob::Search(s) = &mut model.job {
+                    take_known_prompts(s, &before, &model.model);
+                }
+            }
         },
     );
     plain_setting(
@@ -2442,29 +2523,32 @@ fn model_settings(
     for said in fill.map(|f| f.said.as_slice()).unwrap_or_default() {
         note(ui, said);
     }
-    match &mut model.job {
-        ModelJob::Search(s) => search_settings(ui, s, &lookup_name),
-        ModelJob::Read(r) => read_settings(ui, r),
+    // The prompts and the rest, which most models need left as they are.
+    advanced(ui, &format!("model-{id}-advanced"), |ui| {
+        match &mut model.job {
+            ModelJob::Search(s) => search_settings(ui, s),
+            ModelJob::Read(r) => read_settings(ui, r),
+        }
+    });
+}
+
+/// A search model named `now` that was `before`: it takes the prompts the
+/// new model is trained with, unless the prompts hold words of the user's
+/// own, ones neither empty nor the old model's (D41).
+fn take_known_prompts(s: &mut SearchSettings, before: &str, now: &str) {
+    let Some((query, document)) = catalog::known_prompts(now) else {
+        return;
+    };
+    let empty = s.query_prefix.is_empty() && s.document_prefix.is_empty();
+    let old_ones = catalog::known_prompts(before)
+        .is_some_and(|(q, d)| s.query_prefix == q && s.document_prefix == d);
+    if empty || old_ones {
+        s.query_prefix = query.into();
+        s.document_prefix = document.into();
     }
 }
 
-fn search_settings(ui: &mut Ui, s: &mut SearchSettings, model: &str) {
-    if let Some((query, document)) = catalog::known_prompts(model) {
-        if s.query_prefix != query || s.document_prefix != document {
-            card_row(ui, false, |ui| {
-                row(ui, |ui| {
-                    icons::chip(ui, Icon::Info, &t!("settings-model-prompts-tip"), AMBER);
-                    if ui
-                        .button(txt(&t!("settings-server-use-them"), size::BODY, None))
-                        .clicked()
-                    {
-                        s.query_prefix = query.into();
-                        s.document_prefix = document.into();
-                    }
-                });
-            });
-        }
-    }
+fn search_settings(ui: &mut Ui, s: &mut SearchSettings) {
     setting_for(
         ui,
         &t!("settings-server-query-prompt"),
@@ -3174,6 +3258,48 @@ mod tests {
             assert_eq!(lines(&places), 4);
             assert!((places[1].width() - (242.0 - space::SMALL) / 2.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn naming_a_known_model_takes_its_prompts_unless_the_user_wrote_some() {
+        let gemma = "unsloth/embeddinggemma-300m-GGUF";
+        let mut s = SearchSettings::default();
+        take_known_prompts(&mut s, "", gemma);
+        assert_eq!(s.query_prefix, SearchSettings::GEMMA_QUERY);
+        // Another known model takes its own in place of the old model's.
+        take_known_prompts(&mut s, gemma, "nomic-embed-text");
+        assert_eq!(s.query_prefix, "search_query: ");
+        // The user's own words stay.
+        s.query_prefix = "mine: ".into();
+        take_known_prompts(&mut s, "nomic-embed-text", gemma);
+        assert_eq!(s.query_prefix, "mine: ");
+    }
+
+    #[test]
+    fn a_found_server_keeps_its_reading_models_and_use_turns_reading_on() {
+        let found = LocalServer {
+            kind: ServerKind::LlamaCpp,
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            models: vec![
+                "embeddinggemma-300m".into(),
+                "ggml-org/GLM-OCR-GGUF".into(),
+                "llama-3-8b".into(),
+            ],
+            needs_key: false,
+        };
+        let mut d = Config::default();
+        let server = found_server(&d, &found);
+        let jobs: Vec<bool> = server.models.iter().map(is_search).collect();
+        assert_eq!(jobs, [true, false], "{:?}", server.models);
+        let ModelJob::Read(read) = &server.models[1].job else {
+            panic!("a reading model");
+        };
+        assert_eq!(read.prompt, crate::config::ReaderServer::PROMPT);
+
+        let at = use_found(&mut d, &found, "ggml-org/GLM-OCR-GGUF", false);
+        assert_eq!(d.read_engine, ReadEngine::Server);
+        assert_eq!(d.read_model, Some(at));
+        assert_eq!(d.search_engine, SearchEngine::Off);
     }
 
     #[test]

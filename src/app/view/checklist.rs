@@ -64,10 +64,11 @@ impl App {
                     .models
                     .iter()
                     .find(|m| crate::catalog::is_search_model(m))?;
-                let saved =
-                    self.cfg.servers.iter().any(|s| {
-                        crate::net::host(&s.base_url) == crate::net::host(&server.base_url)
-                    });
+                let saved = self
+                    .cfg
+                    .servers
+                    .iter()
+                    .any(|s| crate::net::same_place(&s.base_url, &server.base_url));
                 (!saved).then(|| (server.clone(), model.clone()))
             })
         };
