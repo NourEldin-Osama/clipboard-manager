@@ -1794,28 +1794,26 @@ impl App {
                         {
                             test = Some(id);
                         }
-                        let (icon, label) = if open {
-                            (Icon::Check, t!("settings-model-close"))
+                        let size = Vec2::splat(28.0);
+                        let toggle = if open {
+                            icons::collapse_button(ui, &t!("settings-model-close"), size, 15.0)
                         } else {
-                            (Icon::Edit, t!("settings-model-open"))
+                            let label = t!("settings-model-open");
+                            icons::icon_button_ex(ui, Icon::Edit, &label, size, 15.0, None, None)
                         };
-                        if icons::icon_button_ex(
-                            ui,
-                            icon,
-                            &label,
-                            Vec2::splat(28.0),
-                            15.0,
-                            None,
-                            None,
-                        )
-                        .clicked()
-                        {
+                        if toggle.clicked() {
                             editor.open = if open { None } else { Some(id) };
                         }
                         chip(ui, job, accent());
                     });
                     // Its settings and its test's result belong to it.
                     nested(ui, |ui| {
+                        // The test's result first, near its button.
+                        if let Some(t) = editor.tests.get(&id) {
+                            if test_line(ui, t) {
+                                copy = t.result.as_ref().and_then(|r| r.as_ref().err()).cloned();
+                            }
+                        }
                         if open {
                             // The server's default model is the one it embeds with.
                             let (listed, default) = if is_search(model) {
@@ -1831,11 +1829,6 @@ impl App {
                                 editor.fills.get(&id),
                                 &mut fill,
                             );
-                        }
-                        if let Some(t) = editor.tests.get(&id) {
-                            if test_line(ui, t) {
-                                copy = t.result.as_ref().and_then(|r| r.as_ref().err()).cloned();
-                            }
                         }
                     });
                 });
@@ -1955,6 +1948,28 @@ impl App {
 
         // Save and Cancel on the page under the cards, on their edges.
         ui.add_space(space::LARGE);
+        if editor.deleting {
+            // What deleting turns off, above the question.
+            let id = editor.server.id;
+            let holds = |at: Option<ModelRef>| at.is_some_and(|at| at.server == id);
+            let search_in_use = d.search_engine == SearchEngine::Server && holds(d.search_model);
+            let read_in_use = d.read_engine == ReadEngine::Server && holds(d.read_model);
+            let mut losses = Vec::new();
+            if search_in_use {
+                losses.push(t!("settings-server-delete-search-off"));
+            }
+            if read_in_use {
+                losses.push(match ReadEngine::default() {
+                    ReadEngine::Windows => t!("settings-server-delete-read-windows"),
+                    _ => t!("settings-server-delete-read-off"),
+                });
+            }
+            let color = ui.visuals().text_color();
+            for loss in losses {
+                let font = FontId::proportional(size::CONTROL);
+                super::bidi::paragraph(ui, &loss, font, color);
+            }
+        }
         row(ui, |ui| {
             if !editor.is_new {
                 let red = text_shade(RED, ui.visuals().dark_mode);
@@ -2031,8 +2046,9 @@ impl App {
                 d.search_model = None;
             }
             if d.read_model.is_some_and(|at| at.server == id) {
+                // Back to the reader new installs have (D6): Windows' own.
                 if d.read_engine == ReadEngine::Server {
-                    d.read_engine = ReadEngine::Off;
+                    d.read_engine = ReadEngine::default();
                 }
                 d.read_model = None;
             }

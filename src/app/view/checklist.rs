@@ -1,7 +1,7 @@
 //! The getting-started checklist for new installs (D53): four steps that
 //! tick themselves as they are done. It shows in the empty list, then above
-//! the rows, until every step is done or it is closed; then it is gone for
-//! good.
+//! the rows, until the steps that aren't optional are done or it is closed;
+//! then it is gone for good.
 
 use super::*;
 use crate::config::SearchEngine;
@@ -10,13 +10,8 @@ impl App {
     /// The steps, each done or not, with its text.
     fn checklist_steps(&self) -> [(bool, String); 4] {
         let items = self.library.items();
-        // The popup's key, else the full window's; without either, the
-        // window is opened some other way.
-        let keys = [&self.cfg.popup_hotkey, &self.cfg.window_hotkey]
-            .into_iter()
-            .find(|k| !k.trim().is_empty());
-        let paste = match keys {
-            Some(keys) => t!("checklist-paste", keys = keys.as_str()),
+        let paste = match self.opening_keys() {
+            Some(keys) => t!("checklist-paste", keys = keys),
             None => t!("checklist-paste-no-key"),
         };
         [
@@ -28,6 +23,15 @@ impl App {
                 t!("checklist-meaning"),
             ),
         ]
+    }
+
+    /// The keys that open a window to paste from: the popup's, else the
+    /// full window's; without either, the window is opened some other way.
+    pub(super) fn opening_keys(&self) -> Option<&str> {
+        [&self.cfg.popup_hotkey, &self.cfg.window_hotkey]
+            .into_iter()
+            .map(|keys| keys.trim())
+            .find(|keys| !keys.is_empty())
     }
 
     /// Closes the checklist for good.
@@ -42,7 +46,8 @@ impl App {
             return;
         }
         let steps = self.checklist_steps();
-        if steps.iter().all(|(done, _)| *done) {
+        // The last step, search by meaning, is optional.
+        if steps[..OPTIONAL_STEP].iter().all(|(done, _)| *done) {
             self.close_checklist();
             return;
         }
@@ -50,7 +55,7 @@ impl App {
         let (mut close, mut set_up, mut turn_on) = (false, false, false);
         // A model server on this PC with a search model turns it on in one
         // click; without one, Set up opens Settings.
-        let found = if steps[3].0 {
+        let found = if steps[OPTIONAL_STEP].0 {
             None
         } else {
             self.local_servers.look(ui.ctx());
@@ -77,7 +82,7 @@ impl App {
                 });
                 ui.add_space(space::TINY);
                 for (i, (done, text)) in steps.iter().enumerate() {
-                    row(ui, |ui| {
+                    row_wrapped(ui, |ui| {
                         step_mark(ui, *done);
                         ui.add_space(space::TINY);
                         let color = if *done {
@@ -85,7 +90,7 @@ impl App {
                         } else {
                             v.text_color()
                         };
-                        match (&found, i == 3 && !*done) {
+                        match (&found, i == OPTIONAL_STEP && !*done) {
                             (Some((server, _)), true) => {
                                 let text = t!(
                                     "checklist-meaning-found",
@@ -147,6 +152,10 @@ impl App {
         ui.add_space(space::SMALL);
     }
 }
+
+/// The place of the one optional step, search by meaning: the checklist
+/// closes by itself once the steps before it are done.
+const OPTIONAL_STEP: usize = 3;
 
 /// A step's mark: a check in the accent color when done, an empty ring when
 /// not.

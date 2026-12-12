@@ -394,6 +394,23 @@ pub(super) fn icon_button_ex(
     view::tip(resp, tip)
 }
 
+/// An icon button with the Dropdown arrow turned to point up: it closes
+/// what it opened, as a group's arrow does in the list.
+pub(super) fn collapse_button(ui: &mut Ui, tip: &str, size: Vec2, glyph: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
+    paint_button_back(ui, rect, &resp, None);
+    let v = ui.visuals();
+    let color = if resp.hovered() {
+        v.strong_text_color()
+    } else {
+        v.text_color()
+    };
+    let arrow = Rect::from_center_size(rect.center(), Vec2::splat(glyph));
+    paint_turned(ui.painter(), arrow, Icon::Dropdown, color);
+    view::tip(resp, tip)
+}
+
 pub(super) fn icon_button(ui: &mut Ui, icon: Icon, tip: &str) -> egui::Response {
     icon_button_ex(ui, icon, tip, Vec2::splat(34.0), 16.0, None, None)
 }

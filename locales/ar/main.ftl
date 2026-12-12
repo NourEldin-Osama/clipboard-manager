@@ -180,6 +180,8 @@ tags-more =
         [many] +{ $count } وسمًا
        *[other] +{ $count } وسم
     }
+tags-search = ابحث في الوسوم
+tags-none-match = لا توجد وسوم مطابقة
 update-version-label = { $version } (بناء { $build })
 update-available = الإصدار { $version } متاح
 update-verifying = جارٍ التحقق من تنزيل الإصدار { $version }…
@@ -514,7 +516,7 @@ settings-card-height-fit = بقدر محتواها
 settings-pinned-on-top = المثبتة في الأعلى
 settings-pinned-on-top-hint = تظهر العناصر المثبتة أولًا أثناء التصفح، وتحتفظ نتائج البحث بترتيبها
 settings-group-by-day = التجميع حسب اليوم
-settings-group-by-day-hint = إظهار عناوين المثبتة واليوم وأمس… أثناء التصفح (لا أثناء البحث)
+settings-group-by-day-hint = في عرض القائمة، إظهار عناوين المثبتة واليوم وأمس… أثناء التصفح (لا أثناء البحث)
 settings-recording = التسجيل
 settings-how-long = مدة بقاء العناصر
 settings-record = تسجيل سجل الحافظة
@@ -578,7 +580,7 @@ settings-reader-prompt-hint = ما يُطلب من النموذج مع كل صو
 settings-reader-prompt-help = يملؤه نوع النموذج. وقد يريد نموذج آخر كلماته الخاصة، مثل "OCR:" لـ PaddleOCR-VL.
 settings-reader-send-question = هل تُرسل الصور التي تنسخها إلى { $host } لقراءتها؟ هذا الخادم ليس على هذا الجهاز.
 settings-hide-window = إخفاء النافذة
-settings-hide-window-hint = تخفي النافذة بعد نسخ عنصر، لتلصقه بنفسك، واللصق يخفيها دائمًا
+settings-hide-window-hint = بعد نسخ عنصر، تختفي النافذة لتلصقه بنفسك. وعندما يلصق التطبيق عنك، تختفي النافذة دائمًا.
 settings-keep-up-to = الاحتفاظ بما يصل إلى
 settings-keep-up-to-hint = عند تجاوز العدد يُحذف الأقدم
 settings-keep-up-to-help = لا تُحذف أبدًا العناصر المثبتة والموسومة والملفات التي أضفتها.
@@ -789,6 +791,9 @@ settings-server-save = حفظ
 settings-server-delete = حذف الخادم
 settings-server-delete-question = هل تحذف { $name } ونماذجه؟
 settings-server-delete-confirm = حذف
+settings-server-delete-search-off = البحث بالمعنى يستخدم نموذجًا على هذا الخادم، لذا سيتوقف.
+settings-server-delete-read-windows = النص في الصور يُقرأ بنموذج على هذا الخادم، لذا سيقرؤه Windows من جديد.
+settings-server-delete-read-off = النص في الصور يُقرأ بنموذج على هذا الخادم، لذا ستتوقف القراءة.
 settings-server-needs-address = اكتب عنوان الخادم لحفظه.
 settings-vector-all = كامل
 settings-server-address = عنوان الخادم

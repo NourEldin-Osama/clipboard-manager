@@ -182,6 +182,24 @@ impl App {
                                     self.dirty = true;
                                 }
                             }
+                            // The choices stay, but without search by
+                            // meaning each finds the words only.
+                            if matches!(self.backend, BackendState::Off) {
+                                divider(ui);
+                                let weak = ui.visuals().weak_text_color();
+                                let note = t!("settings-search-mode-meaning-off");
+                                let set_up = t!("list-set-up-meaning");
+                                Frame::new().inner_margin(MODE_NOTE_MARGIN).show(ui, |ui| {
+                                    let font = FontId::proportional(size::SMALL);
+                                    bidi::paragraph(ui, &note, font, weak);
+                                    row(ui, |ui| {
+                                        let link = ui.link(txt(&set_up, size::SMALL, None));
+                                        if link.clicked() {
+                                            self.open_settings(SettingsPage::Search);
+                                        }
+                                    });
+                                });
+                            }
                         });
                         if !self.query.is_empty()
                             && icon_button_ex(
@@ -205,56 +223,87 @@ impl App {
         let _ = out;
     }
 
+    /// The kind chips, the programs and the tags, wrapping onto more rows
+    /// when the window is narrow; Sort by and the count stay at the far end
+    /// of the first row, in the room they took in the last frame.
     pub(super) fn filter_chips(&mut self, ui: &mut Ui) {
+        let whole = ui.available_rect_before_wrap();
+        let chips_width = (whole.width() - self.filter_end_w - space::MEDIUM).max(0.0);
+        let chips_room = flip(
+            whole,
+            Rect::from_min_size(whole.min, Vec2::new(chips_width, whole.height())),
+        );
+        let chips_layout = row_layout().with_main_wrap(true);
+        let mut chips = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(chips_room)
+                .layout(chips_layout),
+        );
+        chips.spacing_mut().item_spacing = Vec2::splat(FILTER_GAP);
+        self.chips(&mut chips);
+        // As tall as the chips' first row, so Sort by sits on its line.
+        let text_height = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size::CONTROL)));
+        let first_row = icons::pill_height(text_height).max(ui.spacing().interact_size.y);
+        let end_room = Rect::from_min_size(whole.min, Vec2::new(whole.width(), first_row));
+        let mut end = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(end_room)
+                .layout(far_layout()),
+        );
+        end.add_space(space::TINY);
+        self.sort_menu(&mut end);
+        if !self.query.trim().is_empty() {
+            let text = t!("top-results", count = self.results.len());
+            end.label(txt(&text, size::SMALL, Some(end.visuals().text_color())));
+        }
+        let end_width = end.min_rect().width();
+        ui.advance_cursor_after_rect(chips.min_rect().union(end.min_rect()));
+        if (end_width - self.filter_end_w).abs() > 0.5 {
+            self.filter_end_w = end_width;
+            ui.ctx().request_discard("Sort by changed width");
+        }
+    }
+
+    /// The chips of `filter_chips`, in `ui`'s wrapping row.
+    fn chips(&mut self, ui: &mut Ui) {
         const DIMMED: f32 = 0.45;
-        row(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for f in Filter::ALL {
-                let total = self.library.items().iter().filter(|i| f.accepts(i)).count();
-                let selected = self.filter == f;
-                // Empty categories add noise; keep them out unless selected.
-                if total == 0 && f != Filter::All && !selected {
-                    continue;
-                }
-                // A filter counts what choosing it would show, with the tag
-                // and programs chosen, and one with none is dimmed (D96).
-                let folded = self.weaker_folded();
-                let n = self
-                    .filter_counts
-                    .as_ref()
-                    .map_or(total, |c| c.kind(f, folded));
-                let dim = n == 0 && !selected;
-                let (fg, weak) = if selected {
-                    let shade = text_shade(accent(), ui.visuals().dark_mode);
-                    (shade, shade)
-                } else {
-                    (ui.visuals().text_color(), ui.visuals().weak_text_color())
-                };
-                let job = pill_job(&f.label(), size::CONTROL, fg, Some((n.to_string(), weak)));
-                let pill = ui
-                    .scope(|ui| {
-                        if dim {
-                            ui.multiply_opacity(DIMMED);
-                        }
-                        icons::pill(ui, filter_icon(f), job, accent(), selected)
-                    })
-                    .inner;
-                if pill.clicked() {
-                    self.filter = f;
-                    self.dirty = true;
-                }
+        for f in Filter::ALL {
+            let total = self.library.items().iter().filter(|i| f.accepts(i)).count();
+            let selected = self.filter == f;
+            // Empty categories add noise; keep them out unless selected.
+            if total == 0 && f != Filter::All && !selected {
+                continue;
             }
-            self.program_menu(ui);
-            self.tag_chips(ui);
-            far(ui, |ui| {
-                ui.add_space(space::TINY);
-                self.sort_menu(ui);
-                if !self.query.trim().is_empty() {
-                    let text = t!("top-results", count = self.results.len());
-                    ui.label(txt(&text, size::SMALL, Some(ui.visuals().text_color())));
-                }
-            });
-        });
+            // A filter counts what choosing it would show, with the tag
+            // and programs chosen, and one with none is dimmed (D96).
+            let folded = self.weaker_folded();
+            let n = self
+                .filter_counts
+                .as_ref()
+                .map_or(total, |c| c.kind(f, folded));
+            let dim = n == 0 && !selected;
+            let (fg, weak) = if selected {
+                let shade = text_shade(accent(), ui.visuals().dark_mode);
+                (shade, shade)
+            } else {
+                (ui.visuals().text_color(), ui.visuals().weak_text_color())
+            };
+            let job = pill_job(&f.label(), size::CONTROL, fg, Some((n.to_string(), weak)));
+            let pill = ui
+                .scope(|ui| {
+                    if dim {
+                        ui.multiply_opacity(DIMMED);
+                    }
+                    icons::pill(ui, filter_icon(f), job, accent(), selected)
+                })
+                .inner;
+            if pill.clicked() {
+                self.filter = f;
+                self.dirty = true;
+            }
+        }
+        self.program_menu(ui);
+        self.tag_chips(ui);
     }
 
     /// "Sort by" button and menu. Best match is offered only while searching.
@@ -543,19 +592,43 @@ impl App {
             let folded = self.weaker_folded();
             let counts = self.filter_counts.as_ref();
             let more = mode_button(ui, &t!("tags-more", count = rest.len()), false);
-            egui::Popup::menu(&more).show(|ui| {
-                ui.set_width(MENU_W);
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for (t, all) in rest {
+            let opened = more.clicked();
+            // A long list gets a search at its top, as the programs' has; a
+            // click in it keeps the menu open.
+            let searched = rest.len() > TAGS_WITHOUT_SEARCH;
+            egui::Popup::menu(&more)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_width(MENU_W);
+                    let mut words = Vec::new();
+                    if searched {
+                        let hint = t!("tags-search");
+                        let search_id = more.id.with("search");
+                        let (field, typed) =
+                            menu_search_words(ui, search_id, opened, &hint, MENU_W);
+                        ui.add_space(space::TINY);
+                        words = typed;
+                        let first = rest.iter().find(|(t, _)| matches(&words, &[t]));
+                        if enter_in(ui, &field) {
+                            clicked = first.map(|(t, _)| t.clone());
+                        }
+                        if first.is_none() {
+                            nothing_matches(ui, MENU_W, &t!("tags-none-match"));
+                        }
+                    }
+                    let list_id = more.id.with("list");
+                    steady_list(ui, list_id, opened, TAG_LIST_HEIGHT, |ui| {
+                        for (t, all) in rest.iter().filter(|(t, _)| matches(&words, &[t])) {
                             let n = counts.map_or(*all, |c| c.tag(t, folded));
                             if icons::menu_item(ui, Icon::Tag, &format!("{t}   {n}")).clicked() {
                                 clicked = Some(t.clone());
                             }
                         }
                     });
-            });
+                    if clicked.is_some() {
+                        ui.close();
+                    }
+                });
         }
         if let Some(t) = clicked {
             self.tag_filter = if is_active(&t) { None } else { Some(t) };
@@ -567,8 +640,21 @@ impl App {
     }
 }
 
+/// Up to this many tags in the "+N tags" menu, it has no search.
+const TAGS_WITHOUT_SEARCH: usize = 8;
+
+/// How tall the "+N tags" menu's list grows before it scrolls.
+const TAG_LIST_HEIGHT: f32 = 320.0;
+
+/// Between two filter chips, and between their rows when they wrap.
+const FILTER_GAP: f32 = 4.0;
+
 /// How big the search field's clear button is.
 const CLEAR_BUTTON: f32 = 26.0;
+
+/// Around the note under the search modes when search by meaning is off:
+/// its text starts where the modes' names start.
+const MODE_NOTE_MARGIN: Margin = Margin::symmetric(14, 6);
 
 /// The room the search field leaves after its text for its buttons, in any
 /// language: the gap, the button of search mode `mode` and the clear

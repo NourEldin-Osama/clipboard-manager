@@ -1505,7 +1505,10 @@ impl App {
                 title_lbl(ui, &t!("list-empty-title"), size::LARGE, strong);
                 ui.add_space(space::TINY);
                 if self.cfg.checklist.closed {
-                    let help = t!("list-empty-help", key = self.cfg.popup_hotkey.as_str());
+                    let help = match self.opening_keys() {
+                        Some(keys) => t!("list-empty-help", key = keys),
+                        None => t!("list-empty-help-no-key"),
+                    };
                     ui.label(txt(&help, size::BODY, Some(weak)));
                 } else {
                     ui.add_space(space::MEDIUM);

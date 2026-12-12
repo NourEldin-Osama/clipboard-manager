@@ -918,6 +918,9 @@ pub struct App {
     /// How wide the top bar's buttons were in the last frame, so the
     /// search field takes the rest.
     top_actions_w: f32,
+    /// How wide Sort by and the result count were in the last frame, so
+    /// the filter chips wrap in the rest of the row.
+    filter_end_w: f32,
     /// A text field in Settings had the keyboard when the keys were last
     /// looked at (see `keyboard`).
     settings_typing: bool,
@@ -1202,6 +1205,7 @@ impl App {
             keyboard_focus: false,
             settings_typing: false,
             top_actions_w: 300.0,
+            filter_end_w: 120.0,
             preview: None,
             viewer: None,
             loader: {

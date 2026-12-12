@@ -624,7 +624,32 @@ impl App {
                             .file_name()
                             .map(|f| f.to_string_lossy().into_owned())
                             .unwrap_or_else(|| line.to_string());
-                        if tip(ui.link(txt(&name, size::BODY, None)), line).clicked() {
+                        let parent = p
+                            .parent()
+                            .map(|x| x.display().to_string())
+                            .unwrap_or_default();
+                        // A long name is cut so its folder still shows; the
+                        // folder gets at most half the row.
+                        let width_of = |ui: &Ui, text: &str, size: f32| {
+                            let font = FontId::proportional(size);
+                            ui.fonts_mut(|f| {
+                                f.layout_no_wrap(text.to_string(), font, Color32::WHITE)
+                            })
+                            .size()
+                            .x
+                        };
+                        let gap = ui.spacing().item_spacing.x;
+                        let room = ui.available_width();
+                        let parent_width = width_of(ui, &parent, size::SMALL).min(room / 2.0);
+                        let name_room = (room - parent_width - gap).max(0.0);
+                        let name_cut = width_of(ui, &name, size::BODY) > name_room;
+                        let link_color = ui.visuals().hyperlink_color;
+                        let link =
+                            cut_line(ui, &name, name_room, size::BODY, link_color, Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        // A cut name shows whole under the pointer instead.
+                        let link = if name_cut { link } else { tip(link, line) };
+                        if link.clicked() {
                             if let Err(e) = reveal(&p) {
                                 self.set_error(log_error!(
                                     "error-opening-folder",
@@ -632,15 +657,9 @@ impl App {
                                 ));
                             }
                         }
-                        let parent = p
-                            .parent()
-                            .map(|x| x.display().to_string())
-                            .unwrap_or_default();
-                        ui.label(txt(
-                            &parent,
-                            size::SMALL,
-                            Some(ui.visuals().weak_text_color()),
-                        ));
+                        let weak = ui.visuals().weak_text_color();
+                        let parent_room = ui.available_width();
+                        cut_line(ui, &parent, parent_room, size::SMALL, weak, Sense::hover());
                     });
                 }
             }
@@ -933,6 +952,15 @@ impl App {
     fn photos_button(&mut self, _ui: &mut Ui, _it: &Item) {}
 
     pub(super) fn empty_details(&self, ui: &mut Ui) {
+        // A short window scrolls the keys rather than cutting them off.
+        egui::ScrollArea::vertical()
+            .id_salt("empty-details")
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.empty_details_keys(ui));
+    }
+
+    /// The empty pane's content: what to do, and the main keys.
+    fn empty_details_keys(&self, ui: &mut Ui) {
         ui.add_space(space::EMPTY_PAGE);
         ui.vertical_centered(|ui| {
             let weak = ui.visuals().weak_text_color();
