@@ -445,8 +445,12 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         if tip(
                             ui.add(
-                                egui::Label::new(txt(&format!("# {t}"), size::SMALL, Some(shade)))
-                                    .sense(Sense::click()),
+                                egui::Label::new(txt(
+                                    &t!("tags-chip", tag = t.as_str()),
+                                    size::SMALL,
+                                    Some(shade),
+                                ))
+                                .sense(Sense::click()),
                             ),
                             &t!("details-only-this-tag"),
                         )
@@ -509,7 +513,7 @@ impl App {
                     for (k, _) in suggestions {
                         let button = ui.add(
                             egui::Button::new(txt(
-                                &format!("+ {k}"),
+                                &t!("tags-add-one", tag = k.as_str()),
                                 size::SMALL,
                                 Some(tag_shade(tag_color(k), ui.visuals().dark_mode)),
                             ))

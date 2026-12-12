@@ -742,7 +742,7 @@ pub(super) fn tag_chips(ui: &Ui, tags: &[String], room: f32, rest_tint: f32) -> 
             let c = tag_color(t);
             let shade = tag_shade(c, v.dark_mode);
             let fill = c.gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 });
-            (text(&format!("# {t}"), shade), shade, fill)
+            (text(&t!("tags-chip", tag = t.as_str()), shade), shade, fill)
         })
         .collect();
     let more = |n: usize| -> Chip {

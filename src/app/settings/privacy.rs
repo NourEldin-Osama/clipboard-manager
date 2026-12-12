@@ -174,12 +174,7 @@ impl App {
                                 }
                                 row(ui, |ui| {
                                     ui.add_space(space::SMALL);
-                                    lbl(
-                                        ui,
-                                        &t!("settings-rule-programs").to_uppercase(),
-                                        size::SMALL,
-                                        weak,
-                                    );
+                                    lbl(ui, &t!("settings-rule-programs-title"), size::SMALL, weak);
                                 });
                                 let list = button.id.with("list");
                                 steady_list(ui, list, opened, RULE_LIST_HEIGHT, |ui| {

@@ -620,7 +620,8 @@ impl App {
                     steady_list(ui, list_id, opened, TAG_LIST_HEIGHT, |ui| {
                         for (t, all) in rest.iter().filter(|(t, _)| matches(&words, &[t])) {
                             let n = counts.map_or(*all, |c| c.tag(t, folded));
-                            if icons::menu_item(ui, Icon::Tag, &format!("{t}   {n}")).clicked() {
+                            let label = t!("tags-with-count", tag = t.as_str(), count = n);
+                            if icons::menu_item(ui, Icon::Tag, &label).clicked() {
                                 clicked = Some(t.clone());
                             }
                         }
