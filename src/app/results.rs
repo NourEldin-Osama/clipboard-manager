@@ -16,14 +16,14 @@ pub(super) const RESEARCH_EVERY: Duration = Duration::from_millis(400);
 #[derive(Default)]
 pub(super) struct WeakerLink {
     /// The search text it is open for; `None` while it is closed.
-    pub(super) open_for: Option<String>,
+    open_for: Option<String>,
 }
 
 impl WeakerLink {
     /// New results `hits` for `query`: the ones to show, and the weaker
     /// ones that wait under the closed link. Another search text closes
     /// it, also when the one it was opened for comes back later.
-    pub(super) fn fold(&mut self, query: &str, hits: Vec<Hit>) -> (Vec<Hit>, Vec<Hit>) {
+    fn fold(&mut self, query: &str, hits: Vec<Hit>) -> (Vec<Hit>, Vec<Hit>) {
         if self.is_open(query) {
             return (hits, Vec::new());
         }
@@ -31,12 +31,12 @@ impl WeakerLink {
         hits.into_iter().partition(|h| !h.weak)
     }
 
-    pub(super) fn is_open(&self, query: &str) -> bool {
+    fn is_open(&self, query: &str) -> bool {
         self.open_for.as_deref() == Some(query)
     }
 
     /// The user opens the link for `query`, or closes it.
-    pub(super) fn choose(&mut self, query: &str, open: bool) {
+    fn choose(&mut self, query: &str, open: bool) {
         self.open_for = open.then(|| query.to_string());
     }
 }
@@ -57,7 +57,7 @@ pub(super) struct ListState {
     /// `search::program_key`; all when empty.
     pub(super) program_filter: Vec<String>,
     /// For which search text the weaker matches are open below their link.
-    pub(super) weaker_link: WeakerLink,
+    weaker_link: WeakerLink,
     pub(super) selected: Option<u64>,
     /// The item the app selected by itself for the results: until another
     /// is picked, a better ranking that comes later moves the selection to
@@ -181,7 +181,7 @@ impl App {
         }
     }
 
-    pub(super) fn show_results(&mut self, (hits, counts): search::Found) {
+    fn show_results(&mut self, (hits, counts): search::Found) {
         self.searching = false;
         self.filter_counts = Some(counts);
         // Weaker matches wait under their link, unless it was opened for

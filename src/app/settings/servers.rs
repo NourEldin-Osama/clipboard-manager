@@ -209,10 +209,6 @@ fn kind_name(kind: ServerKind) -> String {
     }
 }
 
-fn is_search(model: &Model) -> bool {
-    model.is_search()
-}
-
 /// The models for one job, as references, in the order of the servers.
 pub(super) fn models_for(d: &Config, search: bool) -> Vec<ModelRef> {
     d.servers
@@ -221,18 +217,13 @@ pub(super) fn models_for(d: &Config, search: bool) -> Vec<ModelRef> {
             server
                 .models
                 .iter()
-                .filter(move |m| is_search(m) == search)
+                .filter(move |m| m.is_search() == search)
                 .map(|m| ModelRef {
                     server: server.id,
                     model: m.id,
                 })
         })
         .collect()
-}
-
-/// Whether `at` names a model for the job.
-pub(super) fn is_model_for(d: &Config, at: Option<ModelRef>, search: bool) -> bool {
-    d.is_model_for(at, search)
 }
 
 /// A new type fills in its usual address and name, unless the user typed
@@ -537,7 +528,7 @@ fn models_found<'a>(
             let models: Vec<&Model> = server
                 .models
                 .iter()
-                .filter(|m| is_search(m) == search)
+                .filter(|m| m.is_search() == search)
                 .filter(|m| {
                     let label = model_label(m);
                     let texts = [&label, &m.model, listed_name(&m.model), server.label()];
@@ -787,7 +778,7 @@ fn finish_fill(
                 t!(
                     "settings-model-fill-found",
                     name = super::bidi::isolate(&entry.name),
-                    tokens = crate::app::thousands(entry.limit.context)
+                    tokens = thousands(entry.limit.context)
                 )
             } else {
                 t!(
@@ -1575,7 +1566,7 @@ impl App {
         let chosen = if search { d.search_model } else { d.read_model };
         let current = chosen
             .and_then(|at| d.model(at))
-            .filter(|(_, m)| is_search(m) == search)
+            .filter(|(_, m)| m.is_search() == search)
             .map(|(server, m)| {
                 t!(
                     "settings-model-on-server",
@@ -2084,7 +2075,7 @@ impl App {
                 let id = model.id;
                 let open = editor.open == Some(id);
                 ui.push_id(id, |ui| {
-                    let job = if is_search(model) {
+                    let job = if model.is_search() {
                         t!("settings-model-job-search")
                     } else {
                         t!("settings-model-job-read")
@@ -2136,7 +2127,7 @@ impl App {
                         }
                         if open {
                             // The server's default model is the one it embeds with.
-                            let (listed, default) = if is_search(model) {
+                            let (listed, default) = if model.is_search() {
                                 (found.for_search(), default_name.as_deref())
                             } else {
                                 (found.listed.as_slice(), None)
@@ -2194,7 +2185,7 @@ impl App {
                 let kind = editor.server.kind;
                 if let Some(model) = editor.server.models.iter_mut().find(|m| m.id == id) {
                     let name = match model.model.trim() {
-                        "" if is_search(model) => default_name.clone().unwrap_or_default(),
+                        "" if model.is_search() => default_name.clone().unwrap_or_default(),
                         "" => String::new(),
                         name => name.to_string(),
                     };
@@ -2589,9 +2580,9 @@ fn read_prompt(ui: &mut Ui, r: &mut ReadSettings) {
 /// the job of its first model, and whether it has models for both jobs,
 /// which one llama-server can't run.
 fn llama_role(server: &Server) -> (crate::llama::Role, bool) {
-    let has = |search: bool| server.models.iter().any(|m| is_search(m) == search);
+    let has = |search: bool| server.models.iter().any(|m| m.is_search() == search);
     let role = match server.models.first() {
-        Some(m) if !is_search(m) => crate::llama::Role::Read,
+        Some(m) if !m.is_search() => crate::llama::Role::Read,
         _ => crate::llama::Role::Search,
     };
     (role, has(true) && has(false))
@@ -3232,7 +3223,7 @@ mod tests {
         };
         let mut d = Config::default();
         let server = found_server(&d, &found);
-        let jobs: Vec<bool> = server.models.iter().map(is_search).collect();
+        let jobs: Vec<bool> = server.models.iter().map(Model::is_search).collect();
         assert_eq!(jobs, [true, false], "{:?}", server.models);
         let ModelJob::Read(read) = &server.models[1].job else {
             panic!("a reading model");

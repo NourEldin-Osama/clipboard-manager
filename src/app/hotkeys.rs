@@ -1,12 +1,17 @@
 //! The global shortcuts: registering them with Windows, and Win+V for the
 //! quick popup with its Explorer restart (D109).
 
+use std::sync::atomic::AtomicU64;
+
+use global_hotkey::hotkey::Code;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
 use super::*;
 
 /// Keeps the registrations alive; dropping the manager unregisters them.
 pub(super) struct Hotkeys {
     /// Also asked again for Win+V while Explorer holds it (`win_v_logic`).
-    pub(super) manager: GlobalHotKeyManager,
+    manager: GlobalHotKeyManager,
 }
 
 /// Where Win+V for the popup stands (D109).
@@ -29,7 +34,7 @@ pub(crate) enum WinV {
 
 impl WinV {
     /// Waiting, asking again in a while.
-    pub(super) fn waiting() -> Self {
+    fn waiting() -> Self {
         WinV::Waiting {
             next: Instant::now() + WIN_V_RETRY,
             fast_until: None,
@@ -39,9 +44,9 @@ impl WinV {
 
 /// How often the app asks for Win+V while Explorer holds it, and how often
 /// right after it restarts Explorer.
-pub(super) const WIN_V_RETRY: Duration = Duration::from_secs(30);
+const WIN_V_RETRY: Duration = Duration::from_secs(30);
 
-pub(super) const WIN_V_RETRY_FAST: Duration = Duration::from_millis(500);
+const WIN_V_RETRY_FAST: Duration = Duration::from_millis(500);
 
 /// How long the news that Win+V changed hands stays: it comes seconds
 /// after the click, while the taskbar comes back, so it stays longer than
@@ -53,24 +58,24 @@ pub(super) const WIN_V_NEWS_FOR: Duration = Duration::from_secs(4);
 /// given, so that handler reads the current ids from here.
 #[derive(Default)]
 pub(super) struct HotkeyIds {
-    pub(super) popup: AtomicU64,
-    pub(super) window: AtomicU64,
-    pub(super) ignore: AtomicU64,
+    popup: AtomicU64,
+    window: AtomicU64,
+    ignore: AtomicU64,
     /// Win+V, which opens the popup too (D109).
-    pub(super) win_v: AtomicU64,
+    win_v: AtomicU64,
 }
 
-pub(super) const NO_HOTKEY: u64 = u64::MAX;
+const NO_HOTKEY: u64 = u64::MAX;
 
 /// Win+V, which opens the popup when the setting is on (D109).
-pub(super) fn win_v_hotkey() -> HotKey {
+fn win_v_hotkey() -> HotKey {
     HotKey::new(Some(Modifiers::META), Code::KeyV)
 }
 
 /// What to show when Windows' list of turned-off Win shortcuts couldn't
 /// take the V key.
 #[cfg(windows)]
-pub(super) fn win_v_error(e: &anyhow::Error) -> String {
+fn win_v_error(e: &anyhow::Error) -> String {
     if e.downcast_ref::<crate::win_v::Full>().is_some() {
         log_error!("error-win-v-full")
     } else {
@@ -176,7 +181,7 @@ impl App {
     /// Registers Win+V for the popup while the setting is on (D109). While
     /// Explorer still holds it, the app waits and asks again (`win_v_logic`).
     /// `taken` are the app's other shortcuts, just registered.
-    pub(super) fn register_win_v(
+    fn register_win_v(
         &mut self,
         manager: &GlobalHotKeyManager,
         taken: &[Option<HotKey>],

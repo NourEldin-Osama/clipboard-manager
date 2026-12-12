@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Key, RichText, Sense, Stroke, TextureHandle, Vec2,
 };
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use global_hotkey::hotkey::{HotKey, Modifiers};
 
 use crate::clipboard::{self, Capture, Captured, Flags, SkipReason};
 use crate::code_colors::CodeColors;
@@ -28,7 +27,7 @@ use crate::library::{Library, Removed};
 use crate::paste;
 use crate::search::{self, Filter, Hit, Searcher};
 use crate::store::{looks_like_link, Item, Kind, Origin, Store};
-use crate::tray::{Tray, TrayCmd, TrayLook};
+use crate::tray::{Tray, TrayCmd};
 use crate::update::{self, Release};
 use crate::worker::{Event, Job, Worker};
 
@@ -1351,8 +1350,8 @@ impl App {
         log::info!("the history is 90% full: {used} of {limit} items");
         let text = t!(
             "toast-history-almost-full",
-            used = thousands(used),
-            limit = t!("settings-history-items", size = thousands(limit))
+            used = thousands(used as u64),
+            limit = t!("settings-history-items", size = thousands(limit as u64))
         );
         let toast = self.toast_with(text, Duration::from_secs(10));
         toast.icon = Some(icons::Icon::Warning);
@@ -1947,7 +1946,7 @@ fn run_total(total: usize, before: usize, left: usize) -> usize {
 }
 
 /// A whole number with commas between its thousands: "5,000".
-fn thousands(n: impl std::fmt::Display) -> String {
+fn thousands(n: u64) -> String {
     n.to_string()
         .as_bytes()
         .rchunks(3)
@@ -2103,8 +2102,8 @@ mod tests {
 
     #[test]
     fn big_numbers_get_commas() {
-        assert_eq!(thousands(7_usize), "7");
-        assert_eq!(thousands(32768_u64), "32,768");
-        assert_eq!(thousands(1_048_576_u64), "1,048,576");
+        assert_eq!(thousands(7), "7");
+        assert_eq!(thousands(32768), "32,768");
+        assert_eq!(thousands(1_048_576), "1,048,576");
     }
 }

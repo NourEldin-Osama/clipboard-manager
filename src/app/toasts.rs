@@ -40,13 +40,13 @@ pub(super) struct Toast {
 impl Toast {
     /// A newer message may push it out: not the update's, not a question
     /// waiting for its answer, and not one that stays until it is closed.
-    pub(super) fn can_be_pushed_out(&self) -> bool {
+    fn can_be_pushed_out(&self) -> bool {
         self.update.is_none() && self.question.is_none() && self.how_long != Duration::MAX
     }
 
     /// It holds the text of a copy that wasn't saved: for Show, or in its
     /// Save anyway.
-    pub(super) fn holds_secret(&self) -> bool {
+    fn holds_secret(&self) -> bool {
         self.secret.is_some() || matches!(self.action, Some((_, Command::SaveSkipped(_))))
     }
 
@@ -61,17 +61,13 @@ impl Toast {
 
 /// How long a "Not saved" message keeps the copy's text while no window
 /// shows it (D57). Its own time waits meanwhile, which could be hours.
-pub(super) const SECRET_UNSEEN_FOR: Duration = Duration::from_secs(60);
+const SECRET_UNSEEN_FOR: Duration = Duration::from_secs(60);
 
 /// Lets go of the copy's text that `toast` holds once no window showed it
 /// for `SECRET_UNSEEN_FOR` up to `now`; the message stays, without Show and
 /// Save anyway. `seen`: a window shows it now. Returns how long it may keep
 /// the text from now on, if it holds any.
-pub(super) fn forget_unseen_secret(
-    toast: &mut Toast,
-    now: Instant,
-    seen: bool,
-) -> Option<Duration> {
+fn forget_unseen_secret(toast: &mut Toast, now: Instant, seen: bool) -> Option<Duration> {
     if !toast.holds_secret() {
         return None;
     }
@@ -88,7 +84,7 @@ pub(super) fn forget_unseen_secret(
 
 /// How long a message without a button shows: a word or two at a glance, a
 /// sentence as long as a message that names a key.
-pub(super) fn message_time(text: &str) -> Duration {
+fn message_time(text: &str) -> Duration {
     if text.split_whitespace().count() > 2 {
         KEY_HINT_FOR
     } else {
@@ -102,7 +98,7 @@ pub(super) fn message_time(text: &str) -> Duration {
 pub(super) const MAX_TOASTS: usize = 3;
 
 /// The message a new one pushes out, if the stack is full.
-pub(super) fn toast_to_push_out(toasts: &[Toast]) -> Option<usize> {
+fn toast_to_push_out(toasts: &[Toast]) -> Option<usize> {
     if toasts.len() < MAX_TOASTS {
         return None;
     }
@@ -117,7 +113,7 @@ pub(super) const DELETED_MESSAGE_FOR: Duration = Duration::from_secs(8);
 pub(super) const KEY_HINT_FOR: Duration = Duration::from_secs(4);
 
 /// How long a message of one or two words stays.
-pub(super) const SHORT_MESSAGE_FOR: Duration = Duration::from_millis(1400);
+const SHORT_MESSAGE_FOR: Duration = Duration::from_millis(1400);
 
 /// The messages showing, the newest last, and what runs their time.
 #[derive(Default)]
@@ -134,14 +130,15 @@ pub(super) struct Messages {
 }
 
 /// What a step of the messages' time leaves the app to do.
-pub(super) struct Ticked {
+struct Ticked {
     /// The time that ran for what the window shows under no pointer: the
     /// deletes that can still be undone wait as long.
-    pub(super) window_time: Duration,
+    window_time: Duration,
     /// When to look again, to let go of a held-back copy nobody saw.
-    pub(super) forget_secret_in: Option<Duration>,
-    /// Something shows a message, so its time needs more frames.
-    pub(super) is_showing: bool,
+    forget_secret_in: Option<Duration>,
+    /// Something shows a message, so its time needs more frames. Read
+    /// before the app lets go of the deletes whose time is up.
+    is_showing: bool,
 }
 
 impl Messages {
@@ -149,7 +146,7 @@ impl Messages {
     /// second line. With three showing, the oldest that may go goes, never
     /// the update's or a question; a delete it could undo stays in the undo
     /// history for Ctrl+Z.
-    pub(super) fn push(&mut self, text: String, how_long: Duration) -> &mut Toast {
+    fn push(&mut self, text: String, how_long: Duration) -> &mut Toast {
         if let Some(at) = toast_to_push_out(&self.list) {
             self.list.remove(at);
         }
@@ -176,7 +173,7 @@ impl Messages {
     /// Runs the messages' time up to `now`: only while something shows
     /// them (`shown` for the window, the note for its own message) and the
     /// pointer is not on them. A message whose time is up goes.
-    pub(super) fn tick(&mut self, now: Instant, shown: bool) -> Ticked {
+    fn tick(&mut self, now: Instant, shown: bool) -> Ticked {
         let last = self.last_tick.replace(now);
         let step = last.map_or(Duration::ZERO, |last| now - last);
         // A note on the screen shows its message while the window doesn't.
@@ -253,7 +250,7 @@ impl App {
 mod tests {
     use super::*;
 
-    /// A message of `how_long`, as `toast_with` makes it.
+    /// A message of `how_long`, as `Messages::push` makes it.
     fn message(id: u64, how_long: Duration) -> Toast {
         Toast {
             text: format!("message {id}"),

@@ -913,7 +913,7 @@ impl LayoutButton {
             let edge = Stroke::new(1.0, accent().gamma_multiply(0.55));
             ui.painter()
                 .rect(rect, round, face, edge, egui::StrokeKind::Inside);
-            if self.is_toggle && resp.hovered() {
+            if self.is_toggle && (resp.hovered() || is_pressed) {
                 ui.painter().rect_filled(rect, round, lit(is_pressed));
             }
         } else if is_pressed {

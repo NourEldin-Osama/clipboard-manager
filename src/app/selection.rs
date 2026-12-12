@@ -6,7 +6,7 @@ use super::*;
 /// What Copy together puts on the clipboard: the texts, links and file
 /// paths of `items`, one after another; with how many there are and how
 /// many pictures are left out.
-pub(super) fn texts_together<'a>(items: impl Iterator<Item = &'a Item>) -> (usize, String, usize) {
+fn texts_together<'a>(items: impl Iterator<Item = &'a Item>) -> (usize, String, usize) {
     let (pictures, texts): (Vec<_>, Vec<_>) = items.partition(|it| it.kind == Kind::Image);
     let texts: Vec<&str> = texts.iter().map(|it| it.text.trim_end()).collect();
     (texts.len(), texts.join("\n"), pictures.len())
@@ -243,7 +243,7 @@ impl App {
     }
 
     /// Where the selected card was drawn, with cards stacked in columns.
-    pub(super) fn selected_place(&self) -> Option<egui::Rect> {
+    fn selected_place(&self) -> Option<egui::Rect> {
         let id = self.list.selected?;
         self.grid_places
             .iter()

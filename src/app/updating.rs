@@ -54,10 +54,10 @@ pub(super) enum UpdateMsg {
 }
 
 /// How often a running app looks for a new release.
-pub(super) const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
+const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 /// After a failed background check (offline, say), try again sooner.
-pub(super) const UPDATE_RETRY: Duration = Duration::from_secs(3600);
+const UPDATE_RETRY: Duration = Duration::from_secs(3600);
 
 /// The message of the previous version, back in place of an update to
 /// `version` that never worked. It stays until closed.
@@ -91,7 +91,7 @@ impl App {
         self.next_update_check = Instant::now() + UPDATE_EVERY;
     }
 
-    pub(super) fn download_update(&mut self, r: Release, ctx: &egui::Context) {
+    fn download_update(&mut self, r: Release, ctx: &egui::Context) {
         let progress = Arc::new(Progress::default());
         let (tx, rx) = channel();
         let (p, rr, c) = (progress.clone(), r.clone(), ctx.clone());
@@ -224,7 +224,7 @@ impl App {
     }
 
     /// Swaps in the downloaded version and starts it.
-    pub(super) fn restart_to_update(&mut self, ctx: &egui::Context) {
+    fn restart_to_update(&mut self, ctx: &egui::Context) {
         let UpdateState::Ready(r, path) = &self.update else {
             return;
         };

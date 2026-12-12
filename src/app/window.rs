@@ -1,6 +1,8 @@
 //! The main window: showing and hiding it from any thread, keeping its place
 //! and size, and noticing when something outside the app shows it (D107).
 
+use crate::tray::TrayLook;
+
 use super::*;
 
 /// Shows and hides the main window and the quick popup from any thread:
@@ -68,7 +70,7 @@ impl WindowCtl {
     }
 
     /// Shows the full window now; only on the app's own thread, in a frame.
-    pub(super) fn show_now(&self) {
+    fn show_now(&self) {
         self.main_window(egui::ViewportCommand::Visible(true));
         self.main_window(egui::ViewportCommand::Minimized(false));
         self.main_window(egui::ViewportCommand::Focus);
@@ -149,11 +151,7 @@ pub(super) fn keep_window_state(
 /// can't tell). A show counts only once the window has been seen off the
 /// screen (`hide_took_effect`): a hide takes effect at the end of a frame,
 /// so the window is still shown in the frame that hides it.
-pub(super) fn is_outside_show(
-    hide_took_effect: &mut bool,
-    is_hidden: bool,
-    is_shown: Option<bool>,
-) -> bool {
+fn is_outside_show(hide_took_effect: &mut bool, is_hidden: bool, is_shown: Option<bool>) -> bool {
     if !is_hidden {
         *hide_took_effect = false;
         return false;
@@ -170,7 +168,7 @@ pub(super) fn is_outside_show(
 
 impl App {
     /// Shows the full window when asked, from the app's own thread.
-    pub(super) fn show_logic(&mut self) {
+    fn show_logic(&mut self) {
         if self.win.show_wanted.swap(false, Ordering::SeqCst) {
             self.win.show_now();
         }

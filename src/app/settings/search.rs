@@ -86,7 +86,7 @@ impl App {
         let state = self.meaning_state();
         // Without a search model in use, the ones found on this PC come first.
         let in_use =
-            d.search_engine == SearchEngine::Server && is_model_for(d, d.search_model, true);
+            d.search_engine == SearchEngine::Server && d.is_model_for(d.search_model, true);
         self.local_servers.look(ui.ctx());
         let failing = state.0 == RED;
         // The model programs show in one section only: search's first.
@@ -100,7 +100,7 @@ impl App {
                 self.failure_row(ui, error, Command::TrySearchAgain);
             }
             // Turned on with no model picked yet: the first one there is.
-            if d.search_engine != engine && !is_model_for(d, d.search_model, true) {
+            if d.search_engine != engine && !d.is_model_for(d.search_model, true) {
                 d.search_model = models_for(d, true).first().copied();
             }
             if !in_use {
@@ -110,7 +110,7 @@ impl App {
             // in use under Advanced, as most people keep the model they set
             // up once. A model still to choose comes first, as its menu did.
             let model_in_use =
-                d.search_engine == SearchEngine::Server && is_model_for(d, d.search_model, true);
+                d.search_engine == SearchEngine::Server && d.is_model_for(d.search_model, true);
             if d.search_engine == SearchEngine::Off {
                 note(ui, &t!("settings-model-off-note"));
             } else {
@@ -211,7 +211,7 @@ impl App {
                     segmented(ui, &mut d.read_engine, &engines);
                 },
             );
-            if d.read_engine != engine && !is_model_for(d, d.read_model, false) {
+            if d.read_engine != engine && !d.is_model_for(d.read_model, false) {
                 d.read_model = models_for(d, false).first().copied();
             }
             // How reading goes with the reader in use, and why it fails.
@@ -222,7 +222,7 @@ impl App {
                     self.failure_row(ui, Some(error), Command::TryReadingAgain);
                 }
             }
-            let model_in_use = is_model_for(d, d.read_model, false);
+            let model_in_use = d.is_model_for(d.read_model, false);
             if d.read_engine == ReadEngine::Server && !model_in_use {
                 self.found_rows(ui, d, false);
             }

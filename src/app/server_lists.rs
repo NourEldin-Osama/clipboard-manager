@@ -5,7 +5,7 @@ use super::*;
 
 /// What `LocalServers` finds: the model servers that answer, and the
 /// model programs installed.
-pub(super) type FoundLocally = (
+type FoundLocally = (
     Vec<crate::embed::local::LocalServer>,
     Vec<crate::embed::programs::Program>,
 );
@@ -22,7 +22,7 @@ pub(super) struct LocalServers {
 }
 
 impl LocalServers {
-    pub(super) const AGAIN: Duration = Duration::from_secs(30);
+    const AGAIN: Duration = Duration::from_secs(30);
 
     /// Looks for them, unless that is running or was done just now.
     pub(super) fn look(&mut self, ctx: &egui::Context) {
@@ -77,8 +77,8 @@ impl LocalServers {
 #[derive(Default)]
 pub(super) struct ServerLists {
     /// By the server's address and key.
-    pub(super) found: HashMap<String, ListedModels>,
-    pub(super) pending: HashMap<String, Receiver<ListedModels>>,
+    found: HashMap<String, ListedModels>,
+    pending: HashMap<String, Receiver<ListedModels>>,
 }
 
 /// What a server offers, or the error to show and where Unsloth Studio runs
@@ -87,7 +87,7 @@ pub(super) type ModelsFound = Result<crate::embed::server::ServerModels, (String
 
 /// The ids of the models a server lists, and the names it gives some of
 /// them besides, by id.
-pub(super) type ListedModels = (Vec<String>, HashMap<String, String>);
+type ListedModels = (Vec<String>, HashMap<String, String>);
 
 impl ServerLists {
     pub(super) fn key(server: &crate::config::Server) -> String {
