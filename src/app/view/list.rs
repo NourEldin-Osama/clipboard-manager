@@ -393,7 +393,8 @@ pub(super) fn paint_row(
     );
     // Under the pointer the hover buttons take the row's far end. The text
     // stays as it is at rest and ends in a short fade before them, so
-    // nothing in the row moves or is cut anew.
+    // nothing in the row moves or is cut anew: but for a line that reads
+    // against the window (`room_under_pointer`).
     let buttons_edge = rect.right() - HOVER_BUTTONS;
     let text_painter = if hot {
         let before_buttons = Rect::from_min_max(rect.min, Pos2::new(buttons_edge, rect.bottom()));
@@ -549,13 +550,16 @@ pub(super) fn paint_row(
     ));
     let title_color = v.strong_text_color();
     let weak = v.weak_text_color();
+    // How much of the text column the hover buttons and the fade leave.
+    let clear = hot.then_some(buttons_edge - HOVER_FADE - x);
+    let shown = shown_title(it, compact);
     let title = text_lines(
         ui,
-        &shown_title(it, compact),
+        &shown,
         terms,
         FontId::proportional(size::BODY),
         title_color,
-        across.title_width,
+        room_under_pointer(&shown, across.title_width, clear),
         title_lines.max(1),
     );
     // One line sits on the first line's middle, beside the icon; a title's
@@ -581,7 +585,8 @@ pub(super) fn paint_row(
     }
     let chip = second.as_ref().and_then(|second| {
         let top = rect.top() + 32.0;
-        second.paint(ui, &text_painter, column, top, terms, fill.is_some())
+        let place = LinePlace { column, top, clear };
+        second.paint(ui, &text_painter, place, terms, fill.is_some())
     });
 
     if hot {
@@ -691,8 +696,8 @@ impl Across {
         let kind = if compact { ONE_LINE_SLOT } else { 38.0 };
         let text_start = ROW_PADDING + gutter + kind + 12.0;
         let right_w = time_column + 8.0;
-        let text_width = (width - text_start - right_w - 8.0).max(40.0);
-        let title_width = (text_width - badges).max(40.0);
+        let text_width = (width - text_start - right_w - 8.0).max(LEAST_TEXT);
+        let title_width = (text_width - badges).max(LEAST_TEXT);
         Self {
             gutter,
             kind,
@@ -817,6 +822,16 @@ struct SecondLine<'a> {
     tags: &'a [String],
 }
 
+/// Where a row's second line goes.
+struct LinePlace {
+    /// The text column, mirrored with the row.
+    column: Rect,
+    top: f32,
+    /// Under the pointer, how much of the column the hover buttons and
+    /// their fade leave.
+    clear: Option<f32>,
+}
+
 impl<'a> SecondLine<'a> {
     /// What the second line of `it`'s row shows, `program` being the
     /// program it came from once that has been read. None when there is
@@ -852,8 +867,7 @@ impl<'a> SecondLine<'a> {
         &self,
         ui: &Ui,
         p: &egui::Painter,
-        column: Rect,
-        top: f32,
+        LinePlace { column, top, clear }: LinePlace,
         terms: &[String],
         on_tint: bool,
     ) -> Option<Rect> {
@@ -885,6 +899,8 @@ impl<'a> SecondLine<'a> {
             .as_ref()
             .map_or(0.0, |chip| space::SMALL + chip.size(ROW_CHIP_PADDING).x);
         let text_end = column.right() - tags_room - chip_room;
+        // Under the pointer, where the hover buttons' fade starts.
+        let clear_end = clear.map(|clear| column.left() + clear);
         let mut x = column.left();
         if let Some((name, icon)) = &self.program {
             let at = place(x, Vec2::splat(PROGRAM_ICON));
@@ -894,6 +910,7 @@ impl<'a> SecondLine<'a> {
             }
             x += PROGRAM_ICON + space::TINY;
             let room = (text_end - x).max(0.0);
+            let room = room_under_pointer(name, room, clear_end.map(|end| end - x));
             paint_text(&mut x, one_line(ui, name, &[], font.clone(), weak, room));
         }
         if let Some(fact) = &self.fact {
@@ -904,6 +921,7 @@ impl<'a> SecondLine<'a> {
                 .as_ref()
                 .map_or(0.0, |dot| dot.size().x + 2.0 * space::TINY);
             let room = text_end - x - before;
+            let room = room_under_pointer(fact, room, clear_end.map(|end| end - x - before));
             if room >= LEAST_FACT {
                 if let Some(dot) = dot {
                     x += space::TINY;
@@ -1009,6 +1027,8 @@ fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
 /// The room the hover buttons take at a row's far end, and how wide the
 /// fade is in which the row's text ends before them.
 const HOVER_BUTTONS: f32 = 150.0;
+/// The least width a row's text is cut to, however narrow the row.
+const LEAST_TEXT: f32 = 40.0;
 const HOVER_FADE: f32 = 16.0;
 
 /// A fade over `rect` in reading direction: from clear at its reading
@@ -1043,6 +1063,25 @@ fn paint_fade(p: &egui::Painter, rect: Rect, color: Color32) {
 
 /// One line of item text cut to `width`, query terms highlighted; Arabic in
 /// reading order.
+/// Whether a row's line of `text` reads right to left, as `text_lines`
+/// lays it out.
+fn reads_rtl(text: &str) -> bool {
+    let first = text.lines().next().unwrap_or("");
+    bidi::has_rtl(text) && (i18n::rtl() || bidi::starts_rtl(first, false))
+}
+
+/// How wide a row's line of `text` may be: `room` at rest, and under the
+/// pointer too when it reads the window's way, as its last words then go
+/// under the hover buttons, behind their fade. A line that reads the other
+/// way has its first words at that end, so it is cut anew to the `clear`
+/// part of its room, which the buttons leave (`None` away from the pointer).
+fn room_under_pointer(text: &str, room: f32, clear: Option<f32>) -> f32 {
+    match clear {
+        Some(clear) if reads_rtl(text) != i18n::rtl() => room.min(clear.max(LEAST_TEXT)),
+        _ => room,
+    }
+}
+
 pub(super) fn one_line(
     ui: &Ui,
     text: &str,
@@ -2461,6 +2500,46 @@ mod tests {
                 .collect();
             assert!(moved.is_empty(), "rtl {rtl}, hot {hot}: {moved:?}");
         }
+
+        // Without tags the name reaches the time. It is Latin, so in Arabic
+        // it reads against the window, with its first words at the far
+        // end: under the pointer it is cut anew to end before the buttons'
+        // fade, so those words stay readable.
+        long.tags.clear();
+        let at_rest = painted_row(&long, Some((program, true)), false);
+        let hovered = painted_row(&long, Some((program, true)), true);
+        let resting = at_rest.text("Inventory and Order");
+        let name = hovered.text("Inventory and Order");
+        let buttons = along(hovered.row).1 - HOVER_BUTTONS;
+        assert!(along(resting).1 > buttons, "rtl {rtl}: {resting:?}");
+        if rtl {
+            assert!(
+                along(name).1 <= buttons - HOVER_FADE + 0.5,
+                "{name:?} {buttons}"
+            );
+            assert!(name.width() < resting.width(), "{name:?} {resting:?}");
+        } else {
+            assert_eq!(name, resting);
+        }
+    }
+
+    /// Under the pointer a line that reads the window's way keeps its room,
+    /// as its last words go under the hover buttons. One that reads the
+    /// other way is cut to what the buttons leave, never below the least.
+    #[test]
+    fn a_line_against_the_window_is_cut_anew_under_the_pointer() {
+        assert!(!i18n::rtl());
+        let (room, clear) = (300.0, Some(120.0));
+        let arabic =
+            "\u{645}\u{648}\u{639}\u{62f} \u{627}\u{644}\u{627}\u{62c}\u{62a}\u{645}\u{627}\u{639}";
+        assert_eq!(room_under_pointer("Invoice 4821", room, None), room);
+        assert_eq!(room_under_pointer("Invoice 4821", room, clear), room);
+        assert_eq!(room_under_pointer(arabic, room, None), room);
+        assert_eq!(room_under_pointer(arabic, room, clear), 120.0);
+        assert_eq!(room_under_pointer(arabic, room, Some(-20.0)), LEAST_TEXT);
+        // Latin first: the line reads left to right, whatever follows.
+        let mixed = format!("Invoice {arabic}");
+        assert_eq!(room_under_pointer(&mixed, room, clear), room);
     }
 
     #[test]
