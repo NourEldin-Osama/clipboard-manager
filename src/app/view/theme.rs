@@ -729,6 +729,8 @@ pub(crate) fn style(ctx: &egui::Context, panels: crate::config::DarkPanels) {
         // Nothing moves when Windows' "Animation effects" is off.
         if !crate::screen::animations_on() {
             s.animation_time = 0.0;
+            // A list then jumps to the row asked for, too.
+            s.scroll_animation = egui::style::ScrollAnimation::none();
         }
         s.spacing.button_padding = BUTTON_PADDING;
         // A list or a page shows that it goes on: the scroll bar's handle

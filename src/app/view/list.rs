@@ -1328,17 +1328,27 @@ impl App {
                 let color = line_color(ui.visuals().dark_mode);
                 ui.painter().hline(x, y, Stroke::new(1.0, color));
             }
+            // Only the rows that show glide: one that comes into view is
+            // at its place, not on its way from where it last showed.
+            let (row_ids, row_tops): (Vec<u64>, Vec<f32>) = lines
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| shown(*i))
+                .filter_map(|(i, l)| match l {
+                    Line::Row(r) => Some((results[*r].id, ys[i])),
+                    Line::Header(..) | Line::WeakerLink => None,
+                })
+                .unzip();
+            let glides = egui::Id::unique(("row-glides", in_popup));
+            let on_the_way = motion::glide(ui.ctx(), glides, &row_ids, &row_tops, glide);
+            let mut tops = on_the_way.into_iter();
             for (i, l) in lines.iter().enumerate() {
                 let h = height(i);
                 if !shown(i) {
                     continue;
                 }
                 let top = match l {
-                    Line::Row(r) => ui.ctx().animate_value_with_time(
-                        egui::Id::unique(("row-y", results[*r].id)),
-                        ys[i],
-                        glide,
-                    ),
+                    Line::Row(_) => tops.next().unwrap_or(ys[i]),
                     Line::Header(..) | Line::WeakerLink => ys[i],
                 };
                 let rect =

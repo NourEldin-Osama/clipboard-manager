@@ -424,8 +424,9 @@ fn model_option(
         egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, spoken.join(", "))
     });
     if resp.gained_focus() {
-        // The arrow keys move through the list; the row they reach shows.
-        resp.scroll_to_me(None);
+        // The arrow keys move through the list; the row they reach shows,
+        // at once: a key held down must not wait for a scroll.
+        resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
     }
     let is_lit = resp.hovered() || resp.has_focus();
     let is_pressed = resp.is_pointer_button_down_on();
@@ -663,7 +664,10 @@ fn model_field(
                         let chosen = *id == *model;
                         let row = listed_option(ui, width, id, names, None, chosen, &words);
                         if opened && chosen {
-                            row.scroll_to_me(Some(egui::Align::Center));
+                            // The menu opens at the chosen row, not on its
+                            // way to it.
+                            let at_once = egui::style::ScrollAnimation::none();
+                            row.scroll_to_me_animation(Some(egui::Align::Center), at_once);
                         }
                         if row.clicked() {
                             picked = Some(id.clone());
@@ -1777,7 +1781,8 @@ impl App {
                                 let row =
                                     model_option(ui, width, &label, id, None, is_chosen, &words);
                                 if opened && is_chosen {
-                                    row.scroll_to_me(Some(egui::Align::Center));
+                                    let at_once = egui::style::ScrollAnimation::none();
+                                    row.scroll_to_me_animation(Some(egui::Align::Center), at_once);
                                 }
                                 if row.clicked() {
                                     picked = Some(at);

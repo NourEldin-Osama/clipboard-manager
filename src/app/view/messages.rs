@@ -293,6 +293,8 @@ impl App {
             (Align2::RIGHT_BOTTOM, -EDGE)
         };
         let open = self.messages.hovered;
+        // Under the pointer the messages' time stands still.
+        let held = open;
         let showing = self.toast_showing;
         let mut asked = Asked::default();
         let mut stack = Rect::NOTHING;
@@ -317,7 +319,7 @@ impl App {
                 gliding = on_the_way != places;
                 // The oldest first, so the newer ones cover it.
                 for ((toast, l), place) in shown.iter().zip(&laid).zip(&on_the_way) {
-                    let (shift, opacity) = motion(ui.ctx(), toast);
+                    let (shift, opacity) = motion(ui.ctx(), toast, held);
                     let card = place.card(stack).translate(Vec2::new(0.0, shift));
                     ui.scope(|ui| {
                         ui.multiply_opacity(opacity * place.opacity);
@@ -332,7 +334,7 @@ impl App {
         self.messages.hovered = ctx.pointer_hover_pos().is_some_and(|p| stack.contains(p));
         let mut moving = gliding;
         for toast in self.messages.list.iter_mut().filter(|t| in_window(t)) {
-            let (shift, opacity) = motion(ctx, toast);
+            let (shift, opacity) = motion(ctx, toast, held);
             moving |= shift > 0.0 || opacity < 1.0;
             toast.drawn = true;
         }
@@ -384,22 +386,40 @@ impl App {
 }
 
 /// How far a message is still below its place, and how opaque it is: it
-/// slides up as it comes and fades as its time runs out (19.1). Nothing
-/// moves when animations are off.
-fn motion(ctx: &egui::Context, toast: &Toast) -> (f32, f32) {
+/// slides up as it comes, quick at first as the rest of the app moves, and
+/// fades as its time runs out (19.1). `held` under the pointer, its time
+/// stands still, so it shows whole and not caught halfway through its
+/// fade. Nothing moves when animations are off.
+fn motion(ctx: &egui::Context, toast: &Toast, held: bool) -> (f32, f32) {
     if ctx.style_of(ctx.theme()).animation_time == 0.0 {
         return (0.0, 1.0);
     }
     let id = egui::Id::unique(("toast-slide", toast.id));
-    let shift = if toast.drawn {
+    let below = if toast.drawn {
         ctx.animate_value_with_time(id, 0.0, SLIDE_TIME)
     } else {
         ctx.animate_value_with_time(id, SLIDE, 0.0)
     };
+    let coming = motion::ease_out(1.0 - below / SLIDE);
+    let shift = SLIDE * (1.0 - coming);
     let left = toast.how_long.saturating_sub(toast.shown_for).as_secs_f32();
-    let fading = (left / FADE_TIME).clamp(0.0, 1.0);
-    let coming = 1.0 - shift / SLIDE;
+    let fading = fade_left(left, held);
+    if !held && left > FADE_TIME {
+        // A frame when the fade starts: the frames 100 ms apart that count
+        // a message's time would start it late and cut it short.
+        ctx.request_repaint_after(Duration::from_secs_f32(left - FADE_TIME));
+    }
     (shift + (1.0 - fading) * SLIDE / 2.0, coming.min(fading))
+}
+
+/// How much of a message still shows with `left` seconds of its time to
+/// go: all of it until the last `FADE_TIME`, and all of it while `held`.
+fn fade_left(left: f32, held: bool) -> f32 {
+    if held {
+        1.0
+    } else {
+        (left / FADE_TIME).clamp(0.0, 1.0)
+    }
 }
 
 /// Where a message's card sits in the stack, and how it shows there.
@@ -426,12 +446,10 @@ impl Place {
             Pos2::new(stack.center().x + half, bottom),
         )
     }
+}
 
-    /// The way from here to `to`, `done` of it gone.
+impl motion::Toward for Place {
     fn toward(self, to: Place, done: f32) -> Place {
-        if done >= 1.0 {
-            return to;
-        }
         let mix = |from: f32, to: f32| from + (to - from) * done;
         Place {
             lift: mix(self.lift, to.lift),
@@ -502,14 +520,6 @@ fn stack_rect(content: Rect, width: f32, height: f32, rtl: bool) -> Rect {
     )
 }
 
-/// A card on its way to its place, from where it was, since when.
-#[derive(Clone, Copy)]
-struct Glide {
-    from: Place,
-    to: Place,
-    since: f64,
-}
-
 /// Where the cards of the messages `ids` are in this frame: each glides to
 /// its place in `places` over `STACK_TIME`, or goes at once when animations
 /// are off. Each window keeps its own.
@@ -519,52 +529,8 @@ fn glide(ctx: &egui::Context, popup: bool, ids: &[u64], places: &[Place]) -> Vec
     } else {
         STACK_TIME
     };
-    let now = ctx.input(|i| i.time);
-    ctx.data_mut(|data| {
-        let key = egui::Id::unique(("toast-glides", popup));
-        let glides = data.get_temp_mut_or_default::<HashMap<u64, Glide>>(key);
-        glide_at(glides, ids, places, now, time)
-    })
-}
-
-/// `glide` at the time `now`, each card taking `time` seconds, with the
-/// glides in `glides`, which forgets the cards no longer shown. A new card
-/// starts at its place.
-fn glide_at(
-    glides: &mut HashMap<u64, Glide>,
-    ids: &[u64],
-    places: &[Place],
-    now: f64,
-    time: f32,
-) -> Vec<Place> {
-    let done = |since: f64| {
-        if time > 0.0 {
-            ((now - since) as f32 / time).clamp(0.0, 1.0)
-        } else {
-            1.0
-        }
-    };
-    glides.retain(|id, _| ids.contains(id));
-    ids.iter()
-        .zip(places)
-        .map(|(&id, &to)| {
-            let glide = glides.entry(id).or_insert(Glide {
-                from: to,
-                to,
-                since: now,
-            });
-            if glide.to != to {
-                // From wherever it is on its way, to its new place.
-                let from = glide.from.toward(glide.to, done(glide.since));
-                *glide = Glide {
-                    from,
-                    to,
-                    since: now,
-                };
-            }
-            glide.from.toward(glide.to, done(glide.since))
-        })
-        .collect()
+    let key = egui::Id::unique(("toast-glides", popup));
+    motion::glide(ctx, key, ids, places, time)
 }
 
 /// The card behind a message: its shadow, fill and edge.
@@ -1737,6 +1703,7 @@ mod tests {
     /// forgotten; with animations off, the cards go to their places at once.
     #[test]
     fn the_cards_glide_to_their_new_places() {
+        use motion::{glide_at, Toward};
         let mut glides = HashMap::new();
         let one = stack_places(&[52.0], false);
         assert_eq!(glide_at(&mut glides, &[1], &one, 10.0, STACK_TIME), one);
@@ -1745,12 +1712,26 @@ mod tests {
         assert_eq!(start, [one[0], two[1]], "each starts where it was");
         let quarter = 11.0 + f64::from(STACK_TIME) / 4.0;
         let on_the_way = glide_at(&mut glides, &[1, 2], &two, quarter, STACK_TIME);
-        assert_eq!(parts(&on_the_way[0]), [3.0, 52.0, 0.99, 0.95, 0.75]);
+        // Quick at first: most of the way after a quarter of the time.
+        let most = motion::ease_out(0.25);
+        assert_eq!(parts(&on_the_way[0]), parts(&one[0].toward(two[0], most)));
+        assert!(on_the_way[0].content < 0.3, "{:?}", on_the_way[0]);
         assert_eq!(glide_at(&mut glides, &[1, 2], &two, 12.0, STACK_TIME), two);
         glide_at(&mut glides, &[2], &one, 12.5, STACK_TIME);
         assert_eq!(glides.len(), 1, "the first is forgotten");
         // The second message grew taller as it opened.
         let open = stack_places(&[52.0, 70.0], true);
         assert_eq!(glide_at(&mut glides, &[1, 2], &open, 12.5, 0.0), open);
+    }
+
+    /// A message fades over the last `FADE_TIME` of its time. Under the
+    /// pointer its time stands still, and it shows whole even when the
+    /// pointer came during the fade.
+    #[test]
+    fn a_message_under_the_pointer_shows_whole() {
+        assert_eq!(fade_left(3.0, false), 1.0);
+        assert_eq!(fade_left(FADE_TIME / 2.0, false), 0.5);
+        assert_eq!(fade_left(0.0, false), 0.0);
+        assert_eq!(fade_left(FADE_TIME / 2.0, true), 1.0);
     }
 }

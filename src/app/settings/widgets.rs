@@ -27,7 +27,10 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), now_on, &title)
     });
-    let t = ui.ctx().animate_bool(resp.id, *on);
+    // Quick at first, then settling, as the rest of the app moves.
+    let t = ui
+        .ctx()
+        .animate_bool_with_easing(resp.id, *on, crate::app::view::ease_out);
     let off = ui.visuals().widgets.inactive.bg_fill;
     let bg = off.lerp_to_gamma(accent(), t);
     let p = ui.painter();

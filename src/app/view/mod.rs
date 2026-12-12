@@ -29,6 +29,7 @@ mod licenses;
 mod list;
 mod menu;
 mod messages;
+mod motion;
 mod note;
 mod popup;
 mod theme;
@@ -56,6 +57,7 @@ pub(crate) use items::looks_like_code;
 pub(crate) use keyboard::Touchpad;
 pub(crate) use keys_sheet::select_rows;
 pub(crate) use messages::{Question, UpdateParts};
+pub(crate) use motion::ease_out;
 pub(crate) use theme::{
     accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, changed_setting,
     choice_track, chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill,

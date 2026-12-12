@@ -1074,26 +1074,35 @@ impl App {
         let out = sa.show_viewport(ui, |ui, viewport| {
             ui.set_height(total);
             let origin = ui.max_rect().min;
-            for (hit, place) in results.iter().zip(&places) {
-                if place.bottom() < viewport.min.y || place.top() > viewport.max.y {
-                    continue;
-                }
-                // Cards fill from the reading-start side.
+            let shows =
+                |place: &Rect| place.bottom() >= viewport.min.y && place.top() <= viewport.max.y;
+            // Cards fill from the reading-start side.
+            let corner = |place: &Rect| {
                 let x = if i18n::rtl() {
                     (cols as f32 - 1.0) * (card_w + gap) - place.left()
                 } else {
                     place.left()
                 };
-                let ctx = ui.ctx().clone();
-                let to = |axis: &str, value: f32| {
-                    ctx.animate_value_with_time(
-                        egui::Id::unique(("card", axis, hit.id)),
-                        value,
-                        glide,
-                    )
-                };
+                Pos2::new(x, place.top())
+            };
+            // Only the cards that show glide: one that comes into view is
+            // at its place, not on its way from where it last showed.
+            let (card_ids, corners): (Vec<u64>, Vec<Pos2>) = results
+                .iter()
+                .zip(&places)
+                .filter(|(_, place)| shows(place))
+                .map(|(hit, place)| (hit.id, corner(place)))
+                .unzip();
+            let glides = egui::Id::unique("card-glides");
+            let on_the_way = motion::glide(ui.ctx(), glides, &card_ids, &corners, glide);
+            let mut corners = on_the_way.into_iter();
+            for (hit, place) in results.iter().zip(&places) {
+                if !shows(place) {
+                    continue;
+                }
+                let at = corners.next().unwrap_or(corner(place));
                 let rect = Rect::from_min_size(
-                    Pos2::new(origin.x + to("x", x), origin.y + to("y", place.top()) + 2.0),
+                    Pos2::new(origin.x + at.x, origin.y + at.y + 2.0),
                     place.size(),
                 );
                 let Some(it) = library.get(hit.id) else {

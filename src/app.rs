@@ -1882,9 +1882,6 @@ impl App {
         self.dirty = true;
     }
 
-    /// Deletes every item of `ids`; one Undo brings them all back.
-    /// Takes `ids` out of the history in memory, the last first, so each
-    /// comes back in its place on Undo.
     /// Rows and cards glide to their new places for a moment.
     fn glide(&mut self) {
         self.glide_until = Some(Instant::now() + GLIDE_FOR);
