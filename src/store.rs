@@ -14,7 +14,6 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use redb::{
     Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableError,
-    TableHandle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,9 +44,9 @@ const HISTORY_KEY: &str = "history_key";
 /// The stored format. A file from a later app version is refused rather
 /// than misread. Where the secrets table holds a key, item rows and the
 /// copied images' files are encrypted, and those images' paths are
-/// relative to the images folder. Since the version after 0.11.0 such a
-/// file keeps its embeddings sealed in VECTORS (`seal_plain_vectors`); the
-/// format stays 3, as an older version only misses them and indexes again.
+/// relative to the images folder, and its embeddings are sealed in VECTORS.
+/// Since 0.12.0 the format stays 3: an older version only misses those
+/// embeddings and indexes again.
 const SCHEMA_VERSION: u64 = 3;
 
 /// redb's page cache defaults to 1 GiB, on top of the history the app already
@@ -297,9 +296,6 @@ impl Store {
             }
             None => new_key(&db)?,
         };
-        if let Some(vault) = &vault {
-            seal_plain_vectors_and_compact(&mut db, vault);
-        }
         let vault = vault.map(Arc::new);
         Ok(Self {
             db,
@@ -554,60 +550,6 @@ impl Store {
     }
 }
 
-/// Migration (D33): ships in the first version after 0.11.0 and is removed
-/// in the version after that, with its call in `Store::open`.
-///
-/// Seals the plain embeddings an older version kept in a history with a key
-/// into VECTORS, and drops their old table, in one transaction. Those of
-/// items no longer there are left out. Returns how many it sealed.
-fn seal_plain_vectors(db: &Database, vault: &Vault) -> Result<usize> {
-    let has_plain = db
-        .begin_read()?
-        .list_tables()?
-        .any(|table| table.name() == EMBEDDINGS.name());
-    if !has_plain {
-        return Ok(0);
-    }
-    let txn = db.begin_write()?;
-    let mut sealed = 0;
-    {
-        let plain = txn.open_table(EMBEDDINGS)?;
-        let items = txn.open_table(ITEMS)?;
-        let mut vectors = txn.open_table(VECTORS)?;
-        for row in plain.iter()? {
-            let (key, stored) = row?;
-            let (model, id) = key.value();
-            if items.get(id)?.is_none() {
-                continue;
-            }
-            let value = vault.seal(&vault::vector_context(model, id), stored.value())?;
-            vectors.insert((model, id), value.as_slice())?;
-            sealed += 1;
-        }
-    }
-    txn.delete_table(EMBEDDINGS)?;
-    txn.commit()?;
-    Ok(sealed)
-}
-
-/// Migration (D33), with `seal_plain_vectors`: seals the plain embeddings
-/// of a history with a key, then compacts the file, which writes it again
-/// without the plain copies its free space still holds. Compacting needs
-/// the file to itself, so this runs while the history opens. A failure is
-/// logged, and the next start tries again.
-fn seal_plain_vectors_and_compact(db: &mut Database, vault: &Vault) {
-    match seal_plain_vectors(db, vault) {
-        Ok(0) => {}
-        Ok(count) => {
-            log::info!("sealed {count} embeddings an older version kept plain");
-            if let Err(e) = db.compact(redb::CompactionMode::Balanced) {
-                log::warn!("compacting the history after sealing its embeddings failed: {e:#}");
-            }
-        }
-        Err(e) => log::error!("sealing the plain embeddings failed: {e:#}"),
-    }
-}
-
 /// The files of copied images, encrypted when the history has a key. Cheap
 /// to clone, for the threads that read and write them.
 #[derive(Clone)]
@@ -789,6 +731,7 @@ pub fn looks_like_link(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use redb::TableHandle;
 
     fn item(id: u64, text: &str) -> Item {
         Item::new(id, Kind::Text, Origin::Clipboard, text.into())
@@ -1052,67 +995,6 @@ mod tests {
         }
         txn.commit().unwrap();
         assert_eq!(store.embeddings("m").unwrap(), [(1, embedding)]);
-        assert!(store.embeddings("other").unwrap().is_empty());
-        drop(store);
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn plain_embeddings_from_an_older_version_are_sealed_and_kept() {
-        let dir = temp_dir("seal-plain");
-        let path = dir.join("t.redb");
-        let store = Store::open(&path, &dir).unwrap();
-        store.put_many(&[item(1, "one"), item(2, "two")]).unwrap();
-        let dense = Embedding::Dense(vec![0.6, 0.8]);
-        // A plain multi-vector row starts with the byte of a sealed value.
-        let multi = Embedding::Multi(vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![0.6, 0.8]]);
-        let other = Embedding::Dense(vec![1.0]);
-        let kept = [("m", 1, &dense), ("m", 2, &multi), ("other", 1, &other)];
-        // Plain rows, as 0.11.0 kept them; item 3 was deleted after the
-        // update, before they were sealed.
-        let txn = store.db.begin_write().unwrap();
-        {
-            let mut table = txn.open_table(EMBEDDINGS).unwrap();
-            for (model, id, embedding) in kept.into_iter().chain([("m", 3, &dense)]) {
-                table
-                    .insert((model, id), embedding.to_bytes().as_slice())
-                    .unwrap();
-            }
-            let mut models = txn.open_table(MODELS).unwrap();
-            models.insert("m", ()).unwrap();
-            models.insert("other", ()).unwrap();
-        }
-        txn.commit().unwrap();
-        drop(store);
-
-        // Opening the history seals them and compacts the file. The file
-        // is read while the store is closed: an open one is locked.
-        drop(Store::open(&path, &dir).unwrap());
-        let file = std::fs::read(&path).unwrap();
-        for (_, _, embedding) in kept.into_iter().chain([("m", 3, &dense)]) {
-            let plain = embedding.to_bytes();
-            let left = file.windows(plain.len()).any(|w| w == plain.as_slice());
-            assert!(!left, "no plain copy left in the file's free space");
-        }
-        let store = Store::open(&path, &dir).unwrap();
-        assert!(!has_table(&store, EMBEDDINGS), "the plain table is gone");
-        for (model, id, embedding) in kept {
-            let stored = stored_row(&store, VECTORS, model, id).unwrap();
-            assert!(is_sealed_vector(&store, model, id, embedding, &stored));
-        }
-        assert_eq!(stored_row(&store, VECTORS, "m", 3), None);
-        assert_eq!(
-            store.embeddings("m").unwrap(),
-            [(1, dense.clone()), (2, multi.clone())]
-        );
-        assert_eq!(store.embeddings("other").unwrap(), [(1, other.clone())]);
-        drop(store);
-        // Opening again finds nothing left to seal.
-        let store = Store::open(&path, &dir).unwrap();
-        assert_eq!(store.embeddings("other").unwrap(), [(1, other.clone())]);
-        store.delete(&item(1, "one")).unwrap();
-        assert_eq!(store.embeddings("m").unwrap(), [(2, multi)]);
         assert!(store.embeddings("other").unwrap().is_empty());
         drop(store);
         std::fs::remove_dir_all(dir).ok();
