@@ -254,9 +254,7 @@ fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
     let (main, others) = ways.split_first()?;
     let height = BUTTON_HEIGHT;
     let arrow_w = if others.is_empty() { 0.0 } else { 30.0 };
-    // The key nearly white, so it reads on the accent; still a little
-    // quieter than the button's word.
-    let key_color = theme::on_button(225);
+    let key_color = theme::button_keys();
     let keys = ui.fonts_mut(|f| {
         f.layout_no_wrap(
             main.keys.clone(),
@@ -289,16 +287,16 @@ fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
     // Each part rounds only its outer corners.
     let (start, end) = (
         CornerRadius {
-            nw: 8,
-            sw: 8,
+            nw: radius::MEDIUM,
+            sw: radius::MEDIUM,
             ne: 0,
             se: 0,
         },
         CornerRadius {
             nw: 0,
             sw: 0,
-            ne: 8,
-            se: 8,
+            ne: radius::MEDIUM,
+            se: radius::MEDIUM,
         },
     );
     let (main_round, arrow_round) = match (others.is_empty(), i18n::rtl()) {
@@ -392,7 +390,7 @@ fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
 impl App {
     /// Opens the tag field of an item in the details pane.
     pub(super) fn start_tagging(&mut self, id: u64) {
-        self.selected = Some(id);
+        self.list.selected = Some(id);
         self.tag_input = Some((id, String::new()));
         self.tag_focus = true;
         self.details_open = true;
@@ -454,7 +452,7 @@ impl App {
                 let c = tag_color(t);
                 let shade = tag_shade(c, ui.visuals().dark_mode);
                 Frame::new()
-                    .fill(c.gamma_multiply(if ui.visuals().dark_mode { 0.3 } else { 0.13 }))
+                    .fill(chip_fill(c, ui.visuals().dark_mode))
                     .corner_radius(CornerRadius::same(radius::ROUND))
                     .inner_margin(Margin {
                         left,
@@ -590,7 +588,7 @@ impl App {
             self.run(Command::AddTags(it.id, t));
         }
         if let Some(t) = filter {
-            self.tag_filter = Some(t);
+            self.list.tag_filter = Some(t);
             self.dirty = true;
         }
     }
@@ -598,7 +596,12 @@ impl App {
     /// The selected item in full. `closeable` when it is a side pane in Grid or
     /// List view, which gets a back button.
     pub(super) fn details(&mut self, ui: &mut Ui, closeable: bool) {
-        let Some(it) = self.selected.and_then(|id| self.library.get(id)).cloned() else {
+        let Some(it) = self
+            .list
+            .selected
+            .and_then(|id| self.library.get(id))
+            .cloned()
+        else {
             self.empty_details(ui);
             return;
         };
@@ -887,7 +890,7 @@ impl App {
                 }
             }
             Kind::Link => parts.push(domain(&it.text).to_string()),
-            Kind::Files => parts.push(t!("details-files-count", count = it.text.lines().count())),
+            Kind::Files => parts.push(t!("item-files-count", count = it.text.lines().count())),
         }
         if let Some(src) = &it.source {
             parts.push(src.display().to_string());

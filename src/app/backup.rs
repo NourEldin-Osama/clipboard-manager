@@ -320,7 +320,7 @@ impl App {
                     t!("toast-backup-restored", count = restored.added)
                 };
                 self.say_added(text, restored_ids);
-                if let Some(toast) = self.toasts.last_mut() {
+                if let Some(toast) = self.messages.list.last_mut() {
                     toast.detail = (restored.skipped > 0)
                         .then(|| t!("toast-backup-skipped", count = restored.skipped));
                 }

@@ -212,7 +212,7 @@ pub(super) fn paint_header(ui: &Ui, rect: Rect, label: Group, count: usize) {
     } else {
         rect.left() + ROW_PADDING
     };
-    let title = section_title(&label.text().to_uppercase(), weak).into_galley(
+    let title = section_title(&label.text(), weak).into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
         f32::INFINITY,
@@ -320,7 +320,8 @@ pub(super) fn thumbs_to_drop(
 }
 
 /// `hot` while the pointer is over the row: its hover buttons then take the
-/// right edge, so the time and badges are left out. A row with two lines
+/// far end, so the time and badges are left out and the text ends in a
+/// fade before them, laid out as at rest. A row with two lines
 /// names the `program` the item came from on its second line. Rows
 /// `in_popup` leave room at the start for the numbers of quick paste, and
 /// show `number`; a picture there is a thumbnail at the symbols' size.
@@ -364,7 +365,7 @@ pub(super) fn paint_row(
     let m = |r: Rect| flip(rect, r);
     let rtl = i18n::rtl();
     let fill = if selected {
-        Some(a.gamma_multiply(if v.dark_mode { 0.16 } else { 0.12 }))
+        Some(selected_row(a, v.dark_mode))
     } else if hot {
         Some(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6))
     } else {
@@ -386,10 +387,21 @@ pub(super) fn paint_row(
 
     let across = Across::of(
         rect.width(),
-        (in_popup, compact, hot),
+        (in_popup, compact),
         time_column,
         badges(hit, show_pin),
     );
+    // Under the pointer the hover buttons take the row's far end. The text
+    // stays as it is at rest and ends in a short fade before them, so
+    // nothing in the row moves or is cut anew: but for a line that reads
+    // against the window (`room_under_pointer`).
+    let buttons_edge = rect.right() - HOVER_BUTTONS;
+    let text_painter = if hot {
+        let before_buttons = Rect::from_min_max(rect.min, Pos2::new(buttons_edge, rect.bottom()));
+        p.with_clip_rect(m(before_buttons))
+    } else {
+        p.clone()
+    };
     let gutter = across.gutter;
     if let Some(n) = number {
         // The number Ctrl presses to paste it, as a plain quiet digit, so
@@ -434,7 +446,7 @@ pub(super) fn paint_row(
             p.rect_filled(
                 av_rect,
                 CornerRadius::same(radius::MEDIUM),
-                c.gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 }),
+                chip_fill(c, v.dark_mode),
             );
         }
         let side = if compact { ONE_LINE_SYMBOL } else { av * 0.46 };
@@ -538,13 +550,16 @@ pub(super) fn paint_row(
     ));
     let title_color = v.strong_text_color();
     let weak = v.weak_text_color();
+    // How much of the text column the hover buttons and the fade leave.
+    let clear = hot.then_some(buttons_edge - HOVER_FADE - x);
+    let shown = shown_title(it, compact);
     let title = text_lines(
         ui,
-        &shown_title(it, compact),
+        &shown,
         terms,
         FontId::proportional(size::BODY),
         title_color,
-        across.title_width,
+        room_under_pointer(&shown, across.title_width, clear),
         title_lines.max(1),
     );
     // One line sits on the first line's middle, beside the icon; a title's
@@ -566,13 +581,22 @@ pub(super) fn paint_row(
     for line in title {
         let at = Pos2::new(line_x(line.size().x), y);
         y += line.size().y;
-        p.galley(at, line, title_color);
+        text_painter.galley(at, line, title_color);
     }
-    let chip = second
-        .as_ref()
-        .and_then(|second| second.paint(ui, &p, column, rect.top() + 32.0, terms, fill.is_some()));
+    let chip = second.as_ref().and_then(|second| {
+        let top = rect.top() + 32.0;
+        let place = LinePlace { column, top, clear };
+        second.paint(ui, &text_painter, place, terms, fill.is_some())
+    });
 
     if hot {
+        // The row's own color over the panel, so the text fades into it.
+        let behind = fill.map_or(v.panel_fill, |fill| v.panel_fill.blend(fill));
+        let fade = Rect::from_min_max(
+            Pos2::new(buttons_edge - HOVER_FADE, rect.top()),
+            Pos2::new(buttons_edge, rect.bottom()),
+        );
+        paint_fade_across(&p, m(fade), behind, rtl);
         return chip;
     }
     // Far edge, on the first line: the time, then the pin and the
@@ -663,26 +687,17 @@ struct Across {
 
 impl Across {
     /// The places across a row `width` wide, `in_popup` as the popup's,
-    /// `compact` with one line, `hot` while the pointer is over it. The
-    /// text column ends before the time column at rest, and before the
-    /// hover buttons under the pointer; at rest the title also ends before
-    /// the pin and the bars, `badges` wide.
-    fn of(
-        width: f32,
-        (in_popup, compact, hot): (bool, bool, bool),
-        time_column: f32,
-        badges: f32,
-    ) -> Self {
+    /// `compact` with one line. The text column ends before the time
+    /// column, and the title also before the pin and the bars, `badges`
+    /// wide. The same under the pointer, so no text is cut anew there:
+    /// the hover buttons cover the row's far end (`HOVER_BUTTONS`).
+    fn of(width: f32, (in_popup, compact): (bool, bool), time_column: f32, badges: f32) -> Self {
         let gutter = if in_popup { NUMBER_SLOT + 6.0 } else { 0.0 };
         let kind = if compact { ONE_LINE_SLOT } else { 38.0 };
         let text_start = ROW_PADDING + gutter + kind + 12.0;
-        let right_w = if hot { 150.0 } else { time_column + 8.0 };
-        let text_width = (width - text_start - right_w - 8.0).max(40.0);
-        let title_width = if hot {
-            text_width
-        } else {
-            (text_width - badges).max(40.0)
-        };
+        let right_w = time_column + 8.0;
+        let text_width = (width - text_start - right_w - 8.0).max(LEAST_TEXT);
+        let title_width = (text_width - badges).max(LEAST_TEXT);
         Self {
             gutter,
             kind,
@@ -722,12 +737,7 @@ pub(super) fn popup_title_lines(
     time_column: f32,
     terms: &[String],
 ) -> usize {
-    let across = Across::of(
-        width,
-        (true, true, false),
-        time_column,
-        badges(hit, it.pinned),
-    );
+    let across = Across::of(width, (true, true), time_column, badges(hit, it.pinned));
     let title = text_lines(
         ui,
         &shown_title(it, true),
@@ -812,6 +822,16 @@ struct SecondLine<'a> {
     tags: &'a [String],
 }
 
+/// Where a row's second line goes.
+struct LinePlace {
+    /// The text column, mirrored with the row.
+    column: Rect,
+    top: f32,
+    /// Under the pointer, how much of the column the hover buttons and
+    /// their fade leave.
+    clear: Option<f32>,
+}
+
 impl<'a> SecondLine<'a> {
     /// What the second line of `it`'s row shows, `program` being the
     /// program it came from once that has been read. None when there is
@@ -847,8 +867,7 @@ impl<'a> SecondLine<'a> {
         &self,
         ui: &Ui,
         p: &egui::Painter,
-        column: Rect,
-        top: f32,
+        LinePlace { column, top, clear }: LinePlace,
         terms: &[String],
         on_tint: bool,
     ) -> Option<Rect> {
@@ -880,6 +899,8 @@ impl<'a> SecondLine<'a> {
             .as_ref()
             .map_or(0.0, |chip| space::SMALL + chip.size(ROW_CHIP_PADDING).x);
         let text_end = column.right() - tags_room - chip_room;
+        // Under the pointer, where the hover buttons' fade starts.
+        let clear_end = clear.map(|clear| column.left() + clear);
         let mut x = column.left();
         if let Some((name, icon)) = &self.program {
             let at = place(x, Vec2::splat(PROGRAM_ICON));
@@ -889,6 +910,7 @@ impl<'a> SecondLine<'a> {
             }
             x += PROGRAM_ICON + space::TINY;
             let room = (text_end - x).max(0.0);
+            let room = room_under_pointer(name, room, clear_end.map(|end| end - x));
             paint_text(&mut x, one_line(ui, name, &[], font.clone(), weak, room));
         }
         if let Some(fact) = &self.fact {
@@ -899,6 +921,7 @@ impl<'a> SecondLine<'a> {
                 .as_ref()
                 .map_or(0.0, |dot| dot.size().x + 2.0 * space::TINY);
             let room = text_end - x - before;
+            let room = room_under_pointer(fact, room, clear_end.map(|end| end - x - before));
             if room >= LEAST_FACT {
                 if let Some(dot) = dot {
                     x += space::TINY;
@@ -1001,6 +1024,31 @@ fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
     }
 }
 
+/// The room the hover buttons take at a row's far end, and how wide the
+/// fade is in which the row's text ends before them.
+const HOVER_BUTTONS: f32 = 150.0;
+/// The least width a row's text is cut to, however narrow the row.
+const LEAST_TEXT: f32 = 40.0;
+const HOVER_FADE: f32 = 16.0;
+
+/// A fade over `rect` in reading direction: from clear at its reading
+/// start to `color` at its far end, which is its left edge when `rtl`.
+fn paint_fade_across(p: &egui::Painter, rect: Rect, color: Color32, rtl: bool) {
+    let (left, right) = if rtl {
+        (color, Color32::TRANSPARENT)
+    } else {
+        (Color32::TRANSPARENT, color)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left);
+    mesh.colored_vertex(rect.right_top(), right);
+    mesh.colored_vertex(rect.right_bottom(), right);
+    mesh.colored_vertex(rect.left_bottom(), left);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(mesh);
+}
+
 /// A fade over `rect`, from clear at its top to `color` at its bottom.
 fn paint_fade(p: &egui::Painter, rect: Rect, color: Color32) {
     let mut mesh = egui::Mesh::default();
@@ -1015,6 +1063,25 @@ fn paint_fade(p: &egui::Painter, rect: Rect, color: Color32) {
 
 /// One line of item text cut to `width`, query terms highlighted; Arabic in
 /// reading order.
+/// Whether a row's line of `text` reads right to left, as `text_lines`
+/// lays it out.
+fn reads_rtl(text: &str) -> bool {
+    let first = text.lines().next().unwrap_or("");
+    bidi::has_rtl(text) && (i18n::rtl() || bidi::starts_rtl(first, false))
+}
+
+/// How wide a row's line of `text` may be: `room` at rest, and under the
+/// pointer too when it reads the window's way, as its last words then go
+/// under the hover buttons, behind their fade. A line that reads the other
+/// way has its first words at that end, so it is cut anew to the `clear`
+/// part of its room, which the buttons leave (`None` away from the pointer).
+fn room_under_pointer(text: &str, room: f32, clear: Option<f32>) -> f32 {
+    match clear {
+        Some(clear) if reads_rtl(text) != i18n::rtl() => room.min(clear.max(LEAST_TEXT)),
+        _ => room,
+    }
+}
+
 pub(super) fn one_line(
     ui: &Ui,
     text: &str,
@@ -1094,7 +1161,7 @@ impl App {
         let compact = self.cfg.density == Density::Compact || in_popup;
         let row_h = if compact { 40.0 } else { 58.0 };
         let header_h = 30.0;
-        let searching = !self.query.trim().is_empty();
+        let searching = !self.list.query.trim().is_empty();
         // The details pane is always beside the list in Detail view, so rows
         // there don't need an "open" button; the popup has no details pane.
         let can_open = self.cfg.view != ViewMode::Detail && !in_popup;
@@ -1166,7 +1233,7 @@ impl App {
         } else {
             self.list_view
         };
-        let terms = search_words(&self.query);
+        let terms = search_words(&self.list.query);
         // Until the list has been drawn once, its height is unknown and every
         // row would seem to be below it: the scroll waits for that frame.
         let scrolling = self.scroll_to_selected && view_h > 0.0;
@@ -1178,7 +1245,9 @@ impl App {
         let selected_row = (scrolling || in_popup)
             .then(|| {
                 lines.iter().enumerate().find_map(|(i, l)| match l {
-                    Line::Row(r) if Some(self.results[*r].id) == self.selected => Some((i, *r)),
+                    Line::Row(r) if Some(self.results[*r].id) == self.list.selected => {
+                        Some((i, *r))
+                    }
                     _ => None,
                 })
             })
@@ -1280,10 +1349,10 @@ impl App {
             &self.results,
             &self.thumbs,
             &mut self.loader,
-            self.selected,
+            self.list.selected,
             &mut self.thumb_seen,
             &mut self.programs,
-            &self.marked,
+            &self.list.marked,
         );
         let out = sa.show_viewport(ui, |ui, viewport| {
             ui.set_height(total);
@@ -1326,17 +1395,27 @@ impl App {
                 let color = line_color(ui.visuals().dark_mode);
                 ui.painter().hline(x, y, Stroke::new(1.0, color));
             }
+            // Only the rows that show glide: one that comes into view is
+            // at its place, not on its way from where it last showed.
+            let (row_ids, row_tops): (Vec<u64>, Vec<f32>) = lines
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| shown(*i))
+                .filter_map(|(i, l)| match l {
+                    Line::Row(r) => Some((results[*r].id, ys[i])),
+                    Line::Header(..) | Line::WeakerLink => None,
+                })
+                .unzip();
+            let glides = egui::Id::unique(("row-glides", in_popup));
+            let on_the_way = motion::glide(ui.ctx(), glides, &row_ids, &row_tops, glide);
+            let mut tops = on_the_way.into_iter();
             for (i, l) in lines.iter().enumerate() {
                 let h = height(i);
                 if !shown(i) {
                     continue;
                 }
                 let top = match l {
-                    Line::Row(r) => ui.ctx().animate_value_with_time(
-                        egui::Id::unique(("row-y", results[*r].id)),
-                        ys[i],
-                        glide,
-                    ),
+                    Line::Row(_) => tops.next().unwrap_or(ys[i]),
                     Line::Header(..) | Line::WeakerLink => ys[i],
                 };
                 let rect =
@@ -1503,7 +1582,7 @@ impl App {
         } else {
             self.list_view = view;
             let rows = row_places(&lines, &ys, &self.results, row_h);
-            self.view_anchor = anchor_among(rows, self.selected, view.0, view.1);
+            self.view_anchor = anchor_among(rows, self.list.selected, view.0, view.1);
         }
         self.apply_actions(actions);
         if picked {
@@ -1536,10 +1615,10 @@ impl App {
                         self.checklist(ui);
                     });
                 }
-            } else if !self.query.trim().is_empty() {
+            } else if !self.list.query.trim().is_empty() {
                 icons::glyph(ui, Icon::Search, EMPTY_ICON, weak);
                 ui.add_space(space::SMALL);
-                let none = t!("list-no-matches", query = self.query.trim());
+                let none = t!("list-no-matches", query = self.list.query.trim());
                 ui.label(txt(&none, size::BODY, Some(strong)));
                 ui.add_space(space::TINY);
                 match (&self.backend, self.cfg.search_mode) {
@@ -1567,18 +1646,18 @@ impl App {
                         lbl(ui, &t!("list-try-other-words"), size::BODY, weak);
                     }
                 }
-                if self.filter != Filter::All
+                if self.list.filter != Filter::All
                     && ui
-                        .link(txt(&search_all_instead(self.filter), size::BODY, None))
+                        .link(txt(&search_all_instead(self.list.filter), size::BODY, None))
                         .clicked()
                 {
-                    self.filter = Filter::All;
+                    self.list.filter = Filter::All;
                     self.dirty = true;
                 }
                 self.every_tag_link(ui);
                 self.every_program_link(ui);
             } else {
-                ui.label(txt(&none_yet(self.filter), size::BODY, Some(weak)));
+                ui.label(txt(&none_yet(self.list.filter), size::BODY, Some(weak)));
                 self.every_tag_link(ui);
                 self.every_program_link(ui);
             }
@@ -1587,24 +1666,24 @@ impl App {
 
     /// The link that leaves the tag filter, under an empty list.
     fn every_tag_link(&mut self, ui: &mut Ui) {
-        let Some(tag) = self.tag_filter.clone() else {
+        let Some(tag) = self.list.tag_filter.clone() else {
             return;
         };
         let text = t!("list-search-all-tags", tag = tag);
         if ui.link(txt(&text, size::BODY, None)).clicked() {
-            self.tag_filter = None;
+            self.list.tag_filter = None;
             self.dirty = true;
         }
     }
 
     /// The link that leaves the program filter, under an empty list.
     fn every_program_link(&mut self, ui: &mut Ui) {
-        if !self.program_filter.is_empty()
+        if !self.list.program_filter.is_empty()
             && ui
                 .link(txt(&t!("list-show-all-programs"), size::BODY, None))
                 .clicked()
         {
-            self.program_filter.clear();
+            self.list.program_filter.clear();
             self.dirty = true;
         }
     }
@@ -2130,6 +2209,9 @@ mod tests {
         cut: Vec<String>,
         textures: Vec<(egui::TextureId, Rect)>,
         fills: Vec<Rect>,
+        /// The part of each text, picture and fill that shows: what its
+        /// painter's clip leaves of it.
+        shown: Vec<Rect>,
     }
 
     impl Painted {
@@ -2198,9 +2280,10 @@ mod tests {
             cut: Vec::new(),
             textures: Vec::new(),
             fills: Vec::new(),
+            shown: Vec::new(),
         };
         for clipped in &output.shapes {
-            match &clipped.shape {
+            let at = match &clipped.shape {
                 egui::Shape::Text(text) => {
                     let at = text.galley.rect.translate(text.pos.to_vec2());
                     let words = text.galley.text().to_string();
@@ -2210,15 +2293,25 @@ mod tests {
                         painted.cut.push(words.clone());
                     }
                     painted.texts.push((words, at));
+                    at
                 }
                 egui::Shape::Mesh(mesh) => {
-                    painted.textures.push((mesh.texture_id, mesh.calc_bounds()))
+                    let at = mesh.calc_bounds();
+                    painted.textures.push((mesh.texture_id, at));
+                    at
                 }
-                egui::Shape::Rect(shape) => match &shape.brush {
-                    Some(brush) => painted.textures.push((brush.fill_texture_id, shape.rect)),
-                    None => painted.fills.push(shape.rect),
-                },
-                _ => {}
+                egui::Shape::Rect(shape) => {
+                    match &shape.brush {
+                        Some(brush) => painted.textures.push((brush.fill_texture_id, shape.rect)),
+                        None => painted.fills.push(shape.rect),
+                    }
+                    shape.rect
+                }
+                _ => continue,
+            };
+            let shows = at.intersect(clipped.clip_rect);
+            if shows.is_positive() {
+                painted.shown.push(shows);
             }
         }
         painted
@@ -2368,8 +2461,9 @@ mod tests {
             "rtl {rtl}"
         );
 
-        // A long name, fact and tags are cut before the time, or under the
-        // pointer before the hover buttons.
+        // A long name, fact and tags are cut before the time. Under the
+        // pointer they stay as they are and show only up to the hover
+        // buttons, so no text moves or is cut anew.
         let mut long = from_teams(
             Kind::Text,
             "C:/Users/Public/Documents/Quarterly reports/2026/Second quarter/summary.pdf",
@@ -2378,30 +2472,74 @@ mod tests {
         let program =
             "Inventory and Order Tracker Desktop for Small and Medium Businesses Worldwide";
         let time = row_time(long.created, false);
+        let at_rest = painted_row(&long, Some((program, true)), false);
         for hot in [false, true] {
             let painted = painted_row(&long, Some((program, true)), hot);
             let title = painted.text("summary.pdf");
             let far_end = if hot {
                 // The hover buttons' room.
-                along(painted.row).1 - 150.0
+                along(painted.row).1 - HOVER_BUTTONS
             } else {
                 along(painted.text(&time)).0
             };
             let parts = painted
-                .texts
+                .shown
                 .iter()
-                .map(|(_, at)| *at)
-                .chain(painted.fills.iter().copied())
-                .chain(painted.textures.iter().map(|(_, at)| *at))
                 .filter(|at| at.top() > title.bottom() - 2.0);
             for part in parts {
                 assert!(
-                    along(part).1 <= far_end + 0.5,
+                    along(*part).1 <= far_end + 0.5,
                     "rtl {rtl}, hot {hot}: {part:?}"
                 );
             }
             assert_eq!(painted.cut, [program], "rtl {rtl}, hot {hot}");
+            let moved: Vec<&(String, Rect)> = painted
+                .texts
+                .iter()
+                .filter(|text| !at_rest.texts.contains(text))
+                .collect();
+            assert!(moved.is_empty(), "rtl {rtl}, hot {hot}: {moved:?}");
         }
+
+        // Without tags the name reaches the time. It is Latin, so in Arabic
+        // it reads against the window, with its first words at the far
+        // end: under the pointer it is cut anew to end before the buttons'
+        // fade, so those words stay readable.
+        long.tags.clear();
+        let at_rest = painted_row(&long, Some((program, true)), false);
+        let hovered = painted_row(&long, Some((program, true)), true);
+        let resting = at_rest.text("Inventory and Order");
+        let name = hovered.text("Inventory and Order");
+        let buttons = along(hovered.row).1 - HOVER_BUTTONS;
+        assert!(along(resting).1 > buttons, "rtl {rtl}: {resting:?}");
+        if rtl {
+            assert!(
+                along(name).1 <= buttons - HOVER_FADE + 0.5,
+                "{name:?} {buttons}"
+            );
+            assert!(name.width() < resting.width(), "{name:?} {resting:?}");
+        } else {
+            assert_eq!(name, resting);
+        }
+    }
+
+    /// Under the pointer a line that reads the window's way keeps its room,
+    /// as its last words go under the hover buttons. One that reads the
+    /// other way is cut to what the buttons leave, never below the least.
+    #[test]
+    fn a_line_against_the_window_is_cut_anew_under_the_pointer() {
+        assert!(!i18n::rtl());
+        let (room, clear) = (300.0, Some(120.0));
+        let arabic =
+            "\u{645}\u{648}\u{639}\u{62f} \u{627}\u{644}\u{627}\u{62c}\u{62a}\u{645}\u{627}\u{639}";
+        assert_eq!(room_under_pointer("Invoice 4821", room, None), room);
+        assert_eq!(room_under_pointer("Invoice 4821", room, clear), room);
+        assert_eq!(room_under_pointer(arabic, room, None), room);
+        assert_eq!(room_under_pointer(arabic, room, clear), 120.0);
+        assert_eq!(room_under_pointer(arabic, room, Some(-20.0)), LEAST_TEXT);
+        // Latin first: the line reads left to right, whatever follows.
+        let mixed = format!("Invoice {arabic}");
+        assert_eq!(room_under_pointer(&mixed, room, clear), room);
     }
 
     #[test]

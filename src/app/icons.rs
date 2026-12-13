@@ -442,6 +442,7 @@ pub(super) fn icon_button_at(
     tip: &str,
 ) -> egui::Response {
     let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     paint_button(ui, rect, &resp, icon, 15.0, None, None);
     view::tip(resp, tip)
 }
@@ -573,7 +574,7 @@ pub(super) fn chip(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> egui:
     ui.painter().rect_filled(
         rect,
         CornerRadius::same(radius::ROUND),
-        color.gamma_multiply(0.14),
+        view::faint_tint(color),
     );
     paint_icon_text(ui.painter(), rect.shrink2(pad), icon, 12.0, g, shade);
     resp
@@ -630,22 +631,31 @@ fn pill_with(
     selected: bool,
     icon_color: Option<Color32>,
 ) -> egui::Response {
+    // Its words name it for screen readers (`bidi::read_in_reading_order`
+    // puts Arabic back in reading order).
+    let name = job.text.clone();
     let g = ui.fonts_mut(|f| f.layout_job(job));
     let size = Vec2::new(pill_galley_width(&g), pill_height(g.size().y));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &name)
+    });
     let v = ui.visuals();
+    let pressed = resp.is_pointer_button_down_on();
+    let round = CornerRadius::same(radius::ROUND);
     if selected {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(radius::ROUND),
-            view::chosen_pill(color, v.dark_mode),
-        );
+        let fill = view::chosen_pill(color, v.dark_mode);
+        ui.painter().rect_filled(rect, round, fill);
+        if pressed {
+            let shade = view::chosen_option_lit(color, true);
+            ui.painter().rect_filled(rect, round, shade);
+        }
+    } else if pressed {
+        ui.painter()
+            .rect_filled(rect, round, v.widgets.active.weak_bg_fill);
     } else if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(radius::ROUND),
-            v.widgets.hovered.weak_bg_fill,
-        );
+        ui.painter()
+            .rect_filled(rect, round, v.widgets.hovered.weak_bg_fill);
     }
     let icon_color = match icon_color {
         Some(c) => c,
@@ -672,16 +682,15 @@ pub(super) fn tinted_button(
     color: Color32,
     height: f32,
 ) -> egui::Response {
+    let name = job.text.clone();
     let g = ui.fonts_mut(|f| f.layout_job(job));
     let pad = 14.0;
     let size = Vec2::new(pad + PILL_ICON + ICON_GAP + g.size().x + pad, height);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let tint = if resp.hovered() { 0.2 } else { 0.13 };
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(radius::MEDIUM),
-        color.gamma_multiply(tint),
-    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
+    let face = view::tinted_button(color, resp.hovered(), resp.is_pointer_button_down_on());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius::MEDIUM), face);
     let shade = view::text_shade(color, ui.visuals().dark_mode);
     paint_icon_text(
         ui.painter(),
@@ -705,8 +714,15 @@ pub(super) fn glyph(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> egui:
 pub(super) fn menu_item(ui: &mut Ui, icon: Icon, text: &str) -> egui::Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, menus::ROW), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
     let v = ui.visuals();
-    if resp.hovered() {
+    if resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(radius::MEDIUM),
+            v.widgets.active.weak_bg_fill,
+        );
+    } else if resp.hovered() {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(radius::MEDIUM),

@@ -267,10 +267,10 @@ impl App {
     /// window's. On an item outside the ones selected together, it selects
     /// that one alone.
     fn open_item_menu(&mut self, id: u64, at: Pos2, in_popup: bool, by_key: bool) {
-        if !self.marked.contains(&id) {
+        if !self.list.marked.contains(&id) {
             self.clear_marks();
         }
-        self.selected = Some(id);
+        self.list.selected = Some(id);
         self.item_menu = Some(ItemMenu {
             id,
             at,
@@ -288,7 +288,12 @@ impl App {
     pub(super) fn after_rows(&mut self, open_menu: Option<(u64, Pos2, bool)>, in_popup: bool) {
         if let Some((id, at, by_key)) = open_menu {
             self.open_item_menu(id, at, in_popup, by_key);
-        } else if self.menu_by_key && !self.results.iter().any(|h| Some(h.id) == self.selected) {
+        } else if self.menu_by_key
+            && !self
+                .results
+                .iter()
+                .any(|h| Some(h.id) == self.list.selected)
+        {
             self.menu_by_key = false;
         }
     }
@@ -355,8 +360,8 @@ impl App {
     /// full window: the rule waits for Never record. It replaces a
     /// question asked before.
     fn ask_to_ignore_app(&mut self, app: &str, name: &str, in_popup: bool, by_key: bool) {
-        close_question(&mut self.toasts, true);
-        close_question(&mut self.toasts, false);
+        close_question(&mut self.messages.list, true);
+        close_question(&mut self.messages.list, false);
         let toast = self.toast_with(String::new(), Duration::MAX);
         ask_to_ignore(toast, app, name, in_popup, by_key);
     }

@@ -476,7 +476,7 @@ impl MeaningChip {
     pub(super) fn new(ui: &Ui) -> Self {
         let v = ui.visuals();
         let color = tag_shade(accent(), v.dark_mode);
-        let fill = accent().gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 });
+        let fill = chip_fill(accent(), v.dark_mode);
         let label = t!("item-by-meaning");
         let font = FontId::proportional(size::SMALL);
         let text = ui.fonts_mut(|f| f.layout_job(bidi::job(&label, font, color)));
@@ -742,7 +742,7 @@ pub(super) fn tag_chips(ui: &Ui, tags: &[String], room: f32, rest_tint: f32) -> 
         .map(|t| {
             let c = tag_color(t);
             let shade = tag_shade(c, v.dark_mode);
-            let fill = c.gamma_multiply(if v.dark_mode { 0.3 } else { 0.13 });
+            let fill = chip_fill(c, v.dark_mode);
             (text(&t!("tags-chip", tag = t.as_str()), shade), shade, fill)
         })
         .collect();
@@ -1029,6 +1029,7 @@ impl App {
         if self.scroll_to_selected && view_h > 0.0 {
             self.scroll_to_selected = false;
             if let Some(i) = self
+                .list
                 .selected
                 .and_then(|id| self.results.iter().position(|h| h.id == id))
             {
@@ -1041,7 +1042,7 @@ impl App {
             }
         }
 
-        let terms = search_words(&self.query);
+        let terms = search_words(&self.list.query);
         let mut actions = Vec::new();
         // A right-click, or Shift+F10 on the selected card, opens a menu.
         let mut open_menu = None;
@@ -1064,35 +1065,44 @@ impl App {
             &self.results,
             &self.thumbs,
             &mut self.loader,
-            self.selected,
+            self.list.selected,
             &mut self.thumb_seen,
             &mut self.programs,
-            &self.marked,
+            &self.list.marked,
         );
         let (code_colors, color_code) = (&mut self.code_colors, self.cfg.code_colors);
         let out = sa.show_viewport(ui, |ui, viewport| {
             ui.set_height(total);
             let origin = ui.max_rect().min;
-            for (hit, place) in results.iter().zip(&places) {
-                if place.bottom() < viewport.min.y || place.top() > viewport.max.y {
-                    continue;
-                }
-                // Cards fill from the reading-start side.
+            let shows =
+                |place: &Rect| place.bottom() >= viewport.min.y && place.top() <= viewport.max.y;
+            // Cards fill from the reading-start side.
+            let corner = |place: &Rect| {
                 let x = if i18n::rtl() {
                     (cols as f32 - 1.0) * (card_w + gap) - place.left()
                 } else {
                     place.left()
                 };
-                let ctx = ui.ctx().clone();
-                let to = |axis: &str, value: f32| {
-                    ctx.animate_value_with_time(
-                        egui::Id::unique(("card", axis, hit.id)),
-                        value,
-                        glide,
-                    )
-                };
+                Pos2::new(x, place.top())
+            };
+            // Only the cards that show glide: one that comes into view is
+            // at its place, not on its way from where it last showed.
+            let (card_ids, corners): (Vec<u64>, Vec<Pos2>) = results
+                .iter()
+                .zip(&places)
+                .filter(|(_, place)| shows(place))
+                .map(|(hit, place)| (hit.id, corner(place)))
+                .unzip();
+            let glides = egui::Id::unique("card-glides");
+            let on_the_way = motion::glide(ui.ctx(), glides, &card_ids, &corners, glide);
+            let mut corners = on_the_way.into_iter();
+            for (hit, place) in results.iter().zip(&places) {
+                if !shows(place) {
+                    continue;
+                }
+                let at = corners.next().unwrap_or(corner(place));
                 let rect = Rect::from_min_size(
-                    Pos2::new(origin.x + to("x", x), origin.y + to("y", place.top()) + 2.0),
+                    Pos2::new(origin.x + at.x, origin.y + at.y + 2.0),
                     place.size(),
                 );
                 let Some(it) = library.get(hit.id) else {
@@ -1223,7 +1233,7 @@ impl App {
         });
         self.list_view = (out.state.clamped_offset().y, out.inner_rect.height());
         let (offset, view) = self.list_view;
-        self.view_anchor = anchor_among(card_places(), self.selected, offset, view);
+        self.view_anchor = anchor_among(card_places(), self.list.selected, offset, view);
         self.apply_actions(actions);
         self.after_rows(open_menu, false);
         self.item_menu(ui, false);

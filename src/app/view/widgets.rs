@@ -154,24 +154,11 @@ pub(crate) fn title_lbl(ui: &mut Ui, text: &str, size: f32, color: Color32) -> e
     ui.label(title_txt(text, size, Some(color)))
 }
 
-/// A small section title in SemiBold. Latin letters get a little space
-/// between them; Arabic letters join, so they get none.
+/// A small section title in SemiBold, written as a sentence starts: no
+/// capital letters throughout and no space between the letters, so it
+/// looks the same in English as in Arabic, which has neither.
 pub(crate) fn section_title(text: &str, color: Color32) -> egui::WidgetText {
-    if bidi::has_rtl(text) {
-        return title_txt(text, size::SMALL, Some(color));
-    }
-    let mut job = LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        TextFormat {
-            font_id: semibold(size::SMALL),
-            color,
-            extra_letter_spacing: 0.6,
-            ..Default::default()
-        },
-    );
-    job.into()
+    title_txt(text, size::SMALL, Some(color))
 }
 
 /// One line of `text` in reading order, cut with "…" to fit `width`; hovering
@@ -489,14 +476,21 @@ pub(super) fn lead_mode_button(
         Vec2::new(mode_button_width(g.size().x, lead.is_some()), 28.0),
         Sense::click(),
     );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let v = ui.visuals();
     if emphasised {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(radius::MEDIUM),
-            accent().gamma_multiply(0.12),
+            emphasised_button(accent()),
         );
-    } else if resp.hovered() || resp.is_pointer_button_down_on() {
+    } else if resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(radius::MEDIUM),
+            v.widgets.active.weak_bg_fill,
+        );
+    } else if resp.hovered() {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(radius::MEDIUM),
@@ -556,7 +550,7 @@ pub(crate) fn chip(ui: &mut Ui, text: impl Into<String>, color: Color32) -> egui
     let text = text.into();
     let shade = text_shade(color, ui.visuals().dark_mode);
     Frame::new()
-        .fill(color.gamma_multiply(0.14))
+        .fill(faint_tint(color))
         .corner_radius(CornerRadius::same(radius::ROUND))
         .inner_margin(Margin::symmetric(
             pill_room::SMALL.x as i8,
@@ -1027,6 +1021,33 @@ pub(super) fn mode_menu_width(ui: &Ui) -> f32 {
         .ceil()
 }
 
+/// The back of one option in a list of options, such as a search mode or a
+/// model: the chosen one tinted with the accent, with a bar where reading
+/// starts. A `lit` one (under the pointer, or holding the keyboard) is a
+/// step lighter, and a pressed one shows the press.
+pub(crate) fn paint_option_back(ui: &Ui, rect: Rect, chosen: bool, lit: bool, pressed: bool) {
+    let v = ui.visuals();
+    let p = ui.painter();
+    let a = accent();
+    let corners = CornerRadius::same(radius::MEDIUM);
+    if chosen {
+        p.rect_filled(rect, corners, chosen_option(a, v.dark_mode));
+        let bar = Rect::from_min_size(
+            rect.min + Vec2::new(0.0, 10.0),
+            Vec2::new(3.0, rect.height() - 20.0),
+        );
+        p.rect_filled(flip(rect, bar), CornerRadius::same(radius::SMALL), a);
+    }
+    if lit || pressed {
+        let fill = match (chosen, pressed) {
+            (true, _) => chosen_option_lit(a, pressed),
+            (false, true) => v.widgets.active.weak_bg_fill,
+            (false, false) => v.widgets.hovered.weak_bg_fill,
+        };
+        p.rect_filled(rect, corners, fill);
+    }
+}
+
 /// One search-mode choice, `width` wide: name and help in a single target,
 /// the active one tinted, edged and ticked.
 pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) -> egui::Response {
@@ -1034,41 +1055,12 @@ pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) 
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, mode_label(m))
     });
+    let is_pressed = resp.is_pointer_button_down_on();
+    paint_option_back(ui, rect, active, resp.hovered(), is_pressed);
     let v = ui.visuals();
     let p = ui.painter();
-    let a = accent();
-    let r = CornerRadius::same(radius::MEDIUM);
-    if active {
-        p.rect_filled(
-            rect,
-            r,
-            a.gamma_multiply(if v.dark_mode { 0.16 } else { 0.10 }),
-        );
-        p.rect_filled(
-            flip(
-                rect,
-                Rect::from_min_size(
-                    rect.min + Vec2::new(0.0, 10.0),
-                    Vec2::new(3.0, rect.height() - 20.0),
-                ),
-            ),
-            CornerRadius::same(radius::SMALL),
-            a,
-        );
-    }
-    if resp.hovered() {
-        p.rect_filled(
-            rect,
-            r,
-            if active {
-                a.gamma_multiply(0.06)
-            } else {
-                v.widgets.hovered.weak_bg_fill
-            },
-        );
-    }
     let title = if active {
-        text_shade(a, v.dark_mode)
+        text_shade(accent(), v.dark_mode)
     } else {
         v.strong_text_color()
     };
@@ -1118,13 +1110,17 @@ pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) 
     resp
 }
 
+/// How tall the buttons in a row of actions are: the filled one and the
+/// plain ones beside it.
+pub(crate) const ACTION_HEIGHT: f32 = 32.0;
+
 pub(crate) fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding.x = 16.0;
         let r = ui.add(
             egui::Button::new(txt(text, size::BODY, Some(Color32::WHITE)))
                 .fill(button_fill(accent()))
-                .min_size(Vec2::new(0.0, 32.0)),
+                .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
         );
         react(ui, &r);
         r

@@ -4,6 +4,26 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.14.0
+
+- Settings, Servers: each model program on this PC has a switch. Turn
+  one off and the app stops looking for its server, so a program you do
+  not use is no longer checked every 2 seconds. A saved server stays as
+  it is.
+- A hovered row keeps its text as it is: the text ends in a short fade
+  before the buttons. Before, it was cut shorter under the pointer.
+- Rows, cards, messages and switches start quick and settle into place.
+  A message under the pointer shows whole, also when its fade had begun.
+- The keys named on the Copy button are easier to read.
+- The Programs menu keeps its height while you search it.
+- Chips, menu rows and the tinted buttons show when they are pressed,
+  and screen readers name them.
+- When another program holds the clipboard, the message says so in the
+  app's language. Before, part of it was in English.
+- A row and Details count several copied files the same way: "3 files".
+- Small headings, such as Today in the list and Sort by in its menu, are
+  no longer in capital letters.
+
 ## 0.13.0
 
 - New installs no longer start at sign-in, and keep a tray icon. Saved

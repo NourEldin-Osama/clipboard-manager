@@ -209,10 +209,6 @@ fn kind_name(kind: ServerKind) -> String {
     }
 }
 
-fn is_search(model: &Model) -> bool {
-    matches!(model.job, ModelJob::Search(_))
-}
-
 /// The models for one job, as references, in the order of the servers.
 pub(super) fn models_for(d: &Config, search: bool) -> Vec<ModelRef> {
     d.servers
@@ -221,30 +217,13 @@ pub(super) fn models_for(d: &Config, search: bool) -> Vec<ModelRef> {
             server
                 .models
                 .iter()
-                .filter(move |m| is_search(m) == search)
+                .filter(move |m| m.is_search() == search)
                 .map(|m| ModelRef {
                     server: server.id,
                     model: m.id,
                 })
         })
         .collect()
-}
-
-/// Whether `at` names a model for the job.
-pub(super) fn is_model_for(d: &Config, at: Option<ModelRef>, search: bool) -> bool {
-    at.and_then(|at| d.model(at))
-        .is_some_and(|(_, m)| is_search(m) == search)
-}
-
-/// 12,345: numbers as the history size shows them.
-fn thousands(n: u64) -> String {
-    n.to_string()
-        .as_bytes()
-        .rchunks(3)
-        .rev()
-        .map(|c| std::str::from_utf8(c).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 /// A new type fills in its usual address and name, unless the user typed
@@ -329,11 +308,7 @@ fn kind_tile(
     let v = ui.visuals();
     let (fill, stroke, color) = if selected {
         let shade = text_shade(accent(), v.dark_mode);
-        (
-            accent().gamma_multiply(0.13),
-            Stroke::new(1.5, shade),
-            shade,
-        )
+        (chosen_page(accent()), Stroke::new(1.5, shade), shade)
     } else if resp.hovered() {
         (
             v.widgets.hovered.weak_bg_fill,
@@ -449,35 +424,17 @@ fn model_option(
         egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, spoken.join(", "))
     });
     if resp.gained_focus() {
-        // The arrow keys move through the list; the row they reach shows.
-        resp.scroll_to_me(None);
+        // The arrow keys move through the list; the row they reach shows,
+        // at once: a key held down must not wait for a scroll.
+        resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
     }
+    let is_lit = resp.hovered() || resp.has_focus();
+    let is_pressed = resp.is_pointer_button_down_on();
+    paint_option_back(ui, rect, chosen, is_lit, is_pressed);
     let v = ui.visuals();
-    let a = accent();
-    let corners = CornerRadius::same(radius::MEDIUM);
     let p = ui.painter();
-    if chosen {
-        p.rect_filled(
-            rect,
-            corners,
-            a.gamma_multiply(if v.dark_mode { 0.16 } else { 0.10 }),
-        );
-        let bar = Rect::from_min_size(
-            rect.min + Vec2::new(0.0, 10.0),
-            Vec2::new(3.0, rect.height() - 20.0),
-        );
-        p.rect_filled(flip(rect, bar), CornerRadius::same(radius::SMALL), a);
-    }
-    if resp.hovered() || resp.has_focus() {
-        let fill = if chosen {
-            a.gamma_multiply(0.06)
-        } else {
-            v.widgets.hovered.weak_bg_fill
-        };
-        p.rect_filled(rect, corners, fill);
-    }
     let title = if chosen {
-        text_shade(a, v.dark_mode)
+        text_shade(accent(), v.dark_mode)
     } else {
         v.strong_text_color()
     };
@@ -568,7 +525,7 @@ fn models_found<'a>(
             let models: Vec<&Model> = server
                 .models
                 .iter()
-                .filter(|m| is_search(m) == search)
+                .filter(|m| m.is_search() == search)
                 .filter(|m| {
                     let label = model_label(m);
                     let texts = [&label, &m.model, listed_name(&m.model), server.label()];
@@ -605,7 +562,7 @@ fn server_heading(ui: &mut Ui, width: f32, server: &Server) {
         p,
         flip(rect, at).min,
         start_anchor(egui::Align::Center),
-        &server.label().to_uppercase(),
+        server.label(),
         FontId::proportional(size::SMALL),
         weak,
     );
@@ -707,7 +664,10 @@ fn model_field(
                         let chosen = *id == *model;
                         let row = listed_option(ui, width, id, names, None, chosen, &words);
                         if opened && chosen {
-                            row.scroll_to_me(Some(egui::Align::Center));
+                            // The menu opens at the chosen row, not on its
+                            // way to it.
+                            let at_once = egui::style::ScrollAnimation::none();
+                            row.scroll_to_me_animation(Some(egui::Align::Center), at_once);
                         }
                         if row.clicked() {
                             picked = Some(id.clone());
@@ -879,9 +839,9 @@ fn send_question_row(
         }
         row(ui, |ui| {
             let send = primary_button(ui, answer).clicked();
-            let cancel = ui
-                .button(txt(&t!("settings-server-send-cancel"), size::CONTROL, None))
-                .clicked();
+            let cancel_text = txt(&t!("settings-server-send-cancel"), size::CONTROL, None);
+            let cancel = egui::Button::new(cancel_text).min_size(Vec2::new(0.0, ACTION_HEIGHT));
+            let cancel = ui.add(cancel).clicked();
             if send {
                 Some(true)
             } else if cancel {
@@ -987,10 +947,25 @@ fn test_result(ui: &mut Ui, result: &Result<Tested, String>) {
 /// waits for it to start (D113).
 const PROGRAM_WAIT: Duration = Duration::from_secs(2);
 
-/// A model server found running on this PC: its logo, that it runs, and
-/// its address at the far end.
-fn running_heading(ui: &mut Ui, server: &LocalServer) {
+/// The switch that turns looking for the program `kind` on this PC on or
+/// off (D114), named for screen readers and in its tip. Whether it was
+/// switched.
+fn look_switch(ui: &mut Ui, kind: ServerKind, on: &mut bool) -> bool {
+    let name = t!(
+        "settings-program-look",
+        server = super::bidi::isolate(kind.name())
+    );
+    let switch = toggle(ui, on);
+    set_name(&switch, &name);
+    tip(switch, &name).changed()
+}
+
+/// A model server found running on this PC: its logo, that it runs, and at
+/// the far end the switch that stops looking for it and its address.
+/// Whether the switch was turned off.
+fn running_heading(ui: &mut Ui, server: &LocalServer) -> bool {
     let v = ui.visuals().clone();
+    let mut looks = true;
     row(ui, |ui| {
         icons::logo(ui, server.kind, 20.0, v.strong_text_color());
         let running = t!(
@@ -999,10 +974,29 @@ fn running_heading(ui: &mut Ui, server: &LocalServer) {
         );
         title_lbl(ui, &running, size::BODY, v.strong_text_color());
         far(ui, |ui| {
+            look_switch(ui, server.kind, &mut looks);
             let host = crate::net::host(&server.base_url);
             lbl(ui, host, size::SMALL, v.weak_text_color());
         });
     });
+    !looks
+}
+
+/// A model program the user turned off: its logo and name, that the app
+/// doesn't look for its server, and the switch that turns it on again.
+/// Whether it was turned on.
+fn off_row(ui: &mut Ui, kind: ServerKind) -> bool {
+    let weak = ui.visuals().weak_text_color();
+    let mut looks = false;
+    row(ui, |ui| {
+        ui.set_min_height(30.0);
+        icons::logo(ui, kind, 20.0, weak);
+        ui.add_space(space::TINY);
+        lbl(ui, kind.name(), size::BODY, ui.visuals().text_color());
+        lbl(ui, &t!("settings-program-off-note"), size::SMALL, weak);
+        far(ui, |ui| look_switch(ui, kind, &mut looks));
+    });
+    looks
 }
 
 /// The `models` a found server lists for searching, or for reading when
@@ -1059,6 +1053,7 @@ fn installed_card(
     kind: ServerKind,
     program: &crate::embed::programs::Program,
     role: crate::llama::Role,
+    looks: &mut bool,
 ) -> Option<String> {
     let strong = ui.visuals().strong_text_color();
     let weak = ui.visuals().weak_text_color();
@@ -1066,19 +1061,26 @@ fn installed_card(
     let port = crate::embed::local::local_address(kind)
         .map(|address| crate::llama::port_of(&address))
         .unwrap_or(crate::llama::USUAL_PORT);
-    super::view::row_wrapped(ui, |ui| {
-        ui.set_min_height(30.0);
-        icons::logo(ui, kind, 20.0, strong);
-        let installed = t!("settings-program-installed", server = name.as_str());
-        title_lbl(ui, &installed, size::BODY, strong);
-        // In the color of the gray words beside it.
-        super::view::slow_spinner(ui, 12.0, Some(weak));
-        lbl(
-            ui,
-            &t!("settings-program-waiting", port = port),
-            size::SMALL,
-            weak,
-        );
+    row_of(ui, 30.0, |ui| {
+        far(ui, |ui| {
+            look_switch(ui, kind, looks);
+            // The words take the rest of the line and wrap in it.
+            let rest = Vec2::new(ui.available_width(), 30.0);
+            let wrapped = super::view::row_layout().with_main_wrap(true);
+            ui.allocate_ui_with_layout(rest, wrapped, |ui| {
+                icons::logo(ui, kind, 20.0, strong);
+                let installed = t!("settings-program-installed", server = name.as_str());
+                title_lbl(ui, &installed, size::BODY, strong);
+                // In the color of the gray words beside it.
+                super::view::slow_spinner(ui, 12.0, Some(weak));
+                lbl(
+                    ui,
+                    &t!("settings-program-waiting", port = port),
+                    size::SMALL,
+                    weak,
+                );
+            });
+        });
     });
     let command = match kind {
         ServerKind::LlamaCpp => {
@@ -1109,6 +1111,8 @@ enum Stands {
     Running(LocalServer),
     Installed(crate::embed::programs::Program),
     Missing,
+    /// The user turned it off: the app doesn't look for its server (D114).
+    Off,
 }
 
 impl App {
@@ -1119,7 +1123,7 @@ impl App {
         let saved = self.cfg.servers.iter().any(|server| {
             server.kind == ServerKind::Unsloth && crate::net::same_place(&server.base_url, &from)
         });
-        let showing = self.toasts.iter().any(|toast| {
+        let showing = self.messages.list.iter().any(|toast| {
             matches!(
                 &toast.action,
                 Some((_, Command::UseStudioAddress { studio: offered, .. })) if *offered == studio
@@ -1179,7 +1183,7 @@ impl App {
             self.server_editor_page(ui, d);
             return;
         }
-        self.local_servers.look(ui.ctx());
+        self.local_servers.look(ui.ctx(), &d.programs_off);
         self.programs_section(ui, d);
         self.servers_section(ui, d);
     }
@@ -1260,9 +1264,12 @@ impl App {
             .filter(|f| f.models.iter().any(fits))
             .collect();
         let mut used = None;
+        let mut turned_off = None;
         for server in &found {
             card_row(ui, false, |ui| {
-                running_heading(ui, server);
+                if running_heading(ui, server) {
+                    turned_off = Some(server.kind);
+                }
                 let models: Vec<&String> = server.models.iter().filter(|id| fits(id)).collect();
                 if let Some(model) = found_model_rows(ui, &models, search) {
                     used = Some((server.clone(), model));
@@ -1272,13 +1279,25 @@ impl App {
         if let Some((server, model)) = used {
             self.use_found_model(d, (&server, &model), search, ui.ctx());
         }
+        if let Some(kind) = turned_off {
+            self.look_for_program(d, kind, false);
+        }
+    }
+
+    /// Turns looking for the program `kind` on this PC on or off (D114):
+    /// off, its server found by itself leaves the screens at once; on, the
+    /// app looks for it in the next frame.
+    fn look_for_program(&mut self, d: &mut Config, kind: ServerKind, on: bool) {
+        d.set_looking_for(kind, on);
+        self.local_servers.switched(kind);
     }
 
     /// Settings, Servers: the model programs on this PC that aren't saved
     /// yet, each as it stands (D113): running, with its models to use and
     /// Add, which opens the editor filled in with it; installed, with the
     /// command that starts it, while the app asks its port every 2 seconds;
-    /// or not installed, with where to get it, in a closed row.
+    /// turned off, in one line with the switch that turns it on again
+    /// (D114); or not installed, with where to get it, in a closed row.
     fn programs_section(&mut self, ui: &mut Ui, d: &mut Config) {
         let cards = self.program_stands(d, None);
         if cards.is_empty() {
@@ -1316,7 +1335,8 @@ impl App {
 
     /// The model programs on this PC that aren't saved yet, as each stands.
     /// For a `job`, searching when true, a running one with a model for it
-    /// is left out, as `found_rows` shows it.
+    /// is left out, as `found_rows` shows it, and so is one the user
+    /// turned off: it waits on the Servers page only.
     fn program_stands(&self, d: &Config, job: Option<bool>) -> Vec<(ServerKind, Stands)> {
         let unsaved = self.unsaved_local(d);
         let fits = |id: &String| match job {
@@ -1327,16 +1347,19 @@ impl App {
         crate::embed::programs::KINDS
             .iter()
             .filter_map(|&kind| {
+                let saved = d
+                    .servers
+                    .iter()
+                    .any(|s| s.kind == kind && crate::net::is_on_this_pc(&s.base_url));
+                if !d.looks_for(kind) {
+                    return (job.is_none() && !saved).then_some((kind, Stands::Off));
+                }
                 if let Some(found) = unsaved.iter().find(|f| f.kind == kind) {
                     let shown_above = found.models.iter().any(fits);
                     return (!shown_above).then(|| (kind, Stands::Running(found.clone())));
                 }
                 // A saved one has its own row below.
                 let running = self.local_servers.found.iter().any(|f| f.kind == kind);
-                let saved = d
-                    .servers
-                    .iter()
-                    .any(|s| s.kind == kind && crate::net::is_on_this_pc(&s.base_url));
                 if running || saved {
                     return None;
                 }
@@ -1364,12 +1387,16 @@ impl App {
         let mut used = None;
         let mut copy = None;
         let mut waiting = false;
+        // The program whose switch was clicked, and what it is now.
+        let mut switched = None;
         let strong = ui.visuals().strong_text_color();
         let weak = ui.visuals().weak_text_color();
         for (kind, stands) in cards {
             match stands {
                 Stands::Running(server) => card_row(ui, false, |ui| {
-                    running_heading(ui, server);
+                    if running_heading(ui, server) {
+                        switched = Some((*kind, false));
+                    }
                     let models: Vec<&String> = server
                         .models
                         .iter()
@@ -1406,12 +1433,23 @@ impl App {
                 Stands::Installed(program) => {
                     waiting = true;
                     card_row(ui, false, |ui| {
-                        if let Some(command) = installed_card(ui, *kind, program, role) {
+                        let mut looks = true;
+                        if let Some(command) = installed_card(ui, *kind, program, role, &mut looks)
+                        {
                             copy = Some(command);
+                        }
+                        if !looks {
+                            switched = Some((*kind, false));
                         }
                     });
                 }
-                Stands::Missing => {}
+                Stands::Missing | Stands::Off => {}
+            }
+        }
+        // The ones turned off wait in a line each, after the ones in use.
+        for (kind, stands) in cards {
+            if matches!(stands, Stands::Off) && card_row(ui, false, |ui| off_row(ui, *kind)) {
+                switched = Some((*kind, true));
             }
         }
         let missing: Vec<ServerKind> = cards
@@ -1455,8 +1493,12 @@ impl App {
                 },
             );
         }
+        if let Some((kind, on)) = switched {
+            self.look_for_program(d, kind, on);
+        }
         if waiting {
-            self.local_servers.look_every(ui.ctx(), PROGRAM_WAIT);
+            self.local_servers
+                .look_every(ui.ctx(), PROGRAM_WAIT, &d.programs_off);
         }
         if let Some(text) = copy {
             self.run(Command::CopyText(text));
@@ -1606,7 +1648,7 @@ impl App {
         let chosen = if search { d.search_model } else { d.read_model };
         let current = chosen
             .and_then(|at| d.model(at))
-            .filter(|(_, m)| is_search(m) == search)
+            .filter(|(_, m)| m.is_search() == search)
             .map(|(server, m)| {
                 t!(
                     "settings-model-on-server",
@@ -1739,7 +1781,8 @@ impl App {
                                 let row =
                                     model_option(ui, width, &label, id, None, is_chosen, &words);
                                 if opened && is_chosen {
-                                    row.scroll_to_me(Some(egui::Align::Center));
+                                    let at_once = egui::style::ScrollAnimation::none();
+                                    row.scroll_to_me_animation(Some(egui::Align::Center), at_once);
                                 }
                                 if row.clicked() {
                                     picked = Some(at);
@@ -1886,7 +1929,7 @@ impl App {
         let ctx = ui.ctx().clone();
         // Where llama-server is on this PC, for its command.
         if editor.server.kind == ServerKind::LlamaCpp {
-            self.local_servers.look(&ctx);
+            self.local_servers.look(&ctx, &d.programs_off);
         }
         let llama_found = self
             .local_servers
@@ -2102,7 +2145,7 @@ impl App {
             can_save
         });
 
-        let (search_gone, read_gone) = section(ui, &t!("settings-server-models-section"), |ui| {
+        section(ui, &t!("settings-server-models-section"), |ui| {
             if editor.server.models.is_empty() {
                 note(ui, &t!("settings-server-no-models"));
             }
@@ -2115,7 +2158,7 @@ impl App {
                 let id = model.id;
                 let open = editor.open == Some(id);
                 ui.push_id(id, |ui| {
-                    let job = if is_search(model) {
+                    let job = if model.is_search() {
                         t!("settings-model-job-search")
                     } else {
                         t!("settings-model-job-read")
@@ -2167,7 +2210,7 @@ impl App {
                         }
                         if open {
                             // The server's default model is the one it embeds with.
-                            let (listed, default) = if is_search(model) {
+                            let (listed, default) = if model.is_search() {
                                 (found.for_search(), default_name.as_deref())
                             } else {
                                 (found.listed.as_slice(), None)
@@ -2225,7 +2268,7 @@ impl App {
                 let kind = editor.server.kind;
                 if let Some(model) = editor.server.models.iter_mut().find(|m| m.id == id) {
                     let name = match model.model.trim() {
-                        "" if is_search(model) => default_name.clone().unwrap_or_default(),
+                        "" if model.is_search() => default_name.clone().unwrap_or_default(),
                         "" => String::new(),
                         name => name.to_string(),
                     };
@@ -2264,21 +2307,10 @@ impl App {
             }
 
             // A model in use that is gone turns its job off at Save.
-            let gone = |at: Option<ModelRef>, search: bool| {
-                at.is_some_and(|at| {
-                    at.server == editor.server.id
-                        && !editor
-                            .server
-                            .model(at.model)
-                            .is_some_and(|m| is_search(m) == search)
-                })
-            };
-            let search_gone = d.search_engine == SearchEngine::Server && gone(d.search_model, true);
-            let read_gone = d.read_engine == ReadEngine::Server && gone(d.read_model, false);
+            let (search_gone, read_gone) = d.jobs_losing_their_model(&editor.server);
             if !editor.is_new && (search_gone || read_gone) {
                 warning(ui, &t!("settings-server-in-use-removed"));
             }
-            (search_gone, read_gone)
         });
 
         let mut agreed = false;
@@ -2302,15 +2334,7 @@ impl App {
 
         // The jobs that are off and that this server has a model for: Save
         // and use turns them on with it.
-        let has = |search: bool| editor.server.models.iter().any(|m| is_search(m) == search);
-        let search_off = has(true)
-            && !is_model_for(
-                d,
-                d.search_model
-                    .filter(|_| d.search_engine == SearchEngine::Server),
-                true,
-            );
-        let read_off = has(false) && d.read_engine != ReadEngine::Server;
+        let (search_off, read_off) = d.jobs_server_can_start(&editor.server);
         // Save and Cancel on the page under the cards, on their edges.
         ui.add_space(space::LARGE);
         if editor.deleting {
@@ -2384,7 +2408,7 @@ impl App {
                             Some(Color32::WHITE),
                         ))
                         .fill(super::view::button_fill(accent()))
-                        .min_size(Vec2::new(0.0, 32.0)),
+                        .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
                     )
                     .react(ui)
                     .clicked()
@@ -2400,17 +2424,16 @@ impl App {
                                 size::BODY,
                                 None,
                             ))
-                            .min_size(Vec2::new(0.0, 32.0)),
+                            .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
                         )
                         .clicked()
                 {
                     save = true;
                     editor.use_on_save = true;
                 }
-                if ui
-                    .button(txt(&t!("common-cancel"), size::BODY, None))
-                    .clicked()
-                {
+                let cancel = egui::Button::new(txt(&t!("common-cancel"), size::BODY, None))
+                    .min_size(Vec2::new(0.0, ACTION_HEIGHT));
+                if ui.add(cancel).clicked() {
                     close = true;
                 }
             });
@@ -2420,68 +2443,11 @@ impl App {
             self.run(Command::CopyText(text));
         }
         if delete {
-            let id = editor.server.id;
-            d.servers.retain(|s| s.id != id);
-            if d.search_model.is_some_and(|at| at.server == id) {
-                d.search_engine = SearchEngine::Off;
-                d.search_model = None;
-            }
-            if d.read_model.is_some_and(|at| at.server == id) {
-                // Back to the reader new installs have (D6): Windows' own.
-                if d.read_engine == ReadEngine::Server {
-                    d.read_engine = ReadEngine::default();
-                }
-                d.read_model = None;
-            }
+            d.remove_server(editor.server.id);
             return;
         }
         if save && can_save {
-            let mut candidate = d.clone();
-            match candidate
-                .servers
-                .iter_mut()
-                .find(|s| s.id == editor.server.id)
-            {
-                Some(s) => *s = editor.server.clone(),
-                None => candidate.servers.push(editor.server.clone()),
-            }
-            if search_gone {
-                candidate.search_engine = SearchEngine::Off;
-                candidate.search_model = None;
-            }
-            if read_gone {
-                candidate.read_engine = ReadEngine::Off;
-                candidate.read_model = None;
-            }
-            // With no model chosen yet, the server's first one for the job
-            // is: turning its engine on then uses it.
-            let first = |search: bool| {
-                editor
-                    .server
-                    .models
-                    .iter()
-                    .find(|m| is_search(m) == search)
-                    .map(|m| ModelRef {
-                        server: editor.server.id,
-                        model: m.id,
-                    })
-            };
-            if !is_model_for(&candidate, candidate.search_model, true) {
-                candidate.search_model = first(true);
-            }
-            if !is_model_for(&candidate, candidate.read_model, false) {
-                candidate.read_model = first(false);
-            }
-            if editor.use_on_save {
-                if search_off {
-                    candidate.search_engine = SearchEngine::Server;
-                    candidate.search_model = first(true);
-                }
-                if read_off {
-                    candidate.read_engine = ReadEngine::Server;
-                    candidate.read_model = first(false);
-                }
-            }
+            let mut candidate = d.with_server_saved(&editor.server, editor.use_on_save);
             let (search, reader) = self.unagreed(&candidate);
             if agreed {
                 for url in search.iter().chain(&reader) {
@@ -2697,9 +2663,9 @@ fn read_prompt(ui: &mut Ui, r: &mut ReadSettings) {
 /// the job of its first model, and whether it has models for both jobs,
 /// which one llama-server can't run.
 fn llama_role(server: &Server) -> (crate::llama::Role, bool) {
-    let has = |search: bool| server.models.iter().any(|m| is_search(m) == search);
+    let has = |search: bool| server.models.iter().any(|m| m.is_search() == search);
     let role = match server.models.first() {
-        Some(m) if !is_search(m) => crate::llama::Role::Read,
+        Some(m) if !m.is_search() => crate::llama::Role::Read,
         _ => crate::llama::Role::Search,
     };
     (role, has(true) && has(false))
@@ -3340,7 +3306,7 @@ mod tests {
         };
         let mut d = Config::default();
         let server = found_server(&d, &found);
-        let jobs: Vec<bool> = server.models.iter().map(is_search).collect();
+        let jobs: Vec<bool> = server.models.iter().map(Model::is_search).collect();
         assert_eq!(jobs, [true, false], "{:?}", server.models);
         let ModelJob::Read(read) = &server.models[1].job else {
             panic!("a reading model");
@@ -3351,12 +3317,5 @@ mod tests {
         assert_eq!(d.read_engine, ReadEngine::Server);
         assert_eq!(d.read_model, Some(at));
         assert_eq!(d.search_engine, SearchEngine::Off);
-    }
-
-    #[test]
-    fn big_numbers_get_commas() {
-        assert_eq!(thousands(7), "7");
-        assert_eq!(thousands(32768), "32,768");
-        assert_eq!(thousands(1_048_576), "1,048,576");
     }
 }

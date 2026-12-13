@@ -29,6 +29,7 @@ mod licenses;
 mod list;
 mod menu;
 mod messages;
+mod motion;
 mod note;
 mod popup;
 mod theme;
@@ -56,20 +57,22 @@ pub(crate) use items::looks_like_code;
 pub(crate) use keyboard::Touchpad;
 pub(crate) use keys_sheet::select_rows;
 pub(crate) use messages::{Question, UpdateParts};
+pub(crate) use motion::ease_out;
 pub(crate) use theme::{
-    accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, choice_track,
-    chosen_face, chosen_pill, key_cap, line_color, lit, menus, note_fill, pill_room, radius,
+    accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, changed_setting,
+    choice_track, chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill,
+    faint_tint, key_cap, line_color, lit, menus, note_fill, pill_room, radius, recording_field,
     search_fill, search_hit, semibold, set_accent, size, space, style, switch_edge, text_shade,
-    warning_fill, ACCENTS, AMBER, BACK_ARROW, BACK_BUTTON, CLOSE_BUTTON, CLOSE_CROSS, GREEN,
-    ICON_GAP, READING_WIDTH, RED,
+    tinted_button, warning_fill, ACCENTS, AMBER, BACK_ARROW, BACK_BUTTON, CLOSE_BUTTON,
+    CLOSE_CROSS, GREEN, ICON_GAP, READING_WIDTH, RED,
 };
 pub(crate) use viewer::Viewer;
 pub(crate) use widgets::{
     chip, cut_line, divider, enter_in, far, far_layout, flip, lbl, matches, menu_search_words,
-    nothing_matches, paint_progress, paint_text, part_corners, pill_job, primary_button,
-    program_row, row, row_layout, row_of, row_wrapped, search_words, section_title,
+    nothing_matches, paint_option_back, paint_progress, paint_text, part_corners, pill_job,
+    primary_button, program_row, row, row_layout, row_of, row_wrapped, search_words, section_title,
     set_choice_name, set_name, slow_spinner, start_anchor, steady_list, tip, title_lbl, txt,
-    Reacts, PROGRESS_LINE,
+    Reacts, ACTION_HEIGHT, PROGRESS_LINE,
 };
 
 /// How big the folder is in the note shown while files are dragged over
@@ -184,7 +187,7 @@ impl App {
     /// The details pane shows beside the list or the grid: always in
     /// Detail, and after Open details in the other two.
     fn pane_shown(&self) -> bool {
-        self.cfg.view == ViewMode::Detail || (self.details_open && self.selected.is_some())
+        self.cfg.view == ViewMode::Detail || (self.details_open && self.list.selected.is_some())
     }
 
     /// Shows `view` with the details pane `open` beside it or not, as the
@@ -202,11 +205,11 @@ impl App {
             return;
         }
         // With none selected, the pane shows the first item shown.
-        if self.selected.is_none() {
-            self.selected = self.results.first().map(|hit| hit.id);
+        if self.list.selected.is_none() {
+            self.list.selected = self.results.first().map(|hit| hit.id);
             self.scroll_to_selected = true;
         }
-        self.details_open = self.selected.is_some();
+        self.details_open = self.list.selected.is_some();
     }
 
     /// A file dialog took the keyboard focus away: the search box gets it

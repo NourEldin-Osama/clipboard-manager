@@ -466,14 +466,16 @@ fn recording_button(ui: &mut Ui, recording: bool) -> egui::Response {
     let round = CornerRadius::same(radius::MEDIUM);
     let (icon, color) = if recording {
         // The bar's own text, with a fill only under the pointer.
-        if resp.hovered() {
+        if resp.is_pointer_button_down_on() {
+            p.rect_filled(rect, round, v.widgets.active.weak_bg_fill);
+        } else if resp.hovered() {
             p.rect_filled(rect, round, v.widgets.hovered.weak_bg_fill);
         }
         (Icon::Pause, v.text_color())
     } else {
         p.rect_filled(rect, round, button_fill(AMBER));
         if resp.hovered() {
-            p.rect_filled(rect, round, theme::lit(false));
+            p.rect_filled(rect, round, theme::lit(resp.is_pointer_button_down_on()));
         }
         (Icon::Play, Color32::WHITE)
     };

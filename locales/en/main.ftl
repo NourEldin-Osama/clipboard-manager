@@ -94,7 +94,7 @@ search-mode-smart-help = Exact words and similar meanings together (recommended)
 search-mode-meaning-help = Only by meaning: "trip" finds "flight to Jeddah"
 search-mode-words-help = Only items containing the words you type
 top-sort-by = Sort by
-top-sort-by-heading = SORT BY
+top-sort-by-heading = Sort by
 top-results =
     { $count ->
         [one] 1 result
@@ -349,13 +349,8 @@ details-no-text = no text found
 details-reading-text = reading text…
 details-read-failed = couldn't read the text
 details-read-again = Try again
-details-files-count =
-    { $count ->
-        [one] 1 item
-       *[other] { $count } items
-    }
 details-image-missing = The image file is missing.
-details-text-in-image = TEXT IN IMAGE
+details-text-in-image = Text in image
 details-copy-text = Copy text
 details-select-an-item = Select an item to see it here
 details-key-move = move
@@ -557,7 +552,7 @@ settings-rule-regex = Regular expression
 settings-rule-regex-help = Off: * stands for any text and ? for one character, and the pattern must match the whole copy, so *word* finds a word anywhere. On: a regular expression, found anywhere in the copy.
 settings-rule-delete = Delete this rule
 settings-rule-add = Add a rule
-settings-rule-programs-title = PROGRAMS IN YOUR HISTORY
+settings-rule-programs-title = Programs in your history
 settings-rule-add-other = A text pattern, or another program
 settings-rule-search = Search the programs
 settings-rule-none-match = No programs match
@@ -657,6 +652,8 @@ settings-found-add = Add
 settings-found-needs-key = needs its API key
 settings-program-installed = { $server } is installed
 settings-program-waiting = Waiting for its server on port { $port }
+settings-program-look = Look for { $server } on this PC
+settings-program-off-note = The app does not look for its server
 settings-program-llama-command = Start it with this command; it downloads a search model the first time. The app finds the server by itself.
 settings-program-llama-command-read = Start it with this command; it downloads a reading model the first time. The app finds the server by itself.
 settings-program-command = Start its server with this command. The app finds the server by itself.
@@ -866,6 +863,7 @@ error-saving-image = Could not save the image: { $error }
 error-saving-settings = Could not save the settings: { $error }
 error-deleting = Could not delete: { $error }
 error-copying = Could not copy: { $error }
+error-clipboard-busy = Could not copy: another program is holding the clipboard open. Try again.
 error-opening-folder = Could not open the folder: { $error }
 error-opening-in-photos = Could not open the image in Photos: { $error }
 error-background-crash = A background task stopped because of an error. The log file has the details.

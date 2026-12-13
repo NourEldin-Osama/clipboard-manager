@@ -147,7 +147,7 @@ impl App {
                     };
                     // Arabic shows in reading order, with the cursor where
                     // typing goes (`Field`).
-                    let te = Field::singleline(&mut self.query)
+                    let te = Field::singleline(&mut self.list.query)
                         .id(search_id())
                         .frame(Frame::NONE)
                         .hint_text(txt(
@@ -180,7 +180,7 @@ impl App {
                         self.query_changed = Some(Instant::now());
                         self.dirty = true;
                         // New words: the selection goes to their best match.
-                        self.auto_selected = self.selected;
+                        self.list.auto_selected = self.list.selected;
                     }
                     far(ui, |ui| {
                         // Search mode, quiet until needed.
@@ -218,7 +218,7 @@ impl App {
                                 });
                             }
                         });
-                        if !self.query.is_empty()
+                        if !self.list.query.is_empty()
                             && icon_button_ex(
                                 ui,
                                 Icon::Close,
@@ -230,8 +230,8 @@ impl App {
                             )
                             .clicked()
                         {
-                            self.query.clear();
-                            self.query_vec = None;
+                            self.list.query.clear();
+                            self.list.query_vec = None;
                             self.dirty = true;
                         }
                     });
@@ -258,7 +258,7 @@ impl App {
         );
         end.add_space(space::TINY);
         self.sort_menu(&mut end);
-        if !self.query.trim().is_empty() {
+        if !self.list.query.trim().is_empty() {
             let text = t!("top-results", count = self.results.len());
             end.label(txt(&text, size::SMALL, Some(end.visuals().text_color())));
         }
@@ -275,7 +275,7 @@ impl App {
         const DIMMED: f32 = 0.45;
         for f in Filter::ALL {
             let total = self.library.items().iter().filter(|i| f.accepts(i)).count();
-            let selected = self.filter == f;
+            let selected = self.list.filter == f;
             // Empty categories add noise; keep them out unless selected.
             if total == 0 && f != Filter::All && !selected {
                 continue;
@@ -304,7 +304,7 @@ impl App {
             let pill = icons::pill(ui, filter_icon(f), job, accent(), selected);
             ui.set_opacity(opacity);
             if pill.clicked() {
-                self.filter = f;
+                self.list.filter = f;
                 self.dirty = true;
             }
         }
@@ -315,8 +315,11 @@ impl App {
     /// "Sort by" button and menu. Best match is offered only while searching.
     pub(super) fn sort_menu(&mut self, ui: &mut Ui) {
         let current = self.sort();
-        let b = tip(mode_button(ui, &current.label(), false), &t!("top-sort-by"));
-        let searching = !self.query.trim().is_empty();
+        let chosen = current.label();
+        let b = mode_button(ui, &chosen, false);
+        set_choice_name(&b, &t!("top-sort-by"), &chosen);
+        let b = tip(b, &t!("top-sort-by"));
+        let searching = !self.list.query.trim().is_empty();
         let mut pick = None;
         egui::Popup::menu(&b).show(|ui| {
             ui.set_width(MENU_W);
@@ -349,7 +352,7 @@ impl App {
         }
         ui.add_space(space::SMALL);
         let chosen_icon;
-        let (label, lead) = match self.program_filter.as_slice() {
+        let (label, lead) = match self.list.program_filter.as_slice() {
             [] => (t!("filter-programs-all"), Lead::Icon(Icon::AppGeneric)),
             [key] => {
                 let key = key.clone();
@@ -366,7 +369,7 @@ impl App {
                 Lead::Icon(Icon::AppGeneric),
             ),
         };
-        let chosen = !self.program_filter.is_empty();
+        let chosen = !self.list.program_filter.is_empty();
         let button = lead_mode_button(ui, Some(lead), &label, chosen);
         set_choice_name(&button, &t!("filter-programs"), &label);
         let button = tip(button, &t!("filter-programs-tip"));
@@ -394,52 +397,53 @@ impl App {
                 if enter_in(ui, &field) {
                     toggled = shown.first().map(|p| p.key.clone());
                 }
-                if words.is_empty()
-                    && check_row(
-                        ui,
-                        &t!("filter-programs-all"),
-                        self.program_filter.is_empty(),
-                    )
-                    .clicked()
-                {
-                    every = true;
-                }
                 if shown.is_empty() {
                     let none = t!("filter-programs-none-match");
                     nothing_matches(ui, PROGRAM_MENU_WIDTH, &none);
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(PROGRAM_LIST_HEIGHT)
-                    .show(ui, |ui| {
-                        for p in shown {
-                            let picked = self.program_filter.contains(&p.key);
-                            let row = ui
-                                .scope(|ui| {
-                                    // A program choosing would show
-                                    // nothing of is dimmed, as the chips are.
-                                    if p.count == 0 && !picked {
-                                        ui.multiply_opacity(0.45);
-                                    }
-                                    let count = p.count.to_string();
-                                    program_row(ui, &p.name, p.icon.as_ref(), &count, Some(picked))
-                                })
-                                .inner;
-                            if row.clicked() {
-                                toggled = Some(p.key.clone());
-                            }
+                // The list keeps its height while the search narrows it, so
+                // the menu stays on its side of the button (D94).
+                let list_id = button.id.with("list");
+                steady_list(ui, list_id, opened, PROGRAM_LIST_HEIGHT, |ui| {
+                    if words.is_empty()
+                        && check_row(
+                            ui,
+                            &t!("filter-programs-all"),
+                            self.list.program_filter.is_empty(),
+                        )
+                        .clicked()
+                    {
+                        every = true;
+                    }
+                    for p in shown {
+                        let picked = self.list.program_filter.contains(&p.key);
+                        let row = ui
+                            .scope(|ui| {
+                                // A program choosing would show
+                                // nothing of is dimmed, as the chips are.
+                                if p.count == 0 && !picked {
+                                    ui.multiply_opacity(0.45);
+                                }
+                                let count = p.count.to_string();
+                                program_row(ui, &p.name, p.icon.as_ref(), &count, Some(picked))
+                            })
+                            .inner;
+                        if row.clicked() {
+                            toggled = Some(p.key.clone());
                         }
-                    });
+                    }
+                });
             });
         if every {
-            self.program_filter.clear();
+            self.list.program_filter.clear();
             self.dirty = true;
         }
         if let Some(key) = toggled {
-            match self.program_filter.iter().position(|k| *k == key) {
+            match self.list.program_filter.iter().position(|k| *k == key) {
                 Some(at) => {
-                    self.program_filter.remove(at);
+                    self.list.program_filter.remove(at);
                 }
-                None => self.program_filter.push(key),
+                None => self.list.program_filter.push(key),
             }
             self.dirty = true;
         }
@@ -514,7 +518,7 @@ impl App {
         const SHOWN: usize = 6;
         let mut clicked: Option<String> = None;
         let mut delete: Option<String> = None;
-        let active = self.tag_filter.clone();
+        let active = self.list.tag_filter.clone();
         let is_active = |t: &str| active.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(t));
         // The active tag always shows, even when it isn't among the most used.
         let mut shown: Vec<&(String, usize)> = tags.iter().take(SHOWN).collect();
@@ -625,7 +629,7 @@ impl App {
                 });
         }
         if let Some(t) = clicked {
-            self.tag_filter = if is_active(&t) { None } else { Some(t) };
+            self.list.tag_filter = if is_active(&t) { None } else { Some(t) };
             self.dirty = true;
         }
         if let Some(t) = delete {
@@ -849,8 +853,7 @@ fn layout_controls(
         let at = flip(switch, at);
         let button = LayoutButton {
             id: egui::Id::unique(("view", i)),
-            // A part of a choice of one.
-            role: egui::Role::RadioButton,
+            is_toggle: false,
             name: hint(&mode.label(), &keys.view),
             icon: view_icon(mode),
             lit: lit_view == mode,
@@ -862,8 +865,7 @@ fn layout_controls(
     }
     let button = LayoutButton {
         id: egui::Id::unique("details-pane-button"),
-        // A button that stays pressed while the pane is open.
-        role: egui::Role::Button,
+        is_toggle: true,
         name: hint(&t!("top-details-pane"), &keys.details),
         // Detail's icon, which `icons::paint` mirrors in Arabic.
         icon: Icon::Detail,
@@ -881,8 +883,10 @@ fn layout_controls(
 /// One button of the layout controls.
 struct LayoutButton {
     id: egui::Id,
-    /// What a screen reader calls it; it also hears whether it is lit.
-    role: egui::Role,
+    /// A button that stays lit while its pane is open, and that a click
+    /// turns off again. Otherwise a part of a choice of one, where a click
+    /// on the lit part does nothing.
+    is_toggle: bool,
     /// Its name and its tip.
     name: String,
     icon: Icon,
@@ -891,10 +895,18 @@ struct LayoutButton {
 
 impl LayoutButton {
     /// Draws the button in `rect` with `round` corners: tinted while lit,
-    /// lighter under the pointer, its icon in the middle.
+    /// lighter under the pointer, darker while pressed, its icon in the
+    /// middle. A lit one answers the pointer only when a click turns it off.
     fn show(&self, ui: &Ui, rect: Rect, round: CornerRadius) -> egui::Response {
         let resp = ui.interact(rect, self.id, Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(self.role, true, self.lit, &self.name));
+        // What a screen reader calls it; it also hears whether it is lit.
+        let role = if self.is_toggle {
+            egui::Role::Button
+        } else {
+            egui::Role::RadioButton
+        };
+        resp.widget_info(|| egui::WidgetInfo::selected(role, true, self.lit, &self.name));
+        let is_pressed = resp.is_pointer_button_down_on();
         let v = ui.visuals();
         if self.lit {
             // Stronger on a dark track, so the lit button stands out. Mixed
@@ -902,9 +914,15 @@ impl LayoutButton {
             // accent's edge, as a chosen setting has.
             let tint = accent().gamma_multiply(if v.dark_mode { 0.34 } else { 0.18 });
             let face = v.widgets.inactive.weak_bg_fill.blend(tint);
-            let edge = Stroke::new(1.0, accent().gamma_multiply(0.55));
+            let edge = Stroke::new(1.0, chosen_edge(accent()));
             ui.painter()
                 .rect(rect, round, face, edge, egui::StrokeKind::Inside);
+            if self.is_toggle && (resp.hovered() || is_pressed) {
+                ui.painter().rect_filled(rect, round, lit(is_pressed));
+            }
+        } else if is_pressed {
+            ui.painter()
+                .rect_filled(rect, round, v.widgets.active.weak_bg_fill);
         } else if resp.hovered() {
             ui.painter()
                 .rect_filled(rect, round, v.widgets.hovered.weak_bg_fill);
@@ -930,7 +948,9 @@ fn word_button(ui: &mut Ui, icon: Icon, word: &str) -> egui::Response {
     let v = ui.visuals();
     let p = ui.painter();
     // The view switcher's background, so it reads as a button.
-    let fill = if resp.hovered() {
+    let fill = if resp.is_pointer_button_down_on() {
+        v.widgets.active.weak_bg_fill
+    } else if resp.hovered() {
         v.widgets.hovered.weak_bg_fill
     } else {
         v.widgets.inactive.weak_bg_fill

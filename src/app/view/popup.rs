@@ -66,7 +66,7 @@ impl App {
                 self.scroll_to_selected = true;
             }
             // A question the popup asked goes with it, answered no.
-            super::messages::close_question(&mut self.toasts, true);
+            super::messages::close_question(&mut self.messages.list, true);
         }
     }
 
@@ -168,7 +168,7 @@ impl App {
         let hints = popup_hints(&self.cfg.keys, can_paste);
         // While searching, how many results there are, as the window says
         // beside its filters.
-        if !self.query.trim().is_empty() {
+        if !self.list.query.trim().is_empty() {
             let text = t!("top-results", count = self.results.len());
             let weak = ui.visuals().weak_text_color();
             row(ui, |ui| lbl(ui, &text, size::SMALL, weak));

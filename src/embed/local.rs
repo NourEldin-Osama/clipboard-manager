@@ -47,18 +47,28 @@ const STUDIO: &str = "unsloth-studio";
 
 /// Asks each usual address on this PC which models it has, all at once. A
 /// port with nothing on it answers at once, and each gets at most about a
-/// second and a half.
-pub fn find() -> Vec<LocalServer> {
+/// second and a half. The programs the user turned `off` aren't asked
+/// (D114).
+pub fn find(off: &[ServerKind]) -> Vec<LocalServer> {
     let offset = port_offset();
     std::thread::scope(|scope| {
-        let asks: Vec<_> = LOCAL_KINDS
-            .iter()
-            .map(|&kind| scope.spawn(move || ask(kind, offset)))
+        let asks: Vec<_> = kinds_to_ask(off)
+            .into_iter()
+            .map(|kind| scope.spawn(move || ask(kind, offset)))
             .collect();
         asks.into_iter()
             .filter_map(|ask| ask.join().ok().flatten())
             .collect()
     })
+}
+
+/// The server types looked for on this PC, without the ones turned `off`.
+fn kinds_to_ask(off: &[ServerKind]) -> Vec<ServerKind> {
+    LOCAL_KINDS
+        .iter()
+        .copied()
+        .filter(|kind| !off.contains(kind))
+        .collect()
 }
 
 fn port_offset() -> u16 {
@@ -326,6 +336,18 @@ mod tests {
             names["nvidia/nemotron-3.5-embed-8b:free"],
             "NVIDIA: Nemotron 3.5 Embed 8B (free)"
         );
+    }
+
+    /// A program the user turned off is not asked; the others still are.
+    #[test]
+    fn a_program_turned_off_is_not_asked() {
+        assert_eq!(kinds_to_ask(&[]), LOCAL_KINDS);
+        let asked = kinds_to_ask(&[ServerKind::LlamaCpp, ServerKind::Unsloth]);
+        assert_eq!(
+            asked,
+            [ServerKind::Ollama, ServerKind::LmStudio, ServerKind::Vllm]
+        );
+        assert!(kinds_to_ask(&LOCAL_KINDS).is_empty());
     }
 
     #[test]

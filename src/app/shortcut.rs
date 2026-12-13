@@ -416,7 +416,7 @@ pub(super) fn recorder(
         rect,
         CornerRadius::same(radius::MEDIUM),
         if recording {
-            a.gamma_multiply(0.10)
+            super::view::recording_field(a)
         } else {
             bg
         },

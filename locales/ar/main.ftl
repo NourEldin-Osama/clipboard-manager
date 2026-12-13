@@ -398,14 +398,6 @@ details-no-text = لا نص فيها
 details-reading-text = جارٍ قراءة النص…
 details-read-failed = تعذرت قراءة النص
 details-read-again = حاول مجددًا
-details-files-count =
-    { $count ->
-        [one] عنصر واحد
-        [two] عنصران
-        [few] { $count } عناصر
-        [many] { $count } عنصرًا
-       *[other] { $count } عنصر
-    }
 details-image-missing = ملف الصورة مفقود.
 details-text-in-image = النص في الصورة
 details-copy-text = نسخ النص
@@ -724,6 +716,8 @@ settings-found-add = إضافة
 settings-found-needs-key = يحتاج مفتاح API الخاص به
 settings-program-installed = { $server } مثبّت
 settings-program-waiting = في انتظار خادمه على المنفذ { $port }
+settings-program-look = البحث عن { $server } على هذا الجهاز
+settings-program-off-note = لا يبحث التطبيق عن خادمه
 settings-program-llama-command = شغّله بهذا الأمر؛ ينزّل نموذج بحث في أول مرة. ويجد التطبيق الخادم بنفسه.
 settings-program-llama-command-read = شغّله بهذا الأمر؛ ينزّل نموذج قراءة في أول مرة. ويجد التطبيق الخادم بنفسه.
 settings-program-command = شغّل خادمه بهذا الأمر. ويجد التطبيق الخادم بنفسه.
@@ -942,6 +936,7 @@ error-saving-image = تعذّر حفظ الصورة: { $error }
 error-saving-settings = تعذّر حفظ الإعدادات: { $error }
 error-deleting = تعذّر الحذف: { $error }
 error-copying = تعذّر النسخ: { $error }
+error-clipboard-busy = تعذّر النسخ: برنامج آخر يُبقي الحافظة مفتوحة. حاول مرة أخرى.
 error-opening-folder = تعذّر فتح المجلد: { $error }
 error-opening-in-photos = تعذّر فتح الصورة في تطبيق الصور: { $error }
 error-background-crash = توقفت مهمة في الخلفية بسبب خطأ. التفاصيل في ملف السجل.

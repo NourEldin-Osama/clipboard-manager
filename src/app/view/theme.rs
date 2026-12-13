@@ -113,9 +113,16 @@ pub(crate) fn lit(pressed: bool) -> Color32 {
     }
 }
 
-/// Keys, arrows and dividers drawn on a filled button.
+/// Arrows and dividers drawn on a filled button.
 pub(crate) fn on_button(alpha: u8) -> Color32 {
     Color32::from_white_alpha(alpha)
+}
+
+/// The keys named on a filled button: white as its word, since the fill is
+/// only as dark as white text needs (`button_fill`); the smaller size keeps
+/// them quieter than the word.
+pub(crate) fn button_keys() -> Color32 {
+    Color32::WHITE
 }
 
 /// A key cap's face and edge.
@@ -201,6 +208,72 @@ pub(crate) fn switch_edge(v: &egui::Visuals) -> Color32 {
 /// faint tint is lost on the dark panel.
 pub(crate) fn chosen_pill(color: Color32, dark: bool) -> Color32 {
     color.gamma_multiply(if dark { 0.26 } else { 0.13 })
+}
+
+/// The tint behind a tag's chip, the By meaning chip and a kind's tile on a
+/// list row: stronger in dark, where a faint tint is lost.
+pub(crate) fn chip_fill(color: Color32, dark: bool) -> Color32 {
+    color.gamma_multiply(if dark { 0.3 } else { 0.13 })
+}
+
+/// The faint tint behind a chip of a kind, state or status, and behind an
+/// error: the same in both themes.
+pub(crate) fn faint_tint(color: Color32) -> Color32 {
+    color.gamma_multiply(0.14)
+}
+
+/// The tint of the selected row in the list.
+pub(crate) fn selected_row(accent: Color32, dark: bool) -> Color32 {
+    accent.gamma_multiply(if dark { 0.16 } else { 0.12 })
+}
+
+/// The tint of the chosen page in Settings and of the chosen server type:
+/// the same in both themes.
+pub(crate) fn chosen_page(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.13)
+}
+
+/// The tint of a setting's row whose value is not the default.
+pub(crate) fn changed_setting(accent: Color32, dark: bool) -> Color32 {
+    accent.gamma_multiply(if dark { 0.14 } else { 0.07 })
+}
+
+/// The tint of a shortcut's field while it takes the keys pressed.
+pub(crate) fn recording_field(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.10)
+}
+
+/// The tint of the search mode's button while it stands out.
+pub(crate) fn emphasised_button(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.12)
+}
+
+/// The face of a button tinted with `color`: stronger under the pointer,
+/// and a step more while it is pressed.
+pub(crate) fn tinted_button(color: Color32, hovered: bool, pressed: bool) -> Color32 {
+    let strength = match (pressed, hovered) {
+        (true, _) => 0.26,
+        (false, true) => 0.2,
+        (false, false) => 0.13,
+    };
+    color.gamma_multiply(strength)
+}
+
+/// The edge of a lit button and of a choice's chosen option.
+pub(crate) fn chosen_edge(accent: Color32) -> Color32 {
+    accent.gamma_multiply(0.55)
+}
+
+/// The tint of the chosen option in a list of options, such as a search
+/// mode or a model.
+pub(crate) fn chosen_option(accent: Color32, dark: bool) -> Color32 {
+    accent.gamma_multiply(if dark { 0.16 } else { 0.10 })
+}
+
+/// Laid over the chosen option: faint under the pointer, stronger while it
+/// is pressed.
+pub(crate) fn chosen_option_lit(accent: Color32, pressed: bool) -> Color32 {
+    accent.gamma_multiply(if pressed { 0.12 } else { 0.06 })
 }
 
 /// The face of a choice's chosen option, tinted with the accent so the
@@ -656,6 +729,8 @@ pub(crate) fn style(ctx: &egui::Context, panels: crate::config::DarkPanels) {
         // Nothing moves when Windows' "Animation effects" is off.
         if !crate::screen::animations_on() {
             s.animation_time = 0.0;
+            // A list then jumps to the row asked for, too.
+            s.scroll_animation = egui::style::ScrollAnimation::none();
         }
         s.spacing.button_padding = BUTTON_PADDING;
         // A list or a page shows that it goes on: the scroll bar's handle
@@ -743,6 +818,17 @@ pub(crate) fn apply_theme(ctx: &egui::Context, t: Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The keys named on the filled Copy button read at 4.5 to 1 on its
+    /// fill, in every accent. (At 225 of 255 white they were at about 3.9.)
+    #[test]
+    fn the_keys_on_a_filled_button_are_readable() {
+        for accent in ACCENTS {
+            let fill = button_fill(accent);
+            let ratio = contrast(over(button_keys(), fill), fill);
+            assert!(ratio >= 4.5, "{accent:?}: {ratio:.2} to 1");
+        }
+    }
 
     /// Screen code takes its corner sizes, gaps and colors from this file
     /// (D62): a raw one anywhere else in the window's code fails here.
@@ -1157,7 +1243,7 @@ mod tests {
             let (panel, content, weak) = (v.panel_fill, v.extreme_bg_color, v.weak_text_color());
             let hovered_row = over(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6), panel);
             for a in ACCENTS {
-                let selected_row = over(a.gamma_multiply(if dark { 0.16 } else { 0.12 }), panel);
+                let selected_row = over(selected_row(a, dark), panel);
                 let backgrounds = [
                     ("panel", panel),
                     ("content", content),
@@ -1165,23 +1251,14 @@ mod tests {
                     ("menu", v.window_fill),
                     ("field", v.text_edit_bg_color()),
                     ("selected row", selected_row),
-                    (
-                        "selected settings page",
-                        over(a.gamma_multiply(0.13), panel),
-                    ),
-                    (
-                        "changed setting",
-                        over(a.gamma_multiply(if dark { 0.14 } else { 0.07 }), content),
-                    ),
+                    ("selected settings page", over(chosen_page(a), panel)),
+                    ("changed setting", over(changed_setting(a, dark), content)),
                     (
                         "chosen search mode",
-                        over(
-                            a.gamma_multiply(if dark { 0.16 } else { 0.10 }),
-                            v.window_fill,
-                        ),
+                        over(chosen_option(a, dark), v.window_fill),
                     ),
                     // Also search by meaning's state while it has no color.
-                    ("gray chip", over(weak.gamma_multiply(0.14), content)),
+                    ("gray chip", over(faint_tint(weak), content)),
                     // "+N tags" on a list row at rest; on a tinted row it
                     // is on the panel's color.
                     ("more tags on a row", over(weak.gamma_multiply(0.12), panel)),
@@ -1265,12 +1342,11 @@ mod tests {
         for (ctx, theme) in styled() {
             let v = ctx.style_of(theme).visuals.clone();
             let (dark, panel, weak) = (v.dark_mode, v.panel_fill, v.weak_text_color());
-            let tint = if dark { 0.3 } else { 0.13 };
             let hovered = over(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6), panel);
             // The chips on a row, each as its text's color and its fill.
             let at_rest: Vec<(Color32, Color32)> = TAG_COLORS
                 .iter()
-                .map(|c| (tag_shade(*c, dark), over(c.gamma_multiply(tint), panel)))
+                .map(|c| (tag_shade(*c, dark), over(chip_fill(*c, dark), panel)))
                 .chain([(weak, over(weak.gamma_multiply(0.12), panel))])
                 .collect();
             let tinted: Vec<(Color32, Color32)> = TAG_COLORS
@@ -1279,7 +1355,7 @@ mod tests {
                 .chain([(weak, panel)])
                 .collect();
             for a in ACCENTS {
-                let selected = over(a.gamma_multiply(if dark { 0.16 } else { 0.12 }), panel);
+                let selected = over(selected_row(a, dark), panel);
                 for (state, row, chips) in [
                     ("at rest", panel, &at_rest),
                     ("under the pointer", hovered, &tinted),
@@ -1409,12 +1485,11 @@ mod tests {
                 over(warning_fill(dark), content),
             ));
             let kinds = [Kind::Text, Kind::Link, Kind::Image, Kind::Files].map(kind_color);
-            let tint = if dark { 0.3 } else { 0.13 };
             for c in kinds {
                 let text = text_shade(c, dark);
                 for (place, background) in [
-                    ("chip", over(c.gamma_multiply(0.14), content)),
-                    ("card chip", over(c.gamma_multiply(tint), content)),
+                    ("chip", over(faint_tint(c), content)),
+                    ("card chip", over(chip_fill(c, dark), content)),
                 ] {
                     cases.push((format!("{c:?} on {place}"), text, background));
                 }
@@ -1422,7 +1497,7 @@ mod tests {
             for c in TAG_COLORS {
                 let text = tag_shade(c, dark);
                 let mut grounds = vec![
-                    ("tag".to_string(), over(c.gamma_multiply(tint), content)),
+                    ("tag".to_string(), over(chip_fill(c, dark), content)),
                     (
                         "chosen tag filter".to_string(),
                         over(chosen_pill(c, dark), panel),
@@ -1433,7 +1508,7 @@ mod tests {
                 ];
                 // A list row's tag at rest, and on a row under the pointer
                 // or selected, where its chip is the panel's color.
-                grounds.push(("tag on a row".into(), over(c.gamma_multiply(tint), panel)));
+                grounds.push(("tag on a row".into(), over(chip_fill(c, dark), panel)));
                 grounds.push(("tag on a tinted row".into(), panel));
                 for (place, background) in grounds {
                     cases.push((format!("{c:?} on {place}"), text, background));
@@ -1442,19 +1517,16 @@ mod tests {
             for a in ACCENTS {
                 let mut v = base.clone();
                 accent_visuals(&mut v, a);
-                let changed = over(a.gamma_multiply(if dark { 0.14 } else { 0.07 }), content);
+                let changed = over(changed_setting(a, dark), content);
                 let banner = panel.lerp_to_gamma(a, if dark { 0.18 } else { 0.10 });
                 let text = text_shade(a, dark);
                 for (place, background) in [
                     ("panel", panel),
                     ("content", content),
                     ("menu", v.window_fill),
-                    (
-                        "selected settings page",
-                        over(a.gamma_multiply(0.13), panel),
-                    ),
+                    ("selected settings page", over(chosen_page(a), panel)),
                     ("chosen preset", over(a.gamma_multiply(0.13), content)),
-                    ("pinned chip", over(a.gamma_multiply(0.14), content)),
+                    ("pinned chip", over(faint_tint(a), content)),
                     ("changed setting", changed),
                     ("chosen option", over(a.gamma_multiply(0.14), changed)),
                     ("chosen part of a choice", chosen_face(a, dark)),
@@ -1462,10 +1534,7 @@ mod tests {
                     ("search mode button", over(a.gamma_multiply(0.12), panel)),
                     (
                         "chosen search mode",
-                        over(
-                            a.gamma_multiply(if dark { 0.16 } else { 0.10 }),
-                            v.window_fill,
-                        ),
+                        over(chosen_option(a, dark), v.window_fill),
                     ),
                     (
                         "shortcut being recorded",
@@ -1491,16 +1560,10 @@ mod tests {
                     for (place, background) in [
                         ("status bar", panel),
                         ("settings", content),
-                        ("chip", over(s.gamma_multiply(0.14), panel)),
+                        ("chip", over(faint_tint(s), panel)),
                         // The state of search by meaning, in its card.
-                        (
-                            "chip in a settings card",
-                            over(s.gamma_multiply(0.14), content),
-                        ),
-                        (
-                            "chip in a changed setting",
-                            over(s.gamma_multiply(0.14), changed),
-                        ),
+                        ("chip in a settings card", over(faint_tint(s), content)),
+                        ("chip in a changed setting", over(faint_tint(s), changed)),
                         (
                             "shortcut being recorded",
                             over(a.gamma_multiply(0.10), changed),
@@ -1510,7 +1573,7 @@ mod tests {
                         ("status bar while paused", paused),
                         (
                             "chip on the status bar while paused",
-                            over(s.gamma_multiply(0.14), paused),
+                            over(faint_tint(s), paused),
                         ),
                     ] {
                         cases.push((format!("{s:?} on {place}, accent {a:?}"), text, background));

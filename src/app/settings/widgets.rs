@@ -27,7 +27,10 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), now_on, &title)
     });
-    let t = ui.ctx().animate_bool(resp.id, *on);
+    // Quick at first, then settling, as the rest of the app moves.
+    let t = ui
+        .ctx()
+        .animate_bool_with_easing(resp.id, *on, crate::app::view::ease_out);
     let off = ui.visuals().widgets.inactive.bg_fill;
     let bg = off.lerp_to_gamma(accent(), t);
     let p = ui.painter();
@@ -109,7 +112,7 @@ pub(super) fn segmented<T: PartialEq + Copy, L: AsRef<str>>(
         let v = ui.visuals();
         let p = ui.painter();
         if chosen {
-            let edge = Stroke::new(1.0, accent().gamma_multiply(0.55));
+            let edge = Stroke::new(1.0, chosen_edge(accent()));
             let face = chosen_face(accent(), dark);
             p.rect(part, corners, face, edge, egui::StrokeKind::Inside);
         } else if resp.hovered() || resp.has_focus() {
@@ -390,7 +393,7 @@ pub(super) fn card_row<R>(ui: &mut Ui, changed: bool, add: impl FnOnce(&mut Ui) 
     let tint = changed.then(|| Tint {
         shape: background,
         rect,
-        color: accent().gamma_multiply(if ui.visuals().dark_mode { 0.14 } else { 0.07 }),
+        color: changed_setting(accent(), ui.visuals().dark_mode),
         first,
     });
     if let Some(tint) = tint {
@@ -694,7 +697,7 @@ impl StateChip {
             f32::INFINITY,
             egui::FontSelection::Default,
         );
-        (words, text, tint.gamma_multiply(0.14))
+        (words, text, faint_tint(tint))
     }
 
     /// How big the chip of `words` is: as tall as a tag's chip on a card,
@@ -1074,7 +1077,7 @@ pub(super) fn error_note(ui: &mut Ui, text: &str) -> bool {
     let color = ui.visuals().text_color();
     let mut copy = false;
     Frame::new()
-        .fill(RED.gamma_multiply(0.14))
+        .fill(faint_tint(RED))
         .corner_radius(CornerRadius::same(radius::MEDIUM))
         .inner_margin(Margin::symmetric(space::MEDIUM as i8, space::SMALL as i8))
         .show(ui, |ui| {
@@ -1468,7 +1471,7 @@ mod tests {
             .expect("a card");
         assert_eq!(card.rect, inside.expand(1.0));
         // The first and last rows' tints, inside that edge, with its corners.
-        let tints = rects(accent().gamma_multiply(0.07));
+        let tints = rects(changed_setting(accent(), false));
         assert_eq!(tints.len(), 2);
         let corner = radius::LARGE - 1;
         let (first, last) = (&tints[0], &tints[1]);
@@ -3108,7 +3111,7 @@ mod tests {
         };
         let (note, tint) = (
             filled(note_fill(false)),
-            filled(accent().gamma_multiply(0.07)),
+            filled(changed_setting(accent(), false)),
         );
         assert_eq!((note.len(), tint.len()), (1, 1), "one note, one tint");
         let card = filled(Color32::WHITE)

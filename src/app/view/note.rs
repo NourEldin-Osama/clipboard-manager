@@ -36,7 +36,7 @@ impl App {
     /// the hidden main window keeps drawing, so it can be made. Runs from
     /// `logic`, which runs in every frame.
     pub(super) fn note_logic(&mut self, ctx: &egui::Context) {
-        if self.toasts.iter().any(|t| t.on_screen) && !note_made(ctx) {
+        if self.messages.list.iter().any(|t| t.on_screen) && !note_made(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
@@ -44,7 +44,7 @@ impl App {
 
     /// The message the note shows: the newest one meant for the screen.
     fn note_toast(&self) -> Option<&Toast> {
-        self.toasts.iter().rev().find(|t| t.on_screen)
+        self.messages.list.iter().rev().find(|t| t.on_screen)
     }
 
     /// Whether a message about a copy goes on the screen now: notes are on,
@@ -64,7 +64,7 @@ impl App {
     pub(super) fn note_window(&mut self, ctx: &egui::Context) {
         if self.note_toast().is_none() {
             self.note_at = None;
-            self.note_hovered = false;
+            self.messages.note_hovered = false;
             // A new window is made next time.
             self.note_window_handle = None;
             return;
@@ -100,7 +100,7 @@ impl App {
 
     fn note_ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let Some(at) = self.toasts.iter().rposition(|t| t.on_screen) else {
+        let Some(at) = self.messages.list.iter().rposition(|t| t.on_screen) else {
             return;
         };
         let icon = self.app_icon(&ctx);
@@ -118,7 +118,7 @@ impl App {
             Stroke::new(1.0, theme::line_color(v.dark_mode)),
             egui::StrokeKind::Inside,
         );
-        let toast = &self.toasts[at];
+        let toast = &self.messages.list[at];
         let laid = lay_out(ui, toast, card.width(), false, Some(&icon));
         // Its window takes the height the message needs, from the next
         // frame, placed again so its bottom stays above the taskbar.
@@ -130,19 +130,19 @@ impl App {
         let body = ui.interact(card, egui::Id::unique("note-body"), Sense::click());
         let mut asked = Asked::default();
         paint_content(ui, card, toast, &laid, &mut asked, Some(&icon));
-        self.note_hovered = ui.rect_contains_pointer(card);
+        self.messages.note_hovered = ui.rect_contains_pointer(card);
         let id = toast.id;
         // The close button, or a right-click anywhere on it, closes it.
         if asked.close == Some(id) || body.secondary_clicked() {
-            self.toasts.remove(at);
+            self.messages.list.remove(at);
         } else if asked.action.is_some() {
-            let toast = self.toasts.remove(at);
+            let toast = self.messages.list.remove(at);
             if let Some((_, command)) = toast.action {
                 self.run(command);
             }
         } else if body.clicked() {
             // The window opens with the same message, where Show works.
-            if let Some(toast) = self.toasts.iter_mut().find(|t| t.id == id) {
+            if let Some(toast) = self.messages.list.iter_mut().find(|t| t.id == id) {
                 toast.on_screen = false;
                 toast.shown_for = Duration::ZERO;
             }

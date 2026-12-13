@@ -317,7 +317,7 @@ impl App {
     /// doesn't take its place.
     fn select_viewed(&mut self, id: u64) {
         self.run(Command::Select(id));
-        self.auto_selected = None;
+        self.list.auto_selected = None;
         self.scroll_to_selected = true;
     }
 
