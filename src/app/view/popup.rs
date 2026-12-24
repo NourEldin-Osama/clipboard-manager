@@ -130,7 +130,8 @@ impl App {
         ctx.show_viewport_immediate(popup_id(), builder, |ui, _| self.popup_ui(ui));
         #[cfg(windows)]
         if self
-            .popup_window_handle
+            .popup
+            .window_handle
             .is_none_or(|h| !note::is_window_alive(h))
         {
             self.popup.window_handle = note::find_own_window(&t!("popup-title"));
