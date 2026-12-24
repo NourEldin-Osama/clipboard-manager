@@ -404,7 +404,10 @@ fn motion(ctx: &egui::Context, toast: &Toast, held: bool) -> (f32, f32) {
     let shift = SLIDE * (1.0 - coming);
     let left = toast.how_long.saturating_sub(toast.shown_for).as_secs_f32();
     let fading = fade_left(left, held);
-    if !held && left > FADE_TIME {
+    // A message that stays until closed never fades, and its time is too
+    // long to make a `Duration` from seconds.
+    let stays = toast.how_long == Duration::MAX;
+    if !held && !stays && left > FADE_TIME {
         // A frame when the fade starts: the frames 100 ms apart that count
         // a message's time would start it late and cut it short.
         ctx.request_repaint_after(Duration::from_secs_f32(left - FADE_TIME));
@@ -1463,6 +1466,24 @@ mod tests {
         update_message(state).map_or_else(Vec::new, |(.., parts)| {
             parts.buttons.iter().map(|(_, action, _)| *action).collect()
         })
+    }
+
+    /// The update's message and a question stay until closed, and draw
+    /// with no fade to wait for.
+    #[test]
+    fn a_message_that_stays_draws() {
+        let release = Release::made_up("0.7.2", 29, 30 << 20);
+        let update = update_toast(&UpdateState::Available(release));
+        for mut toast in [update, question(false)] {
+            (toast.how_long, toast.drawn) = (Duration::MAX, true);
+            let ctx = egui::Context::default();
+            let mut shown = (f32::NAN, f32::NAN);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                shown = motion(ui.ctx(), &toast, false);
+            });
+            output.textures_delta.clear();
+            assert_eq!(shown, (0.0, 1.0), "in place and not faded");
+        }
     }
 
     #[test]
