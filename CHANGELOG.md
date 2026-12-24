@@ -4,6 +4,14 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.14.1
+
+- Fixes a crash in 0.14.0: the app closed as soon as a message that
+  stays on screen showed, such as the one that offers an update. If 0.14.0
+  closes before you can update, turn off Animation effects in Windows
+  (Settings, Accessibility, Visual effects), open the app and update. You
+  can turn them on again afterwards.
+
 ## 0.14.0
 
 - Settings, Servers: each model program on this PC has a switch. Turn
