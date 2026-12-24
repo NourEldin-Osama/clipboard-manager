@@ -181,6 +181,12 @@ fn poll_loop(
     }
 }
 
+/// How long after a change the clipboard is read. The program that copied
+/// may open it again at once (an OLE copy does, to keep its data there),
+/// and fails if the app is reading it then.
+#[cfg(windows)]
+const SETTLE_FOR: Duration = Duration::from_millis(100);
+
 #[cfg(windows)]
 fn listen_windows(
     cb: &mut arboard::Clipboard,
@@ -288,10 +294,11 @@ fn listen_windows(
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if (msg.message == WM_CLIPBOARDUPDATE || CHANGED.with(|c| c.replace(false)))
-            && !process_change(cb, flags, seen, crashes, tx, wake)
-        {
-            break;
+        if msg.message == WM_CLIPBOARDUPDATE || CHANGED.with(|c| c.replace(false)) {
+            std::thread::sleep(SETTLE_FOR);
+            if !process_change(cb, flags, seen, crashes, tx, wake) {
+                break;
+            }
         }
     }
     Ok(())
