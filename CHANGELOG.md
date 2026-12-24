@@ -11,6 +11,8 @@ the notes here before a push that makes a release.
   closes before you can update, turn off Animation effects in Windows
   (Settings, Accessibility, Visual effects), open the app and update. You
   can turn them on again afterwards.
+- Copying in another program no longer fails now and then while the app
+  runs. The last build of 0.14.0 caused this.
 
 ## 0.14.0
 
