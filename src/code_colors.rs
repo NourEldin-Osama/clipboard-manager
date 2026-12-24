@@ -329,6 +329,34 @@ pub fn language(code: &str) -> Option<&'static str> {
     best.map(|(language, _)| language)
 }
 
+/// Human-readable display name for the detected language of `code`.
+pub fn language_label(code: &str) -> Option<&'static str> {
+    Some(match language(code)? {
+        "rs" => "Rust",
+        "py" => "Python",
+        "ts" => "TypeScript",
+        "js" => "JavaScript",
+        "sql" => "SQL",
+        "json" => "JSON",
+        "html" => "HTML",
+        "css" => "CSS",
+        "sh" => "Shell",
+        "ps1" => "PowerShell",
+        "toml" => "TOML",
+        "yaml" => "YAML",
+        "xml" => "XML",
+        "diff" => "Diff",
+        "Dockerfile" => "Docker",
+        "go" => "Go",
+        "java" => "Java",
+        "cpp" => "C++",
+        "cs" => "C#",
+        "rb" => "Ruby",
+        "php" => "PHP",
+        other => other,
+    })
+}
+
 /// A syntect theme whose colors are the roles' numbers, so a style's color
 /// says its role.
 fn role_theme() -> Theme {

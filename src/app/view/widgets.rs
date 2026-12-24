@@ -691,7 +691,8 @@ pub(crate) fn enter_in(ui: &Ui, field: &egui::Response) -> bool {
 /// search compares text (`search::normalize`), so case and the ways of
 /// typing an Arabic letter don't count.
 pub(crate) fn search_words(search: &str) -> Vec<String> {
-    crate::search::normalize(search)
+    let text = crate::search::parse_query(search).text;
+    crate::search::normalize(&text)
         .split_whitespace()
         .map(String::from)
         .collect()

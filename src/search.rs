@@ -165,11 +165,177 @@ fn push_normalized(c: char, out: &mut String) {
     }
 }
 
+/// An inline filter extracted from the query text (`is:img`, `@code`, `#work`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineFilter {
+    Kind(Filter),
+    Tag(String),
+    App(String),
+}
+
+/// A query split into free-text search terms and inline filters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedQuery {
+    pub text: String,
+    pub filter: Option<Filter>,
+    pub tag: Option<String>,
+    pub app: Option<String>,
+    /// Raw tokens removed as filters, in order, for UI pills and removal.
+    pub tokens: Vec<(InlineFilter, String)>,
+}
+
+fn looks_like_hex_color(token: &str) -> bool {
+    let Some(hex) = token.strip_prefix('#') else {
+        return false;
+    };
+    matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Parses inline filter tokens (`is:*`, `@app`, `#tag`) out of `raw`, leaving
+/// remaining words in `ParsedQuery::text`.
+pub fn parse_query(raw: &str) -> ParsedQuery {
+    let mut parsed = ParsedQuery::default();
+    let mut words = Vec::new();
+    for token in raw.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        let kind = match lower.as_str() {
+            "is:img" | "is:image" | "is:images" => Some(Filter::Images),
+            "is:link" | "is:links" | "is:url" => Some(Filter::Links),
+            "is:text" => Some(Filter::Text),
+            "is:file" | "is:files" => Some(Filter::Files),
+            "is:pin" | "is:pinned" => Some(Filter::Pinned),
+            _ => None,
+        };
+        if let Some(f) = kind {
+            parsed.filter = Some(f);
+            parsed
+                .tokens
+                .push((InlineFilter::Kind(f), token.to_string()));
+            continue;
+        }
+        if let Some(rest) = token.strip_prefix('@') {
+            if !rest.is_empty() && !rest.contains('@') {
+                parsed.app = Some(rest.to_string());
+                parsed
+                    .tokens
+                    .push((InlineFilter::App(rest.to_string()), token.to_string()));
+                continue;
+            }
+        }
+        if let Some(rest) = token.strip_prefix('#') {
+            if !rest.is_empty() && !looks_like_hex_color(token) {
+                parsed.tag = Some(rest.to_string());
+                parsed
+                    .tokens
+                    .push((InlineFilter::Tag(rest.to_string()), token.to_string()));
+                continue;
+            }
+        }
+        words.push(token);
+    }
+    parsed.text = words.join(" ");
+    parsed
+}
+
+/// Removes one whitespace-delimited token matching `token_to_remove` from `raw`.
+pub fn strip_inline_token(raw: &str, token_to_remove: &str) -> String {
+    let mut removed = false;
+    raw.split_whitespace()
+        .filter(|tok| {
+            if !removed && *tok == token_to_remove {
+                removed = true;
+                false
+            } else {
+                true
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn matches_inline_app(it: &Item, query_app: &str) -> bool {
+    let needle = normalize(query_app);
+    if needle.is_empty() {
+        return true;
+    }
+    let Some(app) = it.app.as_deref() else {
+        return false;
+    };
+    let full = normalize(app);
+    let stem = app
+        .strip_suffix(".exe")
+        .or_else(|| app.strip_suffix(".EXE"))
+        .or_else(|| app.strip_suffix(".app"))
+        .or_else(|| app.strip_suffix(".APP"))
+        .map(normalize);
+    full.contains(&needle) || stem.is_some_and(|s| s.contains(&needle))
+}
+
+fn matches_inline_tag(it: &Item, query_tag: &str) -> bool {
+    let needle = normalize(query_tag);
+    if needle.is_empty() {
+        return true;
+    }
+    it.tags.iter().any(|t| normalize(t).contains(&needle))
+}
+
+/// Optimal String Alignment (Damerau-Levenshtein) distance over characters.
+fn damerau_levenshtein(a: &[char], b: &[char]) -> usize {
+    let (m, n) = (a.len(), b.len());
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let width = n + 1;
+    let mut dp = vec![0usize; (m + 1) * width];
+    for i in 0..=m {
+        dp[i * width] = i;
+    }
+    for (j, cell) in dp.iter_mut().enumerate().take(n + 1) {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut val = (dp[(i - 1) * width + j] + 1)
+                .min(dp[i * width + (j - 1)] + 1)
+                .min(dp[(i - 1) * width + (j - 1)] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                val = val.min(dp[(i - 2) * width + (j - 2)] + 1);
+            }
+            dp[i * width + j] = val;
+        }
+    }
+    dp[m * width + n]
+}
+
+/// Conservative typo distance threshold between a query term and a word.
+fn fuzzy_distance(term: &[char], word: &[char]) -> Option<usize> {
+    if term.len() < 4 {
+        return None;
+    }
+    let max_dist = if term.len() >= 7 { 2 } else { 1 };
+    if term.len().abs_diff(word.len()) > max_dist {
+        return None;
+    }
+    if term.len() == 4
+        && term[0] != word[0]
+        && !(word.len() >= 2 && term[0] == word[1] && term[1] == word[0])
+    {
+        return None;
+    }
+    let d = damerau_levenshtein(term, word);
+    (d <= max_dist).then_some(d)
+}
+
 /// Where the searched `words` are in `text`, to highlight them: byte
 /// ranges of `text`, in order, joined where they meet. `words` are
 /// normalized (`normalize`) and split at spaces, as the query is. A range
 /// covers whole characters of `text`, so a diacritic inside a found word
-/// is in it.
+/// is in it. When a word of length >= 4 has no exact match, fuzzy matches
+/// are highlighted instead.
 pub fn find_words(text: &str, words: &[String]) -> Vec<(usize, usize)> {
     if words.is_empty() {
         return Vec::new();
@@ -183,13 +349,40 @@ pub fn find_words(text: &str, words: &[String]) -> Vec<(usize, usize)> {
         came_from.resize(normalized.len(), (start, start + c.len_utf8()));
     }
     let mut found: Vec<(usize, usize)> = Vec::new();
+    let mut token_spans: Option<Vec<(usize, usize, Vec<char>)>> = None;
     for word in words.iter().filter(|word| !word.is_empty()) {
+        let before = found.len();
         let mut from = 0;
         while let Some(at) = normalized[from..].find(word.as_str()) {
             let first = from + at;
             let last = first + word.len() - 1;
             found.push((came_from[first].0, came_from[last].1));
             from = last + 1;
+        }
+        if found.len() == before {
+            let term_chars: Vec<char> = word.chars().collect();
+            if term_chars.len() >= 4 {
+                let spans = token_spans.get_or_insert_with(|| {
+                    let mut out = Vec::new();
+                    let mut start: Option<usize> = None;
+                    for (idx, c) in normalized.char_indices() {
+                        if c.is_alphanumeric() {
+                            start.get_or_insert(idx);
+                        } else if let Some(s) = start.take() {
+                            out.push((s, idx, normalized[s..idx].chars().collect()));
+                        }
+                    }
+                    if let Some(s) = start {
+                        out.push((s, normalized.len(), normalized[s..].chars().collect()));
+                    }
+                    out
+                });
+                for (s, e, tok_chars) in spans {
+                    if fuzzy_distance(&term_chars, tok_chars).is_some() {
+                        found.push((came_from[*s].0, came_from[*e - 1].1));
+                    }
+                }
+            }
         }
     }
     found.sort_unstable();
@@ -203,20 +396,45 @@ pub fn find_words(text: &str, words: &[String]) -> Vec<(usize, usize)> {
     joined
 }
 
-/// Fraction of query terms present, plus a bonus for the exact phrase. Both
-/// texts are normalized (`normalize`). 0 means no match.
+/// Fraction of query terms present (exact = 1.0, fuzzy dist 1 = 0.75, dist 2 = 0.55),
+/// plus a bonus for the exact phrase. Both texts are normalized (`normalize`).
+/// 0 means no match.
 pub fn keyword_score(haystack_lower: &str, query_lower: &str, terms: &[&str]) -> f32 {
     if terms.is_empty() {
         return 0.0;
     }
-    let found = terms
-        .iter()
-        .filter(|t| haystack_lower.contains(**t))
-        .count();
-    if found == 0 {
+    let mut sum = 0.0f32;
+    let mut haystack_words: Option<Vec<Vec<char>>> = None;
+    for t in terms {
+        if haystack_lower.contains(*t) {
+            sum += 1.0;
+            continue;
+        }
+        let term_chars: Vec<char> = t.chars().collect();
+        if term_chars.len() < 4 {
+            continue;
+        }
+        let words = haystack_words.get_or_insert_with(|| {
+            haystack_lower
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(|w| w.chars().collect())
+                .collect()
+        });
+        let best = words
+            .iter()
+            .filter_map(|w| fuzzy_distance(&term_chars, w))
+            .min();
+        match best {
+            Some(1) => sum += 0.75,
+            Some(2) => sum += 0.55,
+            _ => {}
+        }
+    }
+    if sum == 0.0 {
         return 0.0;
     }
-    let mut s = found as f32 / terms.len() as f32;
+    let mut s = sum / terms.len() as f32;
     if terms.len() > 1 && haystack_lower.contains(query_lower) {
         s += 1.0;
     }
@@ -431,13 +649,24 @@ pub fn search(s: &Snapshot, q: &Query) -> Vec<Hit> {
 
 fn rank(s: &Snapshot, q: &Query) -> Vec<Ranked> {
     let (items, lower, embeddings) = (&s.items, &s.lower, &s.embeddings);
-    let query = normalize(&q.text);
+    let parsed = parse_query(&q.text);
+    let query = normalize(&parsed.text);
     let query_lower = query.trim();
     let candidates: Vec<usize> = (0..items.len())
         .filter(|&i| {
-            q.filter.accepts(&items[i])
-                && q.tag.as_ref().is_none_or(|t| items[i].has_tag(t))
-                && from_programs(&q.programs, &items[i])
+            let it = &items[i];
+            q.filter.accepts(it)
+                && parsed.filter.is_none_or(|f| f.accepts(it))
+                && q.tag.as_ref().is_none_or(|t| it.has_tag(t))
+                && parsed
+                    .tag
+                    .as_deref()
+                    .is_none_or(|t| matches_inline_tag(it, t))
+                && from_programs(&q.programs, it)
+                && parsed
+                    .app
+                    .as_deref()
+                    .is_none_or(|a| matches_inline_app(it, a))
         })
         .collect();
 
@@ -1324,5 +1553,78 @@ mod tests {
             searcher.results_for(1).is_none(),
             "older results never come back"
         );
+    }
+
+    #[test]
+    fn parse_query_extracts_inline_filters_and_preserves_emails_and_hex() {
+        let parsed = parse_query("is:img @code #work timeout");
+        assert_eq!(parsed.filter, Some(Filter::Images));
+        assert_eq!(parsed.app.as_deref(), Some("code"));
+        assert_eq!(parsed.tag.as_deref(), Some("work"));
+        assert_eq!(parsed.text, "timeout");
+        assert_eq!(parsed.tokens.len(), 3);
+
+        let email = parse_query("contact a@b.com #5865F2");
+        assert_eq!(email.filter, None);
+        assert_eq!(email.app, None);
+        assert_eq!(email.tag, None);
+        assert_eq!(email.text, "contact a@b.com #5865F2");
+
+        assert_eq!(
+            strip_inline_token("is:img @code timeout", "@code"),
+            "is:img timeout"
+        );
+    }
+
+    #[test]
+    fn inline_filters_restrict_search_results() {
+        let mut img = item(1, "invoice", 1);
+        img.kind = Kind::Image;
+        img.app = Some("Code.exe".into());
+        img.tags = vec!["Finance".into()];
+        let mut txt = item(2, "invoice", 2);
+        txt.app = Some("chrome.exe".into());
+        let s = snapshot(vec![img, txt], vec![]);
+        assert_eq!(
+            ids(&search(
+                &s,
+                &query("is:img @code #fin invoice", None, SearchMode::Keyword)
+            )),
+            vec![1]
+        );
+        assert_eq!(
+            ids(&search(&s, &query("is:text", None, SearchMode::Keyword))),
+            vec![2]
+        );
+    }
+
+    #[test]
+    fn fuzzy_search_matches_typos_and_exact_outranks_fuzzy() {
+        let items = vec![
+            item(1, "monthly reciept archive", 1),
+            item(2, "monthly receipt archive", 2),
+            item(3, "connection timeout error", 3),
+            item(4, "hello world", 4),
+            item(5, "grocery list", 5),
+        ];
+        let s = snapshot(items, vec![]);
+        let hits = search(&s, &query("receipt", None, SearchMode::Keyword));
+        assert_eq!(ids(&hits), vec![2, 1], "exact outranks fuzzy");
+
+        let hits = search(&s, &query("conection", None, SearchMode::Keyword));
+        assert_eq!(ids(&hits), vec![3]);
+
+        assert_eq!(
+            keyword_score("grocery list", "meeting", &["meeting"]),
+            0.0,
+            "unrelated words must not fuzzy-match"
+        );
+        assert_eq!(keyword_score("hello world", "time", &["time"]), 0.0);
+
+        let ranges = find_words("Pay receipt now", &["reciept".into()]);
+        assert_eq!(ranges, vec![(4, 11)]);
+
+        // Arabic typo (transposed characters)
+        assert!(keyword_score(&normalize("الفاتورة"), &normalize("الافتورة"), &["الافتورة"]) > 0.0);
     }
 }

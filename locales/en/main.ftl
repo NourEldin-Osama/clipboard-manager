@@ -1039,3 +1039,26 @@ tray-pause-recording = Pause recording
 tray-resume-recording = Resume recording
 tray-quit = Quit
 tray-tooltip-paused = Clipboard Manager · Recording paused
+
+## Quick popup, search filters, inline editing, and richer cards
+popup-title = Quick paste — Clipboard Manager
+popup-pasting-into = Pasting into { $app }
+popup-ready-to-paste = Ready to paste
+search-mode-words-fuzzy = Words · Fuzzy
+details-edit = Edit
+details-save = Save
+details-cancel = Cancel
+details-strip-markdown = Strip Markdown
+details-trim-whitespace = Trim spaces
+details-copy-color = Copy { $value }
+details-matches =
+    { $count ->
+        [one] 1 match
+       *[other] { $count } matches
+    }
+item-edit = Edit text
+item-strip-markdown = Strip Markdown
+item-trim-whitespace = Trim whitespace
+card-code = Code
+filter-inline-remove = Remove filter
+toast-clip-saved = Clip updated

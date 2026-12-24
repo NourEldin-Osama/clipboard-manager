@@ -436,6 +436,53 @@ pub(super) fn content(ui: &mut Ui, text: &str, font: FontId, color: Color32) -> 
     block_on(ui, text, font, color, width, gap, rtl)
 }
 
+/// Like `content`, highlighting `terms` with `hit` background and returning
+/// the rect of the first line containing a match (for auto-scrolling).
+pub(super) fn content_highlighted(
+    ui: &mut Ui,
+    text: &str,
+    terms: &[String],
+    font: FontId,
+    color: Color32,
+    hit: Color32,
+) -> Option<Rect> {
+    let width = ui.available_width().min(font.size * READING_WIDTH);
+    let gap = (font.size * 0.2).round();
+    let rtl = starts_rtl(text, crate::i18n::rtl());
+    let laid = lines(ui, text, terms, font, color, hit, width, usize::MAX, None);
+    let first_hit_idx = laid.iter().position(|(g, _)| {
+        g.job
+            .sections
+            .iter()
+            .any(|s| s.format.background != Color32::TRANSPARENT)
+    });
+    let gaps = gap * laid.len().saturating_sub(1) as f32;
+    let h: f32 = laid.iter().map(|(g, _)| g.size().y).sum::<f32>() + gaps;
+    let (whole, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    let rect = if rtl {
+        Rect::from_min_max(Pos2::new(whole.right() - width, whole.top()), whole.max)
+    } else {
+        Rect::from_min_size(whole.min, Vec2::new(width, h))
+    };
+    let mut hit_rect = None;
+    if let Some(target_idx) = first_hit_idx {
+        let mut y = rect.top();
+        for (i, (g, _)) in laid.iter().enumerate() {
+            if i == target_idx {
+                hit_rect = Some(Rect::from_min_size(
+                    Pos2::new(rect.left(), y),
+                    Vec2::new(rect.width(), g.size().y),
+                ));
+                break;
+            }
+            y += g.size().y + gap;
+        }
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    paint(ui.painter(), rect, laid, color, Some(rtl), gap);
+    hit_rect
+}
+
 fn block(
     ui: &mut Ui,
     text: &str,

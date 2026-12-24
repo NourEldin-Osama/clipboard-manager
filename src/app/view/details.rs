@@ -208,17 +208,43 @@ fn content_size(text: &str) -> f32 {
     }
 }
 
+/// Returns the screen rect of the first byte range in `galley` containing a
+/// highlighted background, for auto-scrolling the details pane to a search hit.
+fn first_hit_rect(rect: Rect, galley: &egui::Galley) -> Option<Rect> {
+    let section = galley
+        .job
+        .sections
+        .iter()
+        .find(|s| s.format.background != Color32::TRANSPARENT)?;
+    let start_byte = section.byte_range.start.0;
+    let char_idx = galley.job.text.get(..start_byte)?.chars().count();
+    let ccursor = egui::text::CCursor::new(char_idx);
+    let pos = galley.pos_from_cursor(ccursor);
+    Some(pos.translate(rect.min.to_vec2()))
+}
+
 /// An item's text to read: Arabic wrapped in reading order (not
 /// selectable; copy takes all of it) on the side its first letter reads
 /// from; other text in lines of about 70 characters on the left, as
 /// left-to-right text reads, in Arabic too.
-fn reading_text(ui: &mut Ui, text: &str) {
+fn reading_text(ui: &mut Ui, text: &str, terms: &[String]) -> Option<Rect> {
     let text_size = content_size(text);
     // The pane's main content, in the strongest text color.
     let color = ui.visuals().strong_text_color();
+    let hit = theme::search_hit(ui.visuals().dark_mode);
     if bidi::has_rtl(text) {
-        bidi::content(ui, text, FontId::proportional(text_size), color);
-        return;
+        if terms.is_empty() {
+            bidi::content(ui, text, FontId::proportional(text_size), color);
+            return None;
+        }
+        return bidi::content_highlighted(
+            ui,
+            text,
+            terms,
+            FontId::proportional(text_size),
+            color,
+            hit,
+        );
     }
     let room = ui.available_rect_before_wrap();
     let width = room.width().min(text_size * READING_WIDTH);
@@ -227,17 +253,36 @@ fn reading_text(ui: &mut Ui, text: &str) {
         .max_rect(lines)
         .layout(Layout::top_down(Align::Min));
     ui.scope_builder(builder, |ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new(text)
-                    .size(text_size)
-                    .color(color)
-                    .line_height(Some(text_size * 1.6)),
-            )
-            .selectable(true)
-            .wrap(),
+        if terms.is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(text_size)
+                        .color(color)
+                        .line_height(Some(text_size * 1.6)),
+                )
+                .selectable(true)
+                .wrap(),
+            );
+            return None;
+        }
+        let mut job = highlighted(
+            text,
+            terms,
+            FontId::proportional(text_size),
+            color,
+            (color, hit),
+            width,
+            usize::MAX,
         );
-    });
+        for s in &mut job.sections {
+            s.format.line_height = Some(text_size * 1.6);
+        }
+        let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+        let resp = ui.add(egui::Label::new(job).selectable(true).wrap());
+        first_hit_rect(resp.rect, &galley)
+    })
+    .inner
 }
 
 /// How tall the actions at the pane's top are.
@@ -617,10 +662,38 @@ impl App {
         );
     }
 
-    /// The copied content, as its kind shows it.
-    fn details_content(&mut self, ui: &mut Ui, it: &Item) {
-        match it.kind {
-            Kind::Image => self.image_details(ui, it),
+    /// The copied content, as its kind shows it. Reused by the quick popup's
+    /// live preview pane.
+    pub(super) fn details_content(&mut self, ui: &mut Ui, it: &Item) {
+        if self
+            .editing_clip
+            .as_ref()
+            .is_some_and(|(id, _)| *id == it.id)
+        {
+            self.inline_clip_editor(ui, it.id);
+            return;
+        }
+        let terms = search_words(&self.list.query);
+        if !terms.is_empty() {
+            let haystack = match it.kind {
+                Kind::Image => it.ocr.as_deref().unwrap_or(""),
+                _ => it.text.as_ref(),
+            };
+            let match_count = crate::search::find_words(haystack, &terms).len();
+            if match_count > 0 {
+                row(ui, |ui| {
+                    icons::chip(
+                        ui,
+                        Icon::Search,
+                        &t!("details-matches", count = match_count),
+                        AMBER,
+                    );
+                });
+                ui.add_space(space::TINY);
+            }
+        }
+        let first_hit = match it.kind {
+            Kind::Image => self.image_details(ui, it, &terms),
             Kind::Files => {
                 // Checked once per item: the pane draws every frame,
                 // and a path on an unreachable drive can take seconds.
@@ -689,18 +762,21 @@ impl App {
                         cut_line(ui, &parent, parent_room, size::SMALL, weak, Sense::hover());
                     });
                 }
+                None
             }
             Kind::Link => {
                 ui.hyperlink_to(
                     RichText::new(crate::net::readable_url(it.text.trim())).size(size::LARGE),
                     it.text.trim(),
                 );
+                None
             }
             Kind::Text => {
                 if let Some(color) = color_in(&it.text) {
-                    let value = bidi::isolate(&color_other_way(&it.text, color));
-                    let line = t!("item-color", value = value);
-                    row(ui, |ui| {
+                    let other_raw = color_other_way(&it.text, color);
+                    let value = bidi::isolate(&other_raw);
+                    let line = t!("item-color", value = value.clone());
+                    let copy_color = row_wrapped(ui, |ui| {
                         let (swatch, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
                         let edge = ui.visuals().weak_text_color().gamma_multiply(0.3);
                         ui.painter()
@@ -712,7 +788,13 @@ impl App {
                             egui::StrokeKind::Inside,
                         );
                         lbl(ui, &line, size::BODY, ui.visuals().text_color());
+                        let label = t!("details-copy-color", value = value);
+                        let job = pill_job(&label, size::SMALL, ui.visuals().text_color(), None);
+                        icons::pill(ui, Icon::Copy, job, accent(), false).clicked()
                     });
+                    if copy_color {
+                        self.run(Command::CopyText(other_raw));
+                    }
                     ui.add_space(space::SMALL);
                 }
                 // Code in its colors once they are ready (D95), plain
@@ -722,25 +804,60 @@ impl App {
                 let d = self.detail_text(it);
                 if d.monospace {
                     let code_bg = ui.visuals().panel_fill;
+                    let lang_label = crate::code_colors::language_label(&it.text);
                     Frame::new()
                         .fill(code_bg)
                         .corner_radius(CornerRadius::same(radius::MEDIUM))
                         .inner_margin(Margin::same(space::MEDIUM as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            let text: egui::WidgetText = match &colored {
-                                Some(colored) => {
-                                    let v = ui.visuals();
-                                    let font = FontId::monospace(size::CONTROL);
-                                    code_job(colored, font, v.text_color(), v.dark_mode).into()
+                            if let Some(lang) = lang_label {
+                                row(ui, |ui| {
+                                    icons::chip(ui, Icon::Code, lang, kind_color(Kind::Text));
+                                    let lines_text =
+                                        t!("details-code-lines", count = it.text.lines().count());
+                                    lbl(
+                                        ui,
+                                        &lines_text,
+                                        size::SMALL,
+                                        ui.visuals().weak_text_color(),
+                                    );
+                                });
+                                ui.add_space(space::TINY);
+                            }
+                            let v = ui.visuals();
+                            let font = FontId::monospace(size::CONTROL);
+                            if !terms.is_empty() {
+                                let mut job = highlighted(
+                                    &d.shown,
+                                    &terms,
+                                    font,
+                                    v.text_color(),
+                                    (v.strong_text_color(), theme::search_hit(v.dark_mode)),
+                                    f32::INFINITY,
+                                    usize::MAX,
+                                );
+                                if let Some(colored) = &colored {
+                                    color_job(&mut job, colored, v.dark_mode);
                                 }
-                                None => RichText::new(d.shown.as_str())
-                                    .monospace()
-                                    .size(size::CONTROL)
-                                    .into(),
-                            };
-                            ui.add(egui::Label::new(text).selectable(true));
-                        });
+                                let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+                                let resp = ui.add(egui::Label::new(job).selectable(true));
+                                first_hit_rect(resp.rect, &galley)
+                            } else {
+                                let text: egui::WidgetText = match &colored {
+                                    Some(colored) => {
+                                        code_job(colored, font, v.text_color(), v.dark_mode).into()
+                                    }
+                                    None => RichText::new(d.shown.as_str())
+                                        .monospace()
+                                        .size(size::CONTROL)
+                                        .into(),
+                                };
+                                ui.add(egui::Label::new(text).selectable(true));
+                                None
+                            }
+                        })
+                        .inner
                 } else {
                     // The text itself, the pane's main content, lined up with
                     // the facts under it; a box around it read as a field.
@@ -748,10 +865,123 @@ impl App {
                         .inner_margin(Margin::symmetric(0, space::TINY as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            reading_text(ui, &d.shown);
-                        });
+                            reading_text(ui, &d.shown, &terms)
+                        })
+                        .inner
                 }
             }
+        };
+        if terms.is_empty() {
+            self.details_scroll_key = None;
+        } else if let Some(hit_rect) = first_hit {
+            let key = (it.id, crate::search::parse_query(&self.list.query).text);
+            if self.details_scroll_key.as_ref() != Some(&key) {
+                self.details_scroll_key = Some(key);
+                ui.scroll_to_rect(hit_rect, Some(egui::Align::Center));
+            }
+        }
+    }
+
+    /// Inline multiline editor for editing a text or link clip in place.
+    fn inline_clip_editor(&mut self, ui: &mut Ui, id: u64) {
+        let mut save = None;
+        let mut cancel = false;
+        let edit_id = egui::Id::unique(("edit-clip", id));
+        let ctrl_enter = ui.memory(|m| m.has_focus(edit_id))
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        if let Some((_, buf)) = self.editing_clip.as_mut() {
+            let resp = ui.add(
+                Field::multiline(buf)
+                    .id(edit_id)
+                    .desired_width(ui.available_width())
+                    .desired_rows(8)
+                    .font(FontId::proportional(size::BODY)),
+            );
+            set_name(&resp, &t!("details-edit"));
+            if std::mem::take(&mut self.edit_focus) {
+                resp.request_focus();
+            }
+            if ctrl_enter {
+                save = Some(buf.clone());
+            } else if esc {
+                cancel = true;
+            }
+            ui.add_space(space::SMALL);
+            row(ui, |ui| {
+                let save_btn = ui.add(
+                    egui::Button::new(txt(
+                        &t!("details-save"),
+                        size::CONTROL,
+                        Some(Color32::WHITE),
+                    ))
+                    .fill(button_fill(accent()))
+                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                );
+                if save_btn.clicked() {
+                    save = Some(buf.clone());
+                }
+                let cancel_btn = ui.add(
+                    egui::Button::new(txt(&t!("details-cancel"), size::CONTROL, None))
+                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                );
+                if cancel_btn.clicked() {
+                    cancel = true;
+                }
+            });
+        }
+        if let Some(new_text) = save {
+            self.run(Command::EditText(id, new_text));
+            self.focus_search.store(true, Ordering::SeqCst);
+        } else if cancel {
+            self.editing_clip = None;
+            self.focus_search.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Quick one-click transform chips (`Strip Markdown`, `Trim spaces`)
+    /// when applicable to `it`. Color conversion lives beside the swatch in
+    /// `details_content`.
+    pub(super) fn clip_transform_bar(&mut self, ui: &mut Ui, it: &Item) {
+        let can_strip_md = it.kind == Kind::Text
+            && crate::markdown::plain(&it.text, &self.cfg.markdown_marks) != *it.text;
+        let can_trim = matches!(it.kind, Kind::Text | Kind::Link) && *it.text.trim() != *it.text;
+        if !can_strip_md && !can_trim {
+            return;
+        }
+        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+            Paste::Yes
+        } else {
+            Paste::No
+        };
+        let mut transform = None;
+        row_wrapped(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+            if can_strip_md {
+                let job = pill_job(
+                    &t!("details-strip-markdown"),
+                    size::SMALL,
+                    ui.visuals().text_color(),
+                    None,
+                );
+                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
+                    transform = Some(ClipTransform::StripMarkdown);
+                }
+            }
+            if can_trim {
+                let job = pill_job(
+                    &t!("details-trim-whitespace"),
+                    size::SMALL,
+                    ui.visuals().text_color(),
+                    None,
+                );
+                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
+                    transform = Some(ClipTransform::Trim);
+                }
+            }
+        });
+        if let Some(tr) = transform {
+            self.run(Command::CopyTransformed(it.id, paste, tr));
         }
     }
 
@@ -786,6 +1016,12 @@ impl App {
                 };
                 if pin.clicked() {
                     self.run(Command::Pin(it.id));
+                }
+                if matches!(it.kind, Kind::Text | Kind::Link)
+                    && icons::icon_button(ui, Icon::Edit, &t!("details-edit")).clicked()
+                {
+                    self.editing_clip = Some((it.id, it.text.to_string()));
+                    self.edit_focus = true;
                 }
                 if it.kind == Kind::Image {
                     if icons::icon_button(ui, Icon::Save, &t!("details-save-image")).clicked() {
@@ -856,6 +1092,7 @@ impl App {
         if read_again {
             self.run(Command::ReadAgain(it.id));
         }
+        self.clip_transform_bar(ui, it);
         ui.add_space(space::SMALL);
         self.tag_editor(ui, it);
     }
@@ -898,7 +1135,12 @@ impl App {
         parts
     }
 
-    pub(super) fn image_details(&mut self, ui: &mut Ui, it: &Item) {
+    pub(super) fn image_details(
+        &mut self,
+        ui: &mut Ui,
+        it: &Item,
+        terms: &[String],
+    ) -> Option<Rect> {
         match self.preview(it) {
             Preview::Ready(tex) => {
                 let size = tex.resolution_vec2();
@@ -925,6 +1167,7 @@ impl App {
                 );
             }
         }
+        let mut hit_rect = None;
         if let Some(t) = it.ocr.as_deref().filter(|t| !t.trim().is_empty()) {
             ui.add_space(space::LARGE);
             row(ui, |ui| {
@@ -948,16 +1191,50 @@ impl App {
                     self.run(Command::CopyText(t.to_string()));
                 }
             });
+            let hit = theme::search_hit(ui.visuals().dark_mode);
+            let c = ui.visuals().text_color();
             if bidi::has_rtl(t) {
-                let c = ui.visuals().text_color();
-                bidi::content(ui, t, FontId::proportional(size::BODY), c);
+                if terms.is_empty() {
+                    bidi::content(ui, t, FontId::proportional(size::BODY), c);
+                } else {
+                    hit_rect = bidi::content_highlighted(
+                        ui,
+                        t,
+                        terms,
+                        FontId::proportional(size::BODY),
+                        c,
+                        hit,
+                    );
+                }
             } else {
                 // On the left, as left-to-right text reads, in Arabic too.
-                ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    ui.add(egui::Label::new(RichText::new(t).size(size::BODY)).selectable(true));
-                });
+                hit_rect = ui
+                    .with_layout(Layout::top_down(Align::Min), |ui| {
+                        if terms.is_empty() {
+                            ui.add(
+                                egui::Label::new(RichText::new(t).size(size::BODY))
+                                    .selectable(true),
+                            );
+                            None
+                        } else {
+                            let job = highlighted(
+                                t,
+                                terms,
+                                FontId::proportional(size::BODY),
+                                c,
+                                (ui.visuals().strong_text_color(), hit),
+                                ui.available_width(),
+                                usize::MAX,
+                            );
+                            let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+                            let resp = ui.add(egui::Label::new(job).selectable(true));
+                            first_hit_rect(resp.rect, &galley)
+                        }
+                    })
+                    .inner;
             }
         }
+        hit_rect
     }
 
     /// Open in Photos among the pane's actions, with the Photos app's own

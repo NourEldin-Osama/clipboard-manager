@@ -1163,3 +1163,29 @@ tray-pause-recording = إيقاف التسجيل مؤقتًا
 tray-resume-recording = استئناف التسجيل
 tray-quit = خروج
 tray-tooltip-paused = مدير الحافظة · التسجيل متوقف
+
+## النافذة السريعة وفلاتر البحث والتعديل المباشر والبطاقات
+popup-title = اللصق السريع — مدير الحافظة
+popup-pasting-into = اللصق في { $app }
+popup-ready-to-paste = جاهز للصق
+search-mode-words-fuzzy = كلمات · تقريبي
+details-edit = تعديل
+details-save = حفظ
+details-cancel = إلغاء
+details-strip-markdown = إزالة Markdown
+details-trim-whitespace = قص المسافات
+details-copy-color = نسخ { $value }
+details-matches =
+    { $count ->
+        [one] تطابق واحد
+        [two] تطابقان
+        [few] { $count } تطابقات
+        [many] { $count } تطابقًا
+       *[other] { $count } تطابق
+    }
+item-edit = تعديل النص
+item-strip-markdown = إزالة Markdown
+item-trim-whitespace = قص المسافات
+card-code = كود
+filter-inline-remove = إزالة الفلتر
+toast-clip-saved = تم تحديث النص

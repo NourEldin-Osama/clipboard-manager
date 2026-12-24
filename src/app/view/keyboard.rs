@@ -424,6 +424,14 @@ impl App {
         // another item or closing the pane closes it. Left open, it would
         // keep every shortcut off below.
         let pane_shown = !in_popup && (self.details_open || self.cfg.view == ViewMode::Detail);
+        let editor_shown = in_popup || pane_shown;
+        if self
+            .editing_clip
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) != self.list.selected || !editor_shown)
+        {
+            self.editing_clip = None;
+        }
         if self
             .tag_input
             .as_ref()
@@ -431,15 +439,19 @@ impl App {
         {
             self.tag_input = None;
         }
-        // Typing in a field other than search (a tag, say) isn't a command.
-        // The tag field counts even before egui has moved focus to it.
+        // Typing in a field other than search (a tag or inline edit, say) isn't a command.
+        // The tag and edit fields count even before egui has moved focus to them.
         let focused = ctx.memory(|m| m.focused()).filter(|&id| id != search_id());
-        let typing = self.tag_input.is_some() || self.group_tag.is_some() || focused.is_some();
+        let typing = self.tag_input.is_some()
+            || self.group_tag.is_some()
+            || self.editing_clip.is_some()
+            || focused.is_some();
         // A button or chip that has the keyboard takes Enter and Space, but
         // not the arrows: they move through the items, and the keyboard goes
         // back to the search field.
         let on_button = self.tag_input.is_none()
             && self.group_tag.is_none()
+            && self.editing_clip.is_none()
             && focused.is_some_and(|id| TextEditState::load(ctx, id).is_none());
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         let (down, up, left, right) = if typing && !on_button {

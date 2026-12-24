@@ -306,6 +306,48 @@ pub(crate) fn paused_bar(panel: Color32, dark: bool) -> Color32 {
     panel.lerp_to_gamma(AMBER, if dark { 0.12 } else { 0.10 })
 }
 
+/// High-contrast text color (white or near-black) for text painted directly
+/// on a user-copied color swatch banner.
+pub(crate) fn on_swatch(bg: Color32) -> Color32 {
+    let channel = |c: u8| {
+        let s = f32::from(c) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lum = 0.2126 * channel(bg.r()) + 0.7152 * channel(bg.g()) + 0.0722 * channel(bg.b());
+    if lum > 0.179 {
+        Color32::from_gray(20)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Subtle inset surface for syntax-highlighted code inside a grid card.
+pub(crate) fn code_card_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_gray(22)
+    } else {
+        Color32::from_gray(244)
+    }
+}
+
+/// Opaque strip background for an OCR search match snippet on an image card.
+pub(crate) fn ocr_strip_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_gray(30)
+    } else {
+        Color32::from_gray(246)
+    }
+}
+
+/// Soft accent-tinted pill fill for the active paste-target badge.
+pub(crate) fn target_pill_fill(accent: Color32, dark: bool) -> Color32 {
+    chosen_pill(accent, dark)
+}
+
 /// The tint of a selected grid card: lighter than a selected row's, so the
 /// card's gray text stays readable on it.
 pub(crate) fn selected_card(accent: Color32, dark: bool) -> Color32 {

@@ -736,7 +736,7 @@ impl Default for Config {
             search_model: None,
             min_similarity: 0.0,
             density: Density::Comfortable,
-            card_height: CardHeight::Same,
+            card_height: CardHeight::Fit,
             group_by_date: true,
             accent: 0,
             code_colors: true,

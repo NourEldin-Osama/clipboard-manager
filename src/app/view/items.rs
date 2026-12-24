@@ -238,6 +238,87 @@ pub(super) fn subtitle_detail(it: &Item) -> String {
     }
 }
 
+/// The second non-empty trimmed line of `text`, capped to 140 chars, for
+/// richer 2-line preview rows in the quick popup.
+pub(super) fn second_non_empty_line(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines.next()?;
+    lines.next().map(|l| l.chars().take(140).collect())
+}
+
+/// A match-centered snippet ("Key Word In Context") around the first hit of
+/// `terms` in `text`, with leading/trailing `…` and its 1-based line number.
+pub(super) fn kwic_snippet(
+    text: &str,
+    terms: &[String],
+    radius_chars: usize,
+) -> Option<(String, usize)> {
+    let hits = crate::search::find_words(text, terms);
+    let &(start, end) = hits.first()?;
+    let line_no = text[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+    let raw_line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let raw_line_end = text[end..].find('\n').map_or(text.len(), |i| end + i);
+    let raw_line = &text[raw_line_start..raw_line_end];
+    let trimmed_start_offset = raw_line.len() - raw_line.trim_start().len();
+    let line = raw_line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let line_byte_start = raw_line_start + trimmed_start_offset;
+    let match_rel_start = start.saturating_sub(line_byte_start).min(line.len());
+    let match_rel_end = end.saturating_sub(line_byte_start).min(line.len());
+
+    let char_starts: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
+    let char_count = char_starts.len();
+    let byte_to_char = |b: usize| {
+        char_starts
+            .binary_search(&b)
+            .unwrap_or_else(|ins| ins.min(char_count))
+    };
+    let m_start_c = byte_to_char(match_rel_start);
+    let m_end_c = byte_to_char(match_rel_end)
+        .max(m_start_c + 1)
+        .min(char_count);
+
+    let win_start_c = m_start_c.saturating_sub(radius_chars);
+    let win_end_c = (m_end_c + radius_chars * 2).min(char_count);
+
+    let byte_at = |c: usize| {
+        if c >= char_count {
+            line.len()
+        } else {
+            char_starts[c]
+        }
+    };
+    let mut s = byte_at(win_start_c);
+    let mut e = byte_at(win_end_c);
+    if win_start_c > 0 {
+        if let Some(space) = line[s..match_rel_start].find(' ') {
+            if s + space < match_rel_start {
+                s += space + 1;
+            }
+        }
+    }
+    if win_end_c < char_count {
+        if let Some(space) = line[match_rel_end..e].rfind(' ') {
+            if match_rel_end + space >= match_rel_end {
+                e = match_rel_end + space;
+            }
+        }
+    }
+    let core = line[s..e].trim();
+    if core.is_empty() {
+        return None;
+    }
+    let prefix = if win_start_c > 0 || line_no > 1 {
+        "…"
+    } else {
+        ""
+    };
+    let suffix = if win_end_c < char_count { "…" } else { "" };
+    Some((format!("{prefix}{core}{suffix}"), line_no))
+}
+
 /// The one fact a list row's second line gives after the program: a
 /// picture's size, a color written the other usual way, the folder of a
 /// file or a path, how many files, or the file a text came from. None for
@@ -454,5 +535,38 @@ mod tests {
         let link = item(Kind::Link, "https://rust-lang.org/learn");
         assert_eq!(row_fact(&link), None);
         assert_eq!(row_fact(&item(Kind::Text, "Lunch\nat noon")), None);
+    }
+
+    #[test]
+    fn kwic_snippet_centers_around_deep_and_fuzzy_matches() {
+        let mut lines: Vec<String> = (1..=45)
+            .map(|i| format!("filler line number {i}"))
+            .collect();
+        lines[39] =
+            "prefix alpha beta connection timeout error gamma delta suffix text here".into();
+        let doc = lines.join("\n");
+        let (snippet, line_no) = kwic_snippet(&doc, &["timeout".into()], 16).unwrap();
+        assert_eq!(line_no, 40);
+        assert!(snippet.starts_with('…'), "{snippet}");
+        assert!(snippet.contains("timeout"), "{snippet}");
+
+        let (fuzzy, f_line) =
+            kwic_snippet("Pay the monthly receipt today", &["reciept".into()], 12).unwrap();
+        assert_eq!(f_line, 1);
+        assert!(fuzzy.contains("receipt"), "{fuzzy}");
+
+        let (ar, ar_line) = kwic_snippet(
+            "السطر الأول\nتفاصيل الفاتورة النهائية",
+            &["الفاتوره".into()],
+            12,
+        )
+        .unwrap();
+        assert_eq!(ar_line, 2);
+        assert!(ar.contains("الفاتورة"), "{ar}");
+
+        assert_eq!(
+            second_non_empty_line("fn main() {\n\n    let x = 42;\n}").as_deref(),
+            Some("let x = 42;")
+        );
     }
 }

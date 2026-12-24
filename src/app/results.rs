@@ -92,7 +92,8 @@ impl ListState {
     /// text as it is now.
     fn vector(&self) -> Option<Arc<Embedding>> {
         let (text, vector) = self.query_vec.as_ref()?;
-        (*text == self.query).then(|| vector.clone())
+        let parsed = search::parse_query(&self.query);
+        (text.trim() == parsed.text.trim()).then(|| vector.clone())
     }
 
     /// New `results` show: the selection stays on an item still listed.
@@ -122,13 +123,13 @@ impl App {
         if let Some(t) = self.query_changed {
             if t.elapsed() >= QUERY_DEBOUNCE {
                 self.query_changed = None;
+                let text = search::parse_query(&self.list.query).text;
                 if self.ready_key().is_some()
                     && self.cfg.search_mode != SearchMode::Keyword
-                    && !self.list.query.trim().is_empty()
+                    && !text.is_empty()
                 {
                     self.query_seq += 1;
-                    self.worker
-                        .query(self.query_seq, self.list.query.trim().to_string());
+                    self.worker.query(self.query_seq, text);
                 }
             }
         }
@@ -139,6 +140,7 @@ impl App {
         if self.dirty {
             self.dirty = false;
             self.last_search = Instant::now();
+            let has_text = !search::parse_query(&self.list.query).text.is_empty();
             let query = search::Query {
                 text: self.list.query.clone(),
                 vector: self.list.vector(),
@@ -151,7 +153,7 @@ impl App {
                 sort: self.sort(),
                 // While searching, the best matches lead even when pinned items
                 // don't match as well.
-                pinned_first: self.cfg.pinned_first && self.list.query.trim().is_empty(),
+                pinned_first: self.cfg.pinned_first && !has_text,
             };
             self.search_seq += 1;
             self.searching = true;
@@ -223,7 +225,7 @@ impl App {
     /// The popup has no Sort by: it lists the newest copies first, and a
     /// search's best matches first.
     pub(super) fn sort(&self) -> SortOrder {
-        let searching = !self.list.query.trim().is_empty();
+        let searching = !search::parse_query(&self.list.query).text.is_empty();
         if self.main_list.is_some() {
             return if searching {
                 SortOrder::BestMatch
@@ -242,7 +244,7 @@ impl App {
     }
 
     pub(super) fn set_sort(&mut self, s: SortOrder) {
-        if self.list.query.trim().is_empty() {
+        if search::parse_query(&self.list.query).text.is_empty() {
             self.cfg.sort = s;
         } else {
             self.cfg.search_sort = s;

@@ -11,22 +11,15 @@ pub struct Pointer {
     pub scale: f32,
 }
 
-/// Where the mouse pointer is, and its screen.
 #[cfg(windows)]
-pub fn pointer() -> Option<Pointer> {
-    use windows_sys::Win32::Foundation::POINT;
+fn pointer_at(at: windows_sys::Win32::Foundation::POINT) -> Option<Pointer> {
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
     // SAFETY: plain Win32 calls with local out values; `cbSize` gives the
     // size of `info`, as GetMonitorInfoW requires.
     unsafe {
-        let mut at = POINT::default();
-        if GetCursorPos(&mut at) == 0 {
-            return None;
-        }
         let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -51,8 +44,67 @@ pub fn pointer() -> Option<Pointer> {
     }
 }
 
+/// Where the mouse pointer is, and its screen.
+#[cfg(windows)]
+pub fn pointer() -> Option<Pointer> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    // SAFETY: plain Win32 call with a local out value.
+    unsafe {
+        let mut at = POINT::default();
+        if GetCursorPos(&mut at) == 0 {
+            return None;
+        }
+        pointer_at(at)
+    }
+}
+
 #[cfg(not(windows))]
 pub fn pointer() -> Option<Pointer> {
+    None
+}
+
+/// Where the active text caret is (with its monitor), falling back to the
+/// mouse pointer when no caret is exposed.
+#[cfg(windows)]
+pub fn caret_or_pointer() -> Option<Pointer> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
+    };
+    // SAFETY: plain Win32 calls with initialized local structs; `cbSize` is set
+    // as required by GetGUIThreadInfo.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.is_null() {
+            let tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+            let mut gui: GUITHREADINFO = std::mem::zeroed();
+            gui.cbSize = size_of::<GUITHREADINFO>() as u32;
+            if tid != 0
+                && GetGUIThreadInfo(tid, &mut gui) != 0
+                && !gui.hwndCaret.is_null()
+                && (gui.rcCaret.right > gui.rcCaret.left || gui.rcCaret.bottom > gui.rcCaret.top)
+            {
+                let mut pt = POINT {
+                    x: gui.rcCaret.left,
+                    y: gui.rcCaret.bottom + 4,
+                };
+                if ClientToScreen(gui.hwndCaret, &mut pt) != 0 && (pt.x != 0 || pt.y != 0) {
+                    if let Some(p) = pointer_at(pt) {
+                        if p.work_area.expand(64.0).contains(p.at) {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pointer()
+}
+
+#[cfg(not(windows))]
+pub fn caret_or_pointer() -> Option<Pointer> {
     None
 }
 
@@ -142,6 +194,25 @@ mod tests {
             popup_corner(Pos2::new(200.0, 200.0), tiny, SIZE, false),
             Pos2::new(0.0, 0.0),
             "bigger than the screen: from its top-left corner"
+        );
+    }
+
+    #[test]
+    fn the_split_popup_stays_inside_the_work_area() {
+        let split = Vec2::new(760.0, 520.0);
+        let screen = area(0.0, 0.0, 1920.0, 1040.0);
+        assert_eq!(
+            popup_corner(Pos2::new(1500.0, 800.0), screen, split, false),
+            Pos2::new(1160.0, 520.0)
+        );
+        assert_eq!(
+            popup_corner(Pos2::new(400.0, 100.0), screen, split, true),
+            Pos2::new(0.0, 100.0)
+        );
+        let narrow = area(0.0, 0.0, 700.0, 600.0);
+        assert_eq!(
+            popup_corner(Pos2::new(100.0, 100.0), narrow, split, false),
+            Pos2::new(0.0, 80.0)
         );
     }
 }

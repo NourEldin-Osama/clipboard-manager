@@ -459,17 +459,11 @@ pub(super) fn paint_row(
         icons::paint(&p, on_whole_pixels(ui, at), icon, color);
     };
     // On one line a picture is a thumbnail that nearly fills the slot, so
-    // two pictures can be told apart; in the popup it is as big as the
-    // other rows' symbols.
+    // two pictures can be told apart.
     let picture = if compact {
-        let side = if in_popup {
-            ONE_LINE_SYMBOL
-        } else {
-            ONE_LINE_PICTURE
-        };
         on_whole_pixels(
             ui,
-            Rect::from_center_size(av_rect.center(), Vec2::splat(side)),
+            Rect::from_center_size(av_rect.center(), Vec2::splat(ONE_LINE_PICTURE)),
         )
     } else {
         av_rect
@@ -535,12 +529,12 @@ pub(super) fn paint_row(
         None => symbol(kind_color(it.kind), item_icon(it)),
     }
     let x = rect.left() + across.text_start;
-    // Two lines name the program under the title, with a fact and the
-    // tags; one line has no room for them.
+    // Two lines name the program under the title, with a fact/KWIC snippet and
+    // tags; one line has no room for a second line.
     let second = if compact {
         None
     } else {
-        SecondLine::of(it, program, hit.by_meaning)
+        SecondLine::of_for(it, program, hit.by_meaning, terms, in_popup)
     };
     let time = row_time(it.created, dated);
     // The text column, mirrored with the rest; lines start at its reading edge.
@@ -552,7 +546,16 @@ pub(super) fn paint_row(
     let weak = v.weak_text_color();
     // How much of the text column the hover buttons and the fade leave.
     let clear = hot.then_some(buttons_edge - HOVER_FADE - x);
-    let shown = shown_title(it, compact);
+    let mut shown = shown_title(it, compact);
+    if compact && !terms.is_empty() && crate::search::find_words(&shown, terms).is_empty() {
+        let source = match it.kind {
+            Kind::Image => it.ocr.as_deref().unwrap_or(""),
+            _ => it.text.as_ref(),
+        };
+        if let Some((snippet, _)) = kwic_snippet(source, terms, 24) {
+            shown = format!("{shown} · {snippet}");
+        }
+    }
     let title = text_lines(
         ui,
         &shown,
@@ -833,16 +836,39 @@ struct LinePlace {
 }
 
 impl<'a> SecondLine<'a> {
-    /// What the second line of `it`'s row shows, `program` being the
-    /// program it came from once that has been read. None when there is
-    /// nothing to show: the row then has one line.
-    fn of(it: &'a Item, program: Option<&'a Program>, by_meaning: bool) -> Option<Self> {
+    fn of_for(
+        it: &'a Item,
+        program: Option<&'a Program>,
+        by_meaning: bool,
+        terms: &[String],
+        in_popup: bool,
+    ) -> Option<Self> {
+        let mut fact = None;
+        if !terms.is_empty() && crate::search::find_words(&row_title(it), terms).is_empty() {
+            let source = match it.kind {
+                Kind::Image => it.ocr.as_deref().unwrap_or(""),
+                _ => it.text.as_ref(),
+            };
+            if let Some((snippet, line_no)) = kwic_snippet(source, terms, 32) {
+                fact = Some(if line_no > 1 {
+                    format!("L{line_no}: {snippet}")
+                } else {
+                    snippet
+                });
+            }
+        }
+        if fact.is_none() && in_popup && it.kind == Kind::Text {
+            fact = second_non_empty_line(&it.text);
+        }
+        if fact.is_none() {
+            fact = row_fact(it);
+        }
         let line = Self {
             program: it.app.as_deref().map(|app| {
                 let icon = program.and_then(|p| p.icon.as_ref());
                 (crate::app::programs::shown_name(app, program), icon)
             }),
-            fact: row_fact(it),
+            fact,
             by_meaning,
             tags: &it.tags,
         };
@@ -1156,14 +1182,14 @@ impl App {
             let (offset, width) = rows_across(ui, ui.available_width(), centred);
             self.checklist_above(ui, offset, width);
         }
-        // The popup's rows take one line and no day headers, so its nine
-        // numbered items fit without scrolling.
-        let compact = self.cfg.density == Density::Compact || in_popup;
+        // The popup now uses rich two-line rows with 38 px thumbnails and
+        // live preview beside them.
+        let compact = !in_popup && self.cfg.density == Density::Compact;
         let row_h = if compact { 40.0 } else { 58.0 };
         let header_h = 30.0;
-        let searching = !self.list.query.trim().is_empty();
+        let searching = !crate::search::parse_query(&self.list.query).text.is_empty();
         // The details pane is always beside the list in Detail view, so rows
-        // there don't need an "open" button; the popup has no details pane.
+        // there don't need an "open" button; the popup has its preview pane.
         let can_open = self.cfg.view != ViewMode::Detail && !in_popup;
 
         // Rows, with date/pinned headers when browsing.
@@ -1278,11 +1304,7 @@ impl App {
                 None
             }
         };
-        // The popup's selected row takes two lines when one line cuts its
-        // title. How much room the title has depends on the time column, so
-        // the popup places its rows across before drawing them, with the
-        // time column of the rows it is going to show (where the list is, or
-        // where it goes to show the selected row) and of the selected row.
+        // Precompute the popup's width and time column for visible rows.
         let popup_across = in_popup.then(|| {
             let (offset, width) = rows_across(ui, ui.available_width(), centred);
             let from = scroll_to(&ys, row_h).unwrap_or(off);
@@ -1298,21 +1320,23 @@ impl App {
             let column = time_column(ui, rows.map(|it| (it, dated(it))));
             (offset, width, column)
         });
-        // The selected row's line and how much taller it is, when it is.
+        // Compact popup rows may expand the selected title to two lines.
         let mut tall = None;
-        if let (Some((_, width, column)), Some((i, r))) = (popup_across, selected_row) {
-            let hit = &self.results[r];
-            let two = self
-                .library
-                .get(hit.id)
-                .is_some_and(|it| popup_title_lines(ui, it, hit, width, column, &terms) > 1);
-            if two {
-                let extra = grid::line_height(ui, &FontId::proportional(size::BODY));
-                for y in &mut ys[i + 1..] {
-                    *y += extra;
+        if compact {
+            if let (Some((_, width, column)), Some((i, r))) = (popup_across, selected_row) {
+                let hit = &self.results[r];
+                let two = self
+                    .library
+                    .get(hit.id)
+                    .is_some_and(|it| popup_title_lines(ui, it, hit, width, column, &terms) > 1);
+                if two {
+                    let extra = grid::line_height(ui, &FontId::proportional(size::BODY));
+                    for y in &mut ys[i + 1..] {
+                        *y += extra;
+                    }
+                    total += extra;
+                    tall = Some((i, extra));
                 }
-                total += extra;
-                tall = Some((i, extra));
             }
         }
         let selected_h = row_h + tall.map_or(0.0, |(_, extra)| extra);
@@ -2852,7 +2876,7 @@ mod tests {
             };
             let (shown, strokes, picture_title) = paint(&picture, Some(thumb.clone()), "480");
             let shown = shown.expect("the thumbnail");
-            let side = if numbered { 16.0 } else { 30.0 };
+            let side = 30.0;
             assert_eq!(shown.size(), Vec2::splat(side), "{case}");
             assert!((shown.center().y - row.center().y).abs() <= 0.5, "{case}");
             // In the middle of the kind's place, after the number's.
@@ -3603,5 +3627,28 @@ mod tests {
         let lines = with_headers(std::iter::repeat_n(Group::Today, 100_000));
         assert_eq!(lines[0], Line::Header(Group::Today, 100_000));
         assert_eq!(lines.len(), 100_001);
+    }
+
+    #[test]
+    fn popup_second_line_shows_line_two_and_kwic_during_search() {
+        let it = Item::new(
+            1,
+            Kind::Text,
+            Origin::Clipboard,
+            "fn main() {\n    let timeout = 30;\n    println!(\"{timeout}\");\n}".into(),
+        );
+        let browse = SecondLine::of_for(&it, None, false, &[], true).expect("second line");
+        assert_eq!(browse.fact.as_deref(), Some("let timeout = 30;"));
+
+        let searched =
+            SecondLine::of_for(&it, None, false, &["println".into()], true).expect("kwic");
+        assert!(
+            searched
+                .fact
+                .as_deref()
+                .is_some_and(|f| f.starts_with("L3: ") && f.contains("println")),
+            "{:?}",
+            searched.fact
+        );
     }
 }

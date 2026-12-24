@@ -19,6 +19,9 @@ enum Action {
     OpenInPhotos,
     SaveImage,
     CopyImageText,
+    Edit,
+    Transform(ClipTransform),
+    CopyColorOther(String),
     IgnoreApp(String),
     Delete,
     /// The same for every item selected together.
@@ -153,6 +156,9 @@ impl Action {
             #[cfg(windows)]
             Action::OpenInPhotos => Icon::Image,
             Action::SaveImage => Icon::Save,
+            Action::Edit => Icon::Edit,
+            Action::Transform(_) => Icon::Text,
+            Action::CopyColorOther(_) => Icon::Copy,
             Action::IgnoreApp(_) => Icon::EyeOff,
             Action::Delete | Action::DeleteGroup => Icon::Delete,
         }
@@ -189,6 +195,33 @@ impl App {
             }
         }
         let mut own = Vec::new();
+        if matches!(it.kind, Kind::Text | Kind::Link) {
+            own.push(entry(t!("item-edit"), "", Action::Edit));
+        }
+        if it.kind == Kind::Text {
+            if let Some(color) = color_in(&it.text) {
+                let other = color_other_way(&it.text, color);
+                own.push(entry(
+                    t!("details-copy-color", value = bidi::isolate(&other)),
+                    "",
+                    Action::CopyColorOther(other),
+                ));
+            }
+            if crate::markdown::plain(&it.text, &self.cfg.markdown_marks) != *it.text {
+                own.push(entry(
+                    t!("item-strip-markdown"),
+                    "",
+                    Action::Transform(ClipTransform::StripMarkdown),
+                ));
+            }
+        }
+        if matches!(it.kind, Kind::Text | Kind::Link) && *it.text.trim() != *it.text {
+            own.push(entry(
+                t!("item-trim-whitespace"),
+                "",
+                Action::Transform(ClipTransform::Trim),
+            ));
+        }
         if it.kind == Kind::Link {
             own.push(entry(t!("details-open-in-browser"), "", Action::OpenLink));
         }
@@ -342,7 +375,7 @@ impl App {
             // away from it. Tagging takes it for its own field, and a
             // question asked from the keyboard for its button.
             let keeps_keyboard = match &chosen {
-                Some((Action::Tag, _)) => true,
+                Some((Action::Tag | Action::Edit, _)) => true,
                 Some((Action::IgnoreApp(_), by_key)) => *by_key,
                 _ => false,
             };
@@ -379,6 +412,23 @@ impl App {
             Action::Pin => self.run(Command::Pin(it.id)),
             Action::Tag => self.start_tagging(it.id),
             Action::Details => self.run(Command::Open(it.id)),
+            Action::Edit => {
+                self.list.selected = Some(it.id);
+                self.editing_clip = Some((it.id, it.text.to_string()));
+                self.edit_focus = true;
+                if !in_popup {
+                    self.details_open = true;
+                }
+            }
+            Action::Transform(transform) => {
+                let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+                    Paste::Yes
+                } else {
+                    Paste::No
+                };
+                self.run(Command::CopyTransformed(it.id, paste, transform));
+            }
+            Action::CopyColorOther(value) => self.run(Command::CopyText(value)),
             Action::OpenLink => ctx.open_url(egui::OpenUrl::new_tab(it.text.trim())),
             Action::ShowInFolder(place) => self.show_in_folder(&place),
             Action::ViewFullScreen => self.view_full_screen(it.id),

@@ -29,7 +29,9 @@ impl App {
                 let outline = 2.0 * SEARCH_FOCUS_EDGE;
                 let room = ui.available_width() - outline;
                 let beside = room - self.top_actions_w - gap;
-                let stacked = beside < search_field_least(ui, self.cfg.search_mode);
+                let meaning_off = matches!(self.backend, BackendState::Off);
+                let label = effective_mode_label(self.cfg.search_mode, meaning_off);
+                let stacked = beside < search_field_least(ui, &label);
                 row(ui, |ui| {
                     if !stacked {
                         self.search_field(ui, beside);
@@ -75,6 +77,7 @@ impl App {
                     ui.add_space(space::SMALL);
                     row(ui, |ui| self.search_field(ui, room));
                 }
+                self.active_inline_filter_pills(ui);
                 ui.add_space(space::TINY);
                 self.filter_chips(ui);
             });
@@ -163,8 +166,15 @@ impl App {
                         })
                         .text_color(ui.visuals().text_color())
                         .desired_width(
-                            (ui.available_width() - search_buttons_width(ui, self.cfg.search_mode))
-                                .max(SEARCH_TEXT_LEAST),
+                            (ui.available_width()
+                                - search_buttons_width(
+                                    ui,
+                                    &effective_mode_label(
+                                        self.cfg.search_mode,
+                                        matches!(self.backend, BackendState::Off),
+                                    ),
+                                ))
+                            .max(SEARCH_TEXT_LEAST),
                         );
                     let resp = ui.add(te);
                     set_name(&resp, hint.trim_end_matches('…'));
@@ -185,8 +195,10 @@ impl App {
                     far(ui, |ui| {
                         // Search mode, quiet until needed.
                         let mode = self.cfg.search_mode;
-                        let non_default = mode != SearchMode::Hybrid;
-                        let b = mode_button(ui, &mode_label(mode), non_default);
+                        let meaning_off = matches!(self.backend, BackendState::Off);
+                        let non_default = !meaning_off && mode != SearchMode::Hybrid;
+                        let label = effective_mode_label(mode, meaning_off);
+                        let b = mode_button(ui, &label, non_default);
                         egui::Popup::menu(&b).show(|ui| {
                             let width = mode_menu_width(ui);
                             ui.set_width(width);
@@ -238,6 +250,68 @@ impl App {
                 });
             });
         let _ = out;
+    }
+
+    /// Shows removable rounded pills for inline filters parsed out of the
+    /// query box (`is:*`, `@app`, `#tag`), in both the main window and popup.
+    pub(super) fn active_inline_filter_pills(&mut self, ui: &mut Ui) {
+        let parsed = crate::search::parse_query(&self.list.query);
+        if parsed.tokens.is_empty() {
+            return;
+        }
+        ui.add_space(space::TINY);
+        let mut remove_token = None;
+        row_wrapped(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(FILTER_GAP);
+            let dark = ui.visuals().dark_mode;
+            let shade = text_shade(accent(), dark);
+            let fill = chosen_pill(accent(), dark);
+            let (start, end) = (pill_room::SMALL.x as i8, space::TINY as i8);
+            let (left, right) = if i18n::rtl() {
+                (end, start)
+            } else {
+                (start, end)
+            };
+            for (idx, (kind, raw)) in parsed.tokens.iter().enumerate() {
+                let icon = match kind {
+                    crate::search::InlineFilter::Kind(f) => filter_icon(*f),
+                    crate::search::InlineFilter::Tag(_) => Icon::Tag,
+                    crate::search::InlineFilter::App(_) => Icon::AppGeneric,
+                };
+                Frame::new()
+                    .fill(fill)
+                    .corner_radius(CornerRadius::same(radius::ROUND))
+                    .inner_margin(Margin {
+                        left,
+                        right,
+                        top: pill_room::SMALL.y as i8,
+                        bottom: pill_room::SMALL.y as i8,
+                    })
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = space::TINY;
+                        icons::glyph(ui, icon, size::SMALL, shade);
+                        lbl(ui, raw, size::SMALL, shade);
+                        if icons::reaching_button(
+                            ui,
+                            egui::Id::unique(("inline-filter-rm", idx, raw)),
+                            (Icon::Close, SMALL_CLOSE_CROSS),
+                            &t!("filter-inline-remove"),
+                            (size::CONTROL, space::TINY),
+                            Some(shade),
+                        )
+                        .clicked()
+                        {
+                            remove_token = Some(raw.clone());
+                        }
+                    });
+            }
+        });
+        if let Some(tok) = remove_token {
+            self.list.query = crate::search::strip_inline_token(&self.list.query, &tok);
+            self.list.query_vec = None;
+            self.query_changed = Some(Instant::now() - QUERY_DEBOUNCE);
+            self.dirty = true;
+        }
     }
 
     /// The kind chips, the programs and the tags, wrapping onto more rows
@@ -715,16 +789,26 @@ const MODE_NOTE_MARGIN: Margin = Margin::symmetric(MODE_TEXT_START as i8, MODE_N
 /// The room above and below the note's text.
 const MODE_NOTE_DOWN: f32 = 6.0;
 
-/// How narrow the search field can be with its search mode `mode`: its
+/// Honest mode label: when search by meaning is off, show `Words · Fuzzy`
+/// instead of misleading `Smart`.
+fn effective_mode_label(mode: SearchMode, meaning_off: bool) -> String {
+    if meaning_off {
+        t!("search-mode-words-fuzzy")
+    } else {
+        mode_label(mode)
+    }
+}
+
+/// How narrow the search field can be with its displayed mode `label`: its
 /// margins, its icon, the least room for typing and its buttons.
-fn search_field_least(ui: &Ui, mode: SearchMode) -> f32 {
+fn search_field_least(ui: &Ui, label: &str) -> f32 {
     let gap = ui.spacing().item_spacing.x;
     space::MEDIUM
         + SEARCH_END_ROOM
         + SEARCH_ICON
         + gap
         + SEARCH_TEXT_LEAST
-        + search_buttons_width(ui, mode)
+        + search_buttons_width(ui, label)
 }
 
 /// How big the search field's icon is, and the least room it keeps for
@@ -733,13 +817,13 @@ const SEARCH_ICON: f32 = 16.0;
 const SEARCH_TEXT_LEAST: f32 = 80.0;
 
 /// The room the search field leaves after its text for its buttons, in any
-/// language: the gap, the button of search mode `mode` and the clear
+/// language: the gap, the button showing `label` and the clear
 /// button with the gap between them. The clear button's room stays while
 /// there is no text, so the field doesn't change width as typing starts.
-fn search_buttons_width(ui: &Ui, mode: SearchMode) -> f32 {
+fn search_buttons_width(ui: &Ui, label: &str) -> f32 {
     let label = ui.fonts_mut(|f| {
         f.layout_job(bidi::job(
-            &mode_label(mode),
+            label,
             FontId::proportional(size::CONTROL),
             Color32::PLACEHOLDER,
         ))
@@ -1014,14 +1098,16 @@ mod tests {
             .clear();
         ctx.run_ui(egui::RawInput::default(), |ui| {
             let gap = ui.spacing().item_spacing.x;
-            for mode in MODES {
-                let room = search_buttons_width(ui, mode);
+            let mut labels: Vec<String> = MODES.iter().map(|&m| mode_label(m)).collect();
+            labels.push(effective_mode_label(SearchMode::Hybrid, true));
+            for label in labels {
+                let room = search_buttons_width(ui, &label);
                 let used = ui
                     .allocate_ui_with_layout(
                         Vec2::new(600.0, 40.0),
                         Layout::right_to_left(Align::Center),
                         |ui| {
-                            mode_button(ui, &mode_label(mode), false);
+                            mode_button(ui, &label, false);
                             let size = Vec2::splat(CLEAR_BUTTON);
                             icon_button_ex(
                                 ui,
@@ -1038,8 +1124,7 @@ mod tests {
                     .inner;
                 assert!(
                     gap + used <= room + 0.5,
-                    "{}: the buttons take {} and have {room}",
-                    mode_label(mode),
+                    "{label}: the buttons take {} and have {room}",
                     gap + used
                 );
             }

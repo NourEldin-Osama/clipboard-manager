@@ -469,6 +469,14 @@ impl Store {
         Formats::decode(&bytes).map(Some)
     }
 
+    /// Removes any stored formatted versions of a text item.
+    pub fn delete_formats(&self, id: u64) -> Result<()> {
+        let txn = self.db.begin_write()?;
+        txn.open_table(FORMATS)?.remove(id)?;
+        txn.commit()?;
+        Ok(())
+    }
+
     #[cfg(test)]
     pub fn delete(&self, item: &Item) -> Result<()> {
         self.delete_many(std::slice::from_ref(item))

@@ -200,6 +200,10 @@ impl App {
                             self.open_settings(SettingsPage::Search);
                         }
                     }
+                    let prev = self.win.previous.load(Ordering::SeqCst);
+                    if paste::exists(prev) {
+                        self.paint_target_badge(ui, prev);
+                    }
                     if self.queue > 0 {
                         let total = self.queue_total.max(self.queue);
                         let done = total - self.queue;

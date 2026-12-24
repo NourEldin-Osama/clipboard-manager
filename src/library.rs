@@ -225,6 +225,44 @@ impl Library {
         Ok(())
     }
 
+    /// Replaces the text of a text or link item, updating its hash, link/text
+    /// kind, search text, and clearing stale formatting and embeddings.
+    pub fn update_text(&mut self, id: u64, new_text: String) -> Result<bool> {
+        let Some(it) = self.get_mut(id) else {
+            return Ok(false);
+        };
+        if !matches!(it.kind, Kind::Text | Kind::Link) {
+            return Ok(false);
+        }
+        let new_hash = crate::store::fnv1a(new_text.as_bytes());
+        let new_kind = if crate::store::looks_like_link(&new_text) {
+            Kind::Link
+        } else {
+            Kind::Text
+        };
+        let was_formatted = it.formatted;
+        let shared: Arc<str> = Arc::from(new_text.as_str());
+        it.text = shared.clone();
+        it.hash = new_hash;
+        it.kind = new_kind;
+        it.formatted = false;
+        let new_lower = lowered(it);
+        self.store.update(id, |stored| {
+            stored.text = shared;
+            stored.hash = new_hash;
+            stored.kind = new_kind;
+            stored.formatted = false;
+        })?;
+        if was_formatted {
+            if let Err(e) = self.store.delete_formats(id) {
+                log::warn!("removing stale formats for item {id}: {e:#}");
+            }
+        }
+        self.lower.insert(id, new_lower);
+        self.embeddings.remove(&id);
+        Ok(true)
+    }
+
     /// Text the OCR worker found and already saved.
     pub fn set_ocr(&mut self, id: u64, text: &str) {
         if let Some(it) = self.get_mut(id) {
@@ -830,6 +868,44 @@ mod tests {
         let after: Vec<u64> = lib.items().iter().map(|it| it.id).collect();
         assert_eq!(after, before);
         drop(lib);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn update_text_persists_changes_and_updates_kind_and_search_text() {
+        let (dir, mut lib) = open("update_text");
+        let id = lib.new_id();
+        let mut it = Item::new(id, Kind::Text, Origin::Clipboard, "old text".into());
+        it.formatted = true;
+        lib.add(it).unwrap();
+        lib.store()
+            .put_formats(
+                id,
+                &crate::store::Formats {
+                    html: Some(b"<b>old</b>".to_vec()),
+                    rtf: None,
+                },
+            )
+            .unwrap();
+
+        let url = "https://example.com/docs".to_string();
+        assert!(lib.update_text(id, url.clone()).unwrap());
+        let updated = lib.get(id).unwrap();
+        assert_eq!(&*updated.text, url);
+        assert_eq!(updated.kind, Kind::Link);
+        assert!(!updated.formatted);
+        assert_eq!(updated.hash, crate::store::fnv1a(url.as_bytes()));
+        assert!(lib.lower[&id].contains("example.com/docs"));
+        assert!(lib.store().formats(id).unwrap().is_none());
+
+        let store = lib.store().clone();
+        drop(lib);
+        let reopened = Library::open(store).unwrap();
+        let reloaded = reopened.get(id).unwrap();
+        assert_eq!(&*reloaded.text, url);
+        assert_eq!(reloaded.kind, Kind::Link);
+        assert!(!reloaded.formatted);
+        drop(reopened);
         std::fs::remove_dir_all(dir).ok();
     }
 }

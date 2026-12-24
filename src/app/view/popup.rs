@@ -4,8 +4,11 @@
 
 use super::*;
 
-/// The popup's size, in points.
-const POPUP_SIZE: Vec2 = Vec2::new(440.0, 520.0);
+/// The popup's size, in points (list + live preview pane).
+const POPUP_SIZE: Vec2 = Vec2::new(760.0, 520.0);
+
+/// Width of the reading-end live preview pane inside the quick popup.
+const POPUP_PREVIEW_WIDTH: f32 = 360.0;
 
 /// Where everything in the popup starts and ends, from its sides: its
 /// bar, its search field, its list, its key hints and its error.
@@ -22,7 +25,7 @@ fn popup_made(ctx: &egui::Context) -> bool {
 
 fn popup_builder() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
-        .with_title(t!("app-title"))
+        .with_title(t!("popup-title"))
         .with_decorations(false)
         .with_resizable(false)
         .with_taskbar(false)
@@ -44,11 +47,20 @@ impl App {
         if open && self.main_list.is_none() {
             self.main_list = Some(self.swap_list_state(ListState::fresh()));
         }
-        if open && !popup_made(ctx) {
+        if open
+            && (!popup_made(ctx)
+                || self.win.popup_placing.load(Ordering::SeqCst)
+                || self.popup_hidden_last_frame)
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
         if !open {
+            if self.popup_was_open {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                ctx.request_repaint();
+            }
+            self.editing_clip = None;
             // Closed: the full window gets its own back, unless it goes on
             // with the popup's (`WindowCtl::continue_in_full`).
             let continued = self.win.continued.swap(false, Ordering::SeqCst);
@@ -70,27 +82,42 @@ impl App {
         }
     }
 
-    /// Draws the popup's window while it is open. A frame without it closes
-    /// the window.
+    /// Draws the popup's window while it is open, and keeps the viewport warm
+    /// and hidden after first creation so subsequent opens feel instant.
     pub(super) fn popup_window(&mut self, ctx: &egui::Context) {
         if !self.win.is_popup_open() {
+            if self.popup_was_open {
+                self.popup_was_open = false;
+                self.popup_hidden_last_frame = true;
+                ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::Visible(false));
+            }
+            if self.popup_warm && popup_made(ctx) && !self.quitting {
+                ctx.show_viewport_deferred(
+                    popup_id(),
+                    popup_builder().with_visible(false),
+                    |_, _| {},
+                );
+            }
             return;
         }
         if !popup_made(ctx) {
-            // eframe 0.37 makes the window of a "deferred" viewport itself,
+            // eframe makes the window of a "deferred" viewport itself,
             // after the frame. An "immediate" one is made during the frame,
             // which needs a context eframe lacks while the main window is
-            // hidden or minimised (it draws such a window from
-            // `check_redraw_requests` in its run.rs), and egui then panics.
-            // So the window is made empty and hidden first, and drawn
-            // immediately from the next frame on.
+            // hidden or minimised, and egui then panics. So the window is
+            // made empty and hidden first, and drawn immediately after.
             ctx.show_viewport_deferred(popup_id(), popup_builder().with_visible(false), |_, _| {});
             ctx.request_repaint();
             return;
         }
+        self.popup_warm = true;
+        self.popup_was_open = true;
         let placing = self.win.popup_placing.swap(false, Ordering::SeqCst);
         if placing {
             self.popup_at = popup_corner(ctx);
+            if let Some(at) = self.popup_at {
+                ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::OuterPosition(at));
+            }
             ctx.request_repaint();
         }
         // Shown from its second frame, once there is something drawn in it.
@@ -101,9 +128,17 @@ impl App {
         let showing = self.popup_hidden_last_frame && !placing;
         self.popup_hidden_last_frame = placing;
         ctx.show_viewport_immediate(popup_id(), builder, |ui, _| self.popup_ui(ui));
+        #[cfg(windows)]
+        if self
+            .popup_window_handle
+            .is_none_or(|h| !note::is_window_alive(h))
+        {
+            self.popup_window_handle = note::find_own_window(&t!("popup-title"));
+        }
         // Sent from the main window's frame: eframe drops what the popup's
         // own frame sends while the main window is hidden or minimised.
         if showing {
+            ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::Focus);
         }
         if std::mem::take(&mut self.popup_moving) {
@@ -111,14 +146,13 @@ impl App {
         }
     }
 
-    /// The bar at the top: Settings and the full window at the start, a
-    /// handle in the middle, Close at the end. Dragging the handle, or any
-    /// empty part of the bar, moves the popup until it closes; it opens at
-    /// the mouse pointer again.
+    /// The bar at the top: Settings, open full window, the paste-target badge
+    /// pill when pasting into another program, a drag handle on empty space,
+    /// and Close at the end.
     fn popup_bar(&mut self, ui: &mut Ui) {
         let bar = Rect::from_min_size(
             ui.available_rect_before_wrap().min,
-            Vec2::new(ui.available_width(), 30.0),
+            Vec2::new(ui.available_width(), 32.0),
         );
         // Made before the buttons, so they stay on top of it.
         let drag = ui
@@ -128,10 +162,14 @@ impl App {
         if drag.drag_started() {
             self.popup_moving = true;
         }
-        let handle = Rect::from_center_size(bar.center(), Vec2::new(36.0, 4.0));
-        let weak = ui.visuals().weak_text_color();
-        ui.painter()
-            .rect_filled(handle, CornerRadius::same(radius::ROUND), weak);
+        let prev = self.win.previous.load(Ordering::SeqCst);
+        let has_target = paste::exists(prev);
+        if !has_target {
+            let handle = Rect::from_center_size(bar.center(), Vec2::new(36.0, 4.0));
+            let weak = ui.visuals().weak_text_color();
+            ui.painter()
+                .rect_filled(handle, CornerRadius::same(radius::ROUND), weak);
+        }
         row(ui, |ui| {
             let small = Vec2::splat(30.0);
             if icon_button_ex(
@@ -151,6 +189,10 @@ impl App {
             if icon_button_ex(ui, Icon::Open, &tip, small, 15.0, None, None).clicked() {
                 self.win.continue_in_full();
             }
+            if has_target {
+                ui.add_space(space::TINY);
+                self.paint_target_badge(ui, prev);
+            }
             far(ui, |ui| {
                 let tip = hint(&t!("popup-close"), "Escape");
                 if icon_button_ex(ui, Icon::Close, &tip, small, 15.0, None, None).clicked() {
@@ -158,6 +200,40 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Shows the prominent `[Icon] Pasting into <App>` pill.
+    pub(super) fn paint_target_badge(&mut self, ui: &mut Ui, window: paste::Window) {
+        let target = self.paste_target(window);
+        let (label, app_icon) = match target {
+            Some((name, icon)) => (t!("popup-pasting-into", app = bidi::isolate(&name)), icon),
+            None => (t!("popup-ready-to-paste"), None),
+        };
+        let dark = ui.visuals().dark_mode;
+        let a = accent();
+        let shade = text_shade(a, dark);
+        let fill = theme::target_pill_fill(a, dark);
+        Frame::new()
+            .fill(fill)
+            .corner_radius(CornerRadius::same(radius::ROUND))
+            .inner_margin(Margin::symmetric(
+                pill_room::SMALL.x as i8,
+                pill_room::SMALL.y as i8,
+            ))
+            .show(ui, |ui| {
+                row(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = ICON_GAP;
+                    match app_icon {
+                        Some(tex) => {
+                            ui.add(egui::Image::new((tex.id(), Vec2::splat(size::BODY))));
+                        }
+                        None => {
+                            icons::glyph(ui, Icon::Clipboard, size::SMALL, shade);
+                        }
+                    }
+                    lbl(ui, &label, size::SMALL, shade);
+                });
+            });
     }
 
     /// The quiet line at the bottom: each key, then what it does. Pasting,
@@ -176,8 +252,163 @@ impl App {
         paint_key_hints(ui, &hints);
     }
 
-    /// The bar, the search field and the list. The keys work as in the full
-    /// window.
+    /// The live preview pane on the reading-end side of the split quick popup.
+    fn popup_preview(&mut self, ui: &mut Ui) {
+        let Some(it) = self
+            .list
+            .selected
+            .and_then(|id| self.library.get(id))
+            .cloned()
+        else {
+            ui.add_space(space::EMPTY_PAGE);
+            ui.vertical_centered(|ui| {
+                lbl(
+                    ui,
+                    &t!("details-select-an-item"),
+                    size::BODY,
+                    ui.visuals().weak_text_color(),
+                );
+            });
+            return;
+        };
+        let dark = ui.visuals().dark_mode;
+        let weak = ui.visuals().weak_text_color();
+        // Header: kind / language chip, metadata, and source app.
+        row_wrapped(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(space::TINY);
+            let (chip_icon, chip_text) = if is_code(&it) {
+                let lang = crate::code_colors::language_label(&it.text)
+                    .map(String::from)
+                    .unwrap_or_else(|| t!("card-code"));
+                (Icon::Code, lang)
+            } else {
+                (icons::kind(it.kind), it.kind.label())
+            };
+            icons::chip(ui, chip_icon, &chip_text, kind_color(it.kind));
+            lbl(ui, &when(it.created), size::SMALL, weak);
+            if let Some(app) = it.app.as_deref() {
+                let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+                let name = crate::app::programs::shown_name(app, program);
+                lbl(ui, details::FACTS_DOT, size::SMALL, weak);
+                lbl(ui, &name, size::SMALL, weak);
+            }
+        });
+        ui.add_space(space::SMALL);
+        let bottom_h_id = ui.scope_id().with("popup-preview-bottom-h");
+        let bottom_h = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(bottom_h_id))
+            .unwrap_or(56.0);
+        let content_h = (ui.available_height() - bottom_h - space::SMALL).max(60.0);
+        egui::ScrollArea::vertical()
+            .id_salt("popup-preview-scroll")
+            .auto_shrink([false, false])
+            .max_height(content_h)
+            .show(ui, |ui| {
+                self.details_content(ui, &it);
+                if !it.tags.is_empty() {
+                    ui.add_space(space::SMALL);
+                    let chips = grid::tag_chips(ui, &it.tags, ui.available_width(), 0.14);
+                    let row_rect = Rect::from_min_size(
+                        ui.available_rect_before_wrap().min,
+                        Vec2::new(ui.available_width(), 22.0),
+                    );
+                    let (_, _) = ui.allocate_exact_size(row_rect.size(), Sense::hover());
+                    grid::paint_chips(
+                        &ui.painter_at(row_rect),
+                        chips,
+                        Pos2::new(row_rect.left(), row_rect.center().y),
+                        CARD_CHIP_PADDING,
+                        (i18n::rtl(), row_rect),
+                    );
+                }
+            });
+        ui.add_space(space::SMALL);
+        let bottom_start = ui.cursor().top();
+        ui.painter().hline(
+            ui.available_rect_before_wrap().x_range(),
+            ui.cursor().top(),
+            Stroke::new(1.0, line_color(dark)),
+        );
+        ui.add_space(space::SMALL);
+        // Bottom quick actions & transform chips.
+        let prev = self.win.previous.load(Ordering::SeqCst);
+        let can_paste = paste::exists(prev);
+        let primary_paste = if can_paste { Paste::Yes } else { Paste::No };
+        let primary_label = if can_paste {
+            t!("popup-key-paste")
+        } else {
+            t!("popup-key-copy")
+        };
+        let mut copy_action = None;
+        let mut toggle_pin = false;
+        let mut start_edit = false;
+        row_wrapped(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(space::TINY);
+            let primary = ui.add(
+                egui::Button::new(txt(&primary_label, size::SMALL, Some(Color32::WHITE)))
+                    .fill(button_fill(accent()))
+                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
+            );
+            if primary.clicked() {
+                copy_action = Some(primary_paste);
+            }
+            if it.formatted {
+                let job = pill_job(
+                    &t!("item-paste-plain"),
+                    size::SMALL,
+                    ui.visuals().text_color(),
+                    None,
+                );
+                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
+                    copy_action = Some(Paste::Plain);
+                }
+            }
+            if matches!(it.kind, Kind::Text | Kind::Link) {
+                let job = pill_job(
+                    &t!("details-edit"),
+                    size::SMALL,
+                    ui.visuals().text_color(),
+                    None,
+                );
+                if icons::pill(ui, Icon::Edit, job, accent(), false).clicked() {
+                    start_edit = true;
+                }
+            }
+            let pin_icon = if it.pinned {
+                Icon::PinFilled
+            } else {
+                Icon::Pin
+            };
+            let pin_label = if it.pinned {
+                t!("details-unpin")
+            } else {
+                t!("item-pin")
+            };
+            let pin_job = pill_job(&pin_label, size::SMALL, ui.visuals().text_color(), None);
+            if icons::pill(ui, pin_icon, pin_job, accent(), it.pinned).clicked() {
+                toggle_pin = true;
+            }
+        });
+        self.clip_transform_bar(ui, &it);
+        let used = ui.cursor().top() - bottom_start;
+        if (used - bottom_h).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(bottom_h_id, used));
+        }
+        if let Some(paste) = copy_action {
+            self.run(Command::Copy(it.id, paste));
+        }
+        if toggle_pin {
+            self.run(Command::Pin(it.id));
+        }
+        if start_edit {
+            self.editing_clip = Some((it.id, it.text.to_string()));
+            self.edit_focus = true;
+        }
+    }
+
+    /// The bar, the search field, the list, and the live preview pane. The
+    /// keys work as in the full window.
     fn popup_ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
@@ -192,6 +423,8 @@ impl App {
         self.keyboard_focus = keyboard_moved_focus(&ctx, self.keyboard_focus);
         self.keyboard(&ctx, true);
         let fill = ui.visuals().panel_fill;
+        let preview_fill = ui.visuals().extreme_bg_color;
+        let dark = ui.visuals().dark_mode;
         egui::Panel::top("popup-bar")
             .show_separator_line(false)
             .frame(
@@ -220,6 +453,7 @@ impl App {
             .show(ui, |ui| {
                 let width = ui.available_width();
                 self.search_field(ui, width);
+                self.active_inline_filter_pills(ui);
             });
         egui::Panel::bottom("popup-keys")
             .show_separator_line(false)
@@ -244,7 +478,7 @@ impl App {
                 )
                 .show(ui, |ui| {
                     row(ui, |ui| {
-                        let red = text_shade(RED, ui.visuals().dark_mode);
+                        let red = text_shade(RED, dark);
                         icons::glyph(ui, Icon::Warning, 13.0, red);
                         let room = ui.available_width();
                         let r = cut_line(ui, &error, room, size::SMALL, red, Sense::click());
@@ -254,6 +488,30 @@ impl App {
                     });
                 });
         }
+        let preview_panel = if i18n::rtl() {
+            egui::Panel::left("popup-preview")
+        } else {
+            egui::Panel::right("popup-preview")
+        };
+        let preview_resp = preview_panel
+            .exact_size(POPUP_PREVIEW_WIDTH)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .inner_margin(Margin::same(space::MEDIUM as i8))
+                    .fill(preview_fill),
+            )
+            .show(ui, |ui| self.popup_preview(ui));
+        let sep_x = if i18n::rtl() {
+            preview_resp.response.rect.right()
+        } else {
+            preview_resp.response.rect.left()
+        };
+        ui.painter().vline(
+            sep_x,
+            preview_resp.response.rect.y_range(),
+            Stroke::new(1.0, line_color(dark)),
+        );
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
@@ -273,16 +531,20 @@ impl App {
             self.win.show_full();
         }
         // Without a title bar, a thin edge sets the popup apart from what is
-        // behind it: the edge menus have. (The theme leaves out the outline
-        // of things you can't click, which this used before and was empty.)
+        // behind it: the edge menus have.
         let edge = ui.visuals().window_stroke.color;
+        let corner = if cfg!(windows) {
+            CornerRadius::same(radius::LARGE)
+        } else {
+            CornerRadius::ZERO
+        };
         ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::unique("popup-edge"),
         ))
         .rect_stroke(
             ctx.content_rect(),
-            CornerRadius::ZERO,
+            corner,
             Stroke::new(1.0, edge),
             egui::StrokeKind::Inside,
         );
@@ -338,13 +600,13 @@ pub(super) fn paint_key_hints(ui: &mut Ui, hints: &[(String, String)]) {
     }
 }
 
-/// Where the popup goes: its corner at the mouse pointer, inside the work
-/// area of the pointer's screen, in points. `None` where the pointer can't
-/// be read.
+/// Where the popup goes: anchored near the active text caret (falling back to
+/// the mouse pointer), inside the work area of its screen, in points.
 fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
-    let pointer = crate::screen::pointer()?;
+    let pointer = crate::screen::caret_or_pointer()?;
     let zoom = ctx.zoom_factor();
-    let size = POPUP_SIZE * pointer.scale * zoom;
+    let work_size = pointer.work_area.size();
+    let size = (POPUP_SIZE * pointer.scale * zoom).min(work_size);
     let corner = crate::screen::popup_corner(pointer.at, pointer.work_area, size, i18n::rtl());
     // The popup's window turns points into pixels with the scale of the
     // screen it is on before it moves: where it is now, or for a new window

@@ -159,6 +159,18 @@ pub(super) enum Command {
     /// Restarts Explorer, which then reads its list of turned-off Win
     /// shortcuts again (D109).
     RestartExplorer,
+    /// Puts a transformed version of a text item on the clipboard, and maybe pastes it.
+    CopyTransformed(u64, Paste, ClipTransform),
+    /// Saves inline edits to a text or link item.
+    EditText(u64, String),
+}
+
+/// One-shot text transformations offered from the popup preview, details pane,
+/// and item context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClipTransform {
+    Trim,
+    StripMarkdown,
 }
 
 /// Whether putting an item back on the clipboard also pastes it into the
@@ -422,6 +434,19 @@ pub struct App {
     popup_hidden_last_frame: bool,
     /// The popup's bar is being dragged: the next frame starts moving it.
     popup_moving: bool,
+    /// Once created, the popup viewport stays warm and hidden between opens.
+    popup_warm: bool,
+    /// Whether the popup was open on the previous frame (for sending Visible(false) once).
+    popup_was_open: bool,
+    /// The popup's OS window handle on Windows, once DWM round corners are applied.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    popup_window_handle: Option<isize>,
+    /// Inline text editor state for a text or link clip: `(item_id, buffer)`.
+    editing_clip: Option<(u64, String)>,
+    /// Moves focus into the inline clip editor on its first frame.
+    edit_focus: bool,
+    /// Last `(item_id, parsed_query)` scrolled to in the details/preview pane.
+    details_scroll_key: Option<(u64, String)>,
     /// The full window's search, filters and selection, set aside while
     /// the popup is open with its own.
     main_list: Option<ListState>,
@@ -670,6 +695,12 @@ impl App {
             popup_at: None,
             popup_hidden_last_frame: false,
             popup_moving: false,
+            popup_warm: false,
+            popup_was_open: false,
+            popup_window_handle: None,
+            editing_clip: None,
+            edit_focus: false,
+            details_scroll_key: None,
             main_list: None,
             details_open: false,
             grid_cols: 1,
@@ -1018,6 +1049,12 @@ impl App {
                     Done::TextCopied(write_clipboard(&flags, || clipboard::copy_text(&text)))
                 });
             }
+            Command::CopyTransformed(id, paste, transform) => {
+                self.copy_transformed(id, paste, transform);
+            }
+            Command::EditText(id, text) => {
+                self.edit_item_text(id, text);
+            }
         }
     }
 
@@ -1166,6 +1203,22 @@ impl App {
         }
         let path = self.paste_program.1.clone()?;
         self.programs.get(&path).map(|p| p.name.clone())
+    }
+
+    /// The target program's display name and icon texture (if known) for `window`.
+    pub(super) fn paste_target(
+        &mut self,
+        window: paste::Window,
+    ) -> Option<(String, Option<TextureHandle>)> {
+        if self.paste_program.0 != window {
+            self.paste_program = (window, paste::program(window));
+        }
+        let path = self.paste_program.1.clone()?;
+        if let Some(p) = self.programs.get(&path) {
+            return Some((p.name.clone(), p.icon.clone()));
+        }
+        let file = path.file_name()?.to_string_lossy();
+        Some((programs::tidy(&file), None))
     }
 
     /// Pasting goes nowhere once the user is in another program: until a
@@ -1645,7 +1698,8 @@ impl App {
                     embedding,
                 } => {
                     if seq == self.query_seq && self.ready_key() == Some(key.as_str()) {
-                        self.list.query_vec = Some((self.list.query.clone(), Arc::new(embedding)));
+                        let text = search::parse_query(&self.list.query).text;
+                        self.list.query_vec = Some((text, Arc::new(embedding)));
                         self.dirty = true;
                     }
                 }
@@ -1729,6 +1783,52 @@ impl App {
             });
             Done::Copied { id, paste, result }
         });
+    }
+
+    /// Copies or pastes a transformed version of a text item (Trim or Strip Markdown).
+    fn copy_transformed(&mut self, id: u64, paste: Paste, transform: ClipTransform) {
+        let Some(mut item) = self.library.get(id).cloned() else {
+            return;
+        };
+        let transformed = match transform {
+            ClipTransform::Trim => item.text.trim().to_string(),
+            ClipTransform::StripMarkdown => {
+                crate::markdown::plain(&item.text, &self.cfg.markdown_marks)
+            }
+        };
+        if transformed.is_empty() {
+            return;
+        }
+        item.text = transformed.into();
+        item.formatted = false;
+        let flags = self.flags.clone();
+        let store = self.library.store().clone();
+        self.background.run(move || {
+            let result =
+                write_clipboard(&flags, || clipboard::copy_item(&item, &store.images, None));
+            Done::Copied { id, paste, result }
+        });
+    }
+
+    /// Persists inline edits made to a text or link item.
+    fn edit_item_text(&mut self, id: u64, text: String) {
+        match self.library.update_text(id, text) {
+            Ok(true) => {
+                self.detail = None;
+                self.code_colors.forget(&[id]);
+                self.card_heights.forget_item(id);
+                if self.ready_key().is_some() {
+                    self.worker.send(Job::Embed(id));
+                }
+                self.editing_clip = None;
+                self.dirty = true;
+                self.toast(t!("toast-clip-saved"));
+            }
+            Ok(false) => {
+                self.editing_clip = None;
+            }
+            Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
+        }
     }
 
     fn toggle_pin(&mut self, id: u64) {

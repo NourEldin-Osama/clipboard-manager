@@ -205,11 +205,19 @@ fn quiet_time() -> bool {
     false
 }
 
+#[cfg(windows)]
+pub(super) fn is_window_alive(handle: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+    let hwnd = handle as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: IsWindow safely probes whether a window handle is still valid.
+    unsafe { IsWindow(hwnd) != 0 }
+}
+
 /// This app's own window with this title, as Windows' handle for it, given
 /// Windows 11's round corners. The style changes in `keep_quiet` leave
 /// those as they are.
 #[cfg(windows)]
-fn find_own_window(title: &str) -> Option<isize> {
+pub(super) fn find_own_window(title: &str) -> Option<isize> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,

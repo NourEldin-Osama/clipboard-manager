@@ -14,6 +14,22 @@ fn cards_per_row(width: f32) -> usize {
     ((width + GRID_GAP) / (240.0 + GRID_GAP)).floor().max(1.0) as usize
 }
 
+/// How tall a grid section header is (matching the list view).
+const GRID_HEADER_H: f32 = 30.0;
+
+/// How tall a color card's full-width banner swatch is.
+const COLOR_BANNER_H: f32 = 44.0;
+
+/// Header height above a code card's inset surface, and padding inside it.
+const CODE_HEADER_H: f32 = 20.0;
+const CODE_SURFACE_PAD: f32 = space::SMALL;
+
+/// Header height above a link card's URL showing its domain.
+const LINK_HEADER_H: f32 = 20.0;
+
+/// Height of the OCR match strip shown on image cards during search.
+const OCR_STRIP_H: f32 = 24.0;
+
 /// How tall a card is when cards are as tall as their content (D69): its
 /// content as `paint_card` lays it out in a card `card_w` wide, with the
 /// tags row when it has tags and the footer. A picture's card is at least
@@ -40,6 +56,21 @@ fn fitted_height(ui: &Ui, it: &Item, by_meaning: bool, card_w: f32, same: f32) -
             + line_height(ui, &FontId::proportional(size::LARGE))
             + LINE_GAP
             + line_height(ui, &FontId::proportional(size::SMALL))
+    } else if is_code(it) {
+        let extra = CODE_HEADER_H + space::TINY + 2.0 * CODE_SURFACE_PAD;
+        let line_h = line_height(ui, &FontId::monospace(size::CONTROL));
+        let inner = Vec2::new(
+            (most.width() - 2.0 * CODE_SURFACE_PAD).max(40.0),
+            (most.height() - extra).max(line_h),
+        );
+        let (lines, _) = card_text(ui, it, &[], inner, None);
+        extra + lines.iter().map(|(g, _)| g.size().y).sum::<f32>()
+    } else if it.kind == Kind::Link {
+        let extra = LINK_HEADER_H + space::TINY;
+        let line_h = line_height(ui, &FontId::proportional(size::BODY));
+        let inner = Vec2::new(most.width(), (most.height() - extra).max(line_h));
+        let (lines, _) = card_text(ui, it, &[], inner, None);
+        extra + lines.iter().map(|(g, _)| g.size().y).sum::<f32>()
     } else {
         let (lines, _) = card_text(ui, it, &[], most.size(), None);
         lines.iter().map(|(g, _)| g.size().y).sum()
@@ -60,18 +91,11 @@ const PATH_ICON_GAP: f32 = 10.0;
 /// Between the lines of a color's or a path's card.
 const LINE_GAP: f32 = 2.0;
 
-/// How big a color's swatch is on its card.
-const SWATCH: f32 = 40.0;
-
-/// Between a color's swatch and its lines.
-const SWATCH_GAP: f32 = space::MEDIUM;
-
-/// How tall a color card's content is: its swatch, or the two lines beside
-/// it when they are taller.
+/// How tall a color card's content is: its banner swatch plus the conversion
+/// and copy row underneath it.
 fn color_content_height(ui: &Ui) -> f32 {
-    let value = line_height(ui, &FontId::proportional(size::BODY));
-    let other_way = line_height(ui, &FontId::proportional(size::SMALL));
-    SWATCH.max(value + LINE_GAP + other_way)
+    let other_way = line_height(ui, &FontId::proportional(size::SMALL)).max(22.0);
+    COLOR_BANNER_H + space::SMALL + other_way
 }
 
 /// Where a card's content goes in `rect`: inside its padding, above its
@@ -112,6 +136,41 @@ fn lines_that_fit(ui: &Ui, font: &FontId, height: f32) -> usize {
     ((height + 0.5) / line_height(ui, font)).floor().max(1.0) as usize
 }
 
+/// Builds the up-to-14-line excerpt for a text card, centering around the
+/// first search match when the opening lines don't contain it.
+fn text_card_excerpt(full: &str, terms: &[String]) -> String {
+    let first: String = full
+        .lines()
+        .take(14)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(900)
+        .collect();
+    if terms.is_empty() || !crate::search::find_words(&first, terms).is_empty() {
+        return first;
+    }
+    let Some(&(byte_start, _)) = crate::search::find_words(full, terms).first() else {
+        return first;
+    };
+    let match_line = full[..byte_start].bytes().filter(|&b| b == b'\n').count();
+    let start_line = match_line.saturating_sub(1);
+    let body: String = full
+        .lines()
+        .skip(start_line)
+        .take(14)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(900)
+        .collect();
+    if start_line > 0 {
+        format!("…\n{body}")
+    } else {
+        body
+    }
+}
+
 /// The text of a card that shows text, laid out as the card shows it in
 /// `size`: as many lines as fit, the last cut with "…" when there are
 /// more. Text with Arabic comes line by line, each with whether it reads
@@ -139,6 +198,7 @@ fn card_text(
             .join("\n"),
         // As rows show it: without https:// and www., letters decoded.
         Kind::Link => row_title(it),
+        Kind::Text => text_card_excerpt(&it.text, terms),
         _ => it
             .text
             .lines()
@@ -230,11 +290,19 @@ pub(super) const CARD_FOOTER: f32 = 42.0;
 /// Height of a card's tags row, above the action strip.
 pub(super) const TAG_ROW: f32 = 28.0;
 
+/// Interactive sub-parts returned by `paint_card_full`.
+pub(super) struct CardParts {
+    pub(super) meaning_chip: Option<Rect>,
+    /// Optional quick copy button for color cards: `(button_rect, converted_text)`.
+    pub(super) color_copy: Option<(Rect, String)>,
+}
+
 /// One card: its content, the tags row when it has tags, the meaning chip
 /// in a row of its own above them when Smart search found it `by_meaning`,
 /// and a quiet footer with the program it came from and when. While
 /// hovered, the footer holds the buttons instead, drawn by the grid.
 /// Returns where the meaning chip is, for its tip.
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_card(
     ui: &Ui,
@@ -249,6 +317,27 @@ pub(super) fn paint_card(
     colored: Option<&Colored>,
     by_meaning: bool,
 ) -> Option<Rect> {
+    paint_card_full(
+        ui, rect, hot, it, thumb, program, relevance, selected, terms, colored, by_meaning,
+    )
+    .meaning_chip
+}
+
+/// Full version of `paint_card` also returning the color card's quick-copy rect.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_card_full(
+    ui: &Ui,
+    rect: Rect,
+    hot: bool,
+    it: &Item,
+    thumb: Option<TextureHandle>,
+    program: Option<&Program>,
+    relevance: Option<usize>,
+    selected: bool,
+    terms: &[String],
+    colored: Option<&Colored>,
+    by_meaning: bool,
+) -> CardParts {
     let v = ui.visuals();
     let a = accent();
     let radius = CornerRadius::same(radius::LARGE);
@@ -320,12 +409,29 @@ pub(super) fn paint_card(
         .then(|| color_in(&it.text))
         .flatten();
     let path = (it.kind == Kind::Text).then(|| path_in(&it.text)).flatten();
+    let mut color_copy = None;
     match (it.kind, thumb) {
-        // Every picture in the same frame: as big as fits, in the middle.
+        // Every picture in the same frame: as big as fits, with an optional
+        // OCR match snippet strip at the bottom during search.
         (Kind::Image, Some(t)) => {
+            let ocr_strip = (!terms.is_empty())
+                .then(|| {
+                    it.ocr
+                        .as_deref()
+                        .and_then(|o| kwic_snippet(o, terms, 32))
+                        .map(|(s, _)| s)
+                })
+                .flatten();
+            let img_area = if ocr_strip.is_some() {
+                body.with_max_y((body.bottom() - OCR_STRIP_H - space::TINY).max(body.top()))
+            } else {
+                body
+            };
             let s = t.resolution_vec2();
-            let k = (body.width() / s.x).min(body.height() / s.y).min(2.0);
-            let img = Rect::from_center_size(body.center(), s * k);
+            let k = (img_area.width() / s.x)
+                .min(img_area.height() / s.y)
+                .min(2.0);
+            let img = Rect::from_center_size(img_area.center(), s * k);
             let id = ui.scope_id().with(("card-picture", it.id));
             egui::Image::new((t.id(), s * k))
                 .tint(small_picture_tint(ui, id, hot || selected))
@@ -337,6 +443,51 @@ pub(super) fn paint_card(
                 Stroke::new(1.0, weak.gamma_multiply(0.25)),
                 egui::StrokeKind::Inside,
             );
+            if let Some(snippet) = ocr_strip {
+                let strip = Rect::from_min_max(
+                    Pos2::new(body.left(), body.bottom() - OCR_STRIP_H),
+                    body.max,
+                );
+                bp.rect_filled(
+                    strip,
+                    CornerRadius::same(radius::MEDIUM),
+                    theme::ocr_strip_fill(v.dark_mode),
+                );
+                bp.rect_stroke(
+                    strip,
+                    CornerRadius::same(radius::MEDIUM),
+                    Stroke::new(1.0, line_color(v.dark_mode)),
+                    egui::StrokeKind::Inside,
+                );
+                let icon_r = flip(
+                    strip,
+                    Rect::from_center_size(
+                        Pos2::new(strip.left() + space::SMALL + 6.0, strip.center().y),
+                        Vec2::splat(size::SMALL),
+                    ),
+                );
+                icons::paint(&bp, icon_r, Icon::Search, weak);
+                let text_room =
+                    (strip.width() - space::LARGE - size::SMALL - space::TINY).max(20.0);
+                let g = one_line(
+                    ui,
+                    &snippet,
+                    terms,
+                    FontId::proportional(size::SMALL),
+                    v.text_color(),
+                    text_room,
+                );
+                let x = if i18n::rtl() {
+                    icon_r.left() - space::TINY - g.size().x
+                } else {
+                    icon_r.right() + space::TINY
+                };
+                bp.galley(
+                    Pos2::new(x, strip.center().y - g.size().y / 2.0),
+                    g,
+                    v.text_color(),
+                );
+            }
         }
         (Kind::Image, None) => {
             bp.text(
@@ -349,48 +500,87 @@ pub(super) fn paint_card(
         }
         _ if color.is_some() => {
             let color = color.expect("checked above");
-            // A small swatch at the top, on the side of the color's value,
-            // which is written left to right, and its two lines beside it,
-            // centred on its height. The rest of the card stays empty.
-            let rtl = bidi::starts_rtl(&it.text, i18n::rtl());
-            let content = color_content_height(ui);
-            let at = Pos2::new(body.left(), body.top() + (content - SWATCH) / 2.0);
-            let swatch = flip_if(rtl, body, Rect::from_min_size(at, Vec2::splat(SWATCH)));
-            bp.rect_filled(swatch, CornerRadius::same(radius::MEDIUM), color);
+            let banner = Rect::from_min_size(body.min, Vec2::new(body.width(), COLOR_BANNER_H));
+            bp.rect_filled(banner, CornerRadius::same(radius::MEDIUM), color);
             bp.rect_stroke(
-                swatch,
+                banner,
                 CornerRadius::same(radius::MEDIUM),
                 Stroke::new(1.0, weak.gamma_multiply(0.3)),
                 egui::StrokeKind::Inside,
             );
-            let beside = flip_if(
-                rtl,
-                body,
-                Rect::from_min_max(
-                    Pos2::new(body.left() + SWATCH + SWATCH_GAP, body.top()),
-                    body.max,
+            let fg = theme::on_swatch(color);
+            let value_text = it.text.trim();
+            bp.text(
+                banner.center(),
+                Align2::CENTER_CENTER,
+                value_text,
+                FontId::monospace(size::BODY),
+                fg,
+            );
+            let row_top = banner.bottom() + space::SMALL;
+            let row_h = (body.bottom() - row_top).max(22.0);
+            let row_rect = Rect::from_min_size(
+                Pos2::new(body.left(), row_top),
+                Vec2::new(body.width(), row_h.min(26.0)),
+            );
+            let other_raw = color_other_way(&it.text, color);
+            let copy_label = t!("popup-key-copy");
+            let copy_font = FontId::proportional(size::SMALL);
+            let copy_g =
+                ui.fonts_mut(|f| f.layout_no_wrap(copy_label.clone(), copy_font, v.text_color()));
+            let btn_w = space::SMALL + size::SMALL + space::TINY + copy_g.size().x + space::SMALL;
+            let btn_h = row_rect.height().min(22.0);
+            let btn = flip(
+                row_rect,
+                Rect::from_min_size(
+                    Pos2::new(row_rect.right() - btn_w, row_rect.center().y - btn_h / 2.0),
+                    Vec2::new(btn_w, btn_h),
                 ),
             );
-            let other_way = bidi::isolate(&color_other_way(&it.text, color));
-            let lines = [
-                (
-                    it.text.trim().to_string(),
-                    size::BODY,
-                    v.strong_text_color(),
+            bp.rect_filled(
+                btn,
+                CornerRadius::same(radius::ROUND),
+                theme::target_pill_fill(a, v.dark_mode),
+            );
+            let shade = text_shade(a, v.dark_mode);
+            let btn_icon = flip(
+                btn,
+                Rect::from_center_size(
+                    Pos2::new(btn.left() + space::SMALL + 6.0, btn.center().y),
+                    Vec2::splat(size::SMALL),
                 ),
-                (t!("item-color", value = other_way), size::SMALL, weak),
-            ]
-            .map(|(text, text_size, color)| {
-                let font = FontId::proportional(text_size);
-                (one_line(ui, &text, &[], font, color, beside.width()), color)
-            });
-            let height = lines.iter().map(|(g, _)| g.size().y).sum::<f32>() + LINE_GAP;
-            let mut y = body.top() + (content - height) / 2.0;
-            for (line, color) in lines {
-                let at = Rect::from_min_size(Pos2::new(beside.left(), y), line.size());
-                y += line.size().y + LINE_GAP;
-                bp.galley(flip_if(rtl, beside, at).min, line, color);
-            }
+            );
+            icons::paint(&bp, btn_icon, Icon::Copy, shade);
+            let tx = if i18n::rtl() {
+                btn_icon.left() - space::TINY - copy_g.size().x
+            } else {
+                btn_icon.right() + space::TINY
+            };
+            bp.galley(
+                Pos2::new(tx, btn.center().y - copy_g.size().y / 2.0),
+                copy_g,
+                shade,
+            );
+            color_copy = Some((btn, other_raw.clone()));
+            let other_room = (row_rect.width() - btn_w - space::SMALL).max(24.0);
+            let other_g = one_line(
+                ui,
+                &other_raw,
+                terms,
+                FontId::monospace(size::SMALL),
+                weak,
+                other_room,
+            );
+            let ox = if i18n::rtl() {
+                row_rect.right() - other_g.size().x
+            } else {
+                row_rect.left()
+            };
+            bp.galley(
+                Pos2::new(ox, row_rect.center().y - other_g.size().y / 2.0),
+                other_g,
+                weak,
+            );
         }
         _ if path.is_some() => {
             let path = path.expect("checked above");
@@ -421,6 +611,94 @@ pub(super) fn paint_card(
                 (folder, size::SMALL, weak),
             ];
             paint_lines(ui, &bp, body, below, &lines, rtl);
+        }
+        _ if is_code(it) => {
+            let header = Rect::from_min_size(body.min, Vec2::new(body.width(), CODE_HEADER_H));
+            let code_color = text_shade(kind_color(Kind::Text), v.dark_mode);
+            let ic = flip(
+                header,
+                Rect::from_center_size(
+                    Pos2::new(header.left() + 6.0, header.center().y),
+                    Vec2::splat(size::SMALL),
+                ),
+            );
+            icons::paint(&bp, ic, Icon::Code, code_color);
+            let lang = crate::code_colors::language_label(&it.text)
+                .map(String::from)
+                .unwrap_or_else(|| t!("card-code"));
+            let lines_text = t!("details-code-lines", count = it.text.lines().count());
+            let header_label = format!("{lang} · {lines_text}");
+            let h_room = (header.width() - size::SMALL - space::TINY).max(20.0);
+            let h_g = one_line(
+                ui,
+                &header_label,
+                &[],
+                FontId::proportional(size::SMALL),
+                weak,
+                h_room,
+            );
+            let hx = if i18n::rtl() {
+                ic.left() - space::TINY - h_g.size().x
+            } else {
+                ic.right() + space::TINY
+            };
+            bp.galley(
+                Pos2::new(hx, header.center().y - h_g.size().y / 2.0),
+                h_g,
+                weak,
+            );
+            let surface_rect = Rect::from_min_max(
+                Pos2::new(body.left(), header.bottom() + space::TINY),
+                body.max,
+            );
+            bp.rect_filled(
+                surface_rect,
+                CornerRadius::same(radius::MEDIUM),
+                theme::code_card_fill(v.dark_mode),
+            );
+            let inner = surface_rect.shrink(CODE_SURFACE_PAD);
+            if inner.height() > 0.0 && inner.width() > 0.0 {
+                let (lines, color) = card_text(ui, it, terms, inner.size(), colored);
+                bidi::paint(&ui.painter_at(inner), inner, lines, color, None, 0.0);
+            }
+        }
+        (Kind::Link, _) => {
+            let header = Rect::from_min_size(body.min, Vec2::new(body.width(), LINK_HEADER_H));
+            let link_accent = text_shade(kind_color(Kind::Link), v.dark_mode);
+            let ic = flip(
+                header,
+                Rect::from_center_size(
+                    Pos2::new(header.left() + 6.0, header.center().y),
+                    Vec2::splat(size::SMALL),
+                ),
+            );
+            icons::paint(&bp, ic, Icon::Link, link_accent);
+            let dom = domain(&it.text);
+            let h_room = (header.width() - size::SMALL - space::TINY).max(20.0);
+            let h_g = one_line(
+                ui,
+                dom,
+                terms,
+                FontId::proportional(size::SMALL),
+                link_accent,
+                h_room,
+            );
+            let hx = if i18n::rtl() {
+                ic.left() - space::TINY - h_g.size().x
+            } else {
+                ic.right() + space::TINY
+            };
+            bp.galley(
+                Pos2::new(hx, header.center().y - h_g.size().y / 2.0),
+                h_g,
+                link_accent,
+            );
+            let below = Rect::from_min_max(
+                Pos2::new(body.left(), header.bottom() + space::TINY),
+                body.max,
+            );
+            let (lines, color) = card_text(ui, it, terms, below.size(), colored);
+            bidi::paint(&ui.painter_at(below), below, lines, color, None, 0.0);
         }
         _ => {
             let (lines, color) = card_text(ui, it, terms, body.size(), colored);
@@ -457,7 +735,10 @@ pub(super) fn paint_card(
             egui::StrokeKind::Inside,
         );
     }
-    chip
+    CardParts {
+        meaning_chip: chip,
+        color_copy,
+    }
 }
 
 /// How big the sparkle is in the meaning chip.
@@ -910,6 +1191,23 @@ impl CardHeights {
             self.by_item.retain(|id, _| library.get(*id).is_some());
         }
     }
+
+    /// Drops the cached fitted height for one item after it is edited inline.
+    pub(crate) fn forget_item(&mut self, id: u64) {
+        self.by_item.remove(&id);
+    }
+}
+
+/// Splits contiguous items with the same `Group` into `(group, start..end)` runs.
+fn group_runs(groups: impl Iterator<Item = Group>) -> Vec<(Group, std::ops::Range<usize>)> {
+    let mut runs: Vec<(Group, std::ops::Range<usize>)> = Vec::new();
+    for (idx, group) in groups.enumerate() {
+        match runs.last_mut() {
+            Some((g, range)) if *g == group => range.end = idx + 1,
+            _ => runs.push((group, idx..idx + 1)),
+        }
+    }
+    runs
 }
 
 impl App {
@@ -970,9 +1268,8 @@ impl App {
         self.grid_cols = cols;
         // Where each card goes from the grid's top left, in the results'
         // order: in rows, or stacked in columns, each card in the shortest
-        // one (D69); cards of one height make plain rows. The link to the
-        // weaker matches follows the strong ones, and while it is open the
-        // weaker ones start below it.
+        // one (D69); cards of one height make plain rows. When browsing in
+        // date order with group_by_date on, section headers split groups.
         let fit = self.cfg.card_height == CardHeight::Fit;
         let heights: Vec<f32> = if fit {
             self.fitted_heights(ui, card_w, card_h)
@@ -983,18 +1280,50 @@ impl App {
         let split = link
             .and_then(|link| link.first_weak)
             .unwrap_or(self.results.len());
+        let searching = !crate::search::parse_query(&self.list.query).text.is_empty();
+        let day_headers = !searching
+            && link.is_none()
+            && self.cfg.group_by_date
+            && self.sort() == SortOrder::Recent;
+        let pinned_first = self.cfg.pinned_first;
         let bottom = |places: &[Rect]| places.iter().map(|p| p.bottom() + gap).fold(0.0, f32::max);
-        let mut places = stack(&heights[..split], cols, card_w, gap);
-        let strong_h = bottom(&places);
-        let link_h = if link.is_some() { WEAKER_LINE } else { 0.0 };
-        let below = Vec2::new(0.0, strong_h + link_h);
-        places.extend(
-            stack(&heights[split..], cols, card_w, gap)
-                .into_iter()
-                .map(|p| p.translate(below)),
-        );
+        let mut headers: Vec<(Group, usize, f32)> = Vec::new();
+        let (places, strong_h, link_h, total) = if day_headers {
+            let runs = group_runs(self.results.iter().map(|h| {
+                self.library
+                    .get(h.id)
+                    .map_or(Group::Older, |it| Group::of(it, pinned_first))
+            }));
+            let mut places = Vec::with_capacity(self.results.len());
+            let mut y = 0.0;
+            for (group, range) in runs {
+                headers.push((group, range.len(), y));
+                y += GRID_HEADER_H;
+                let group_places = stack(&heights[range], cols, card_w, gap);
+                places.extend(
+                    group_places
+                        .into_iter()
+                        .map(|p| p.translate(Vec2::new(0.0, y))),
+                );
+                y = bottom(&places);
+            }
+            let total = y;
+            (places, total, 0.0, total)
+        } else {
+            let mut places = stack(&heights[..split], cols, card_w, gap);
+            let strong_h = bottom(&places);
+            let link_h = if link.is_some() { WEAKER_LINE } else { 0.0 };
+            let below = Vec2::new(0.0, strong_h + link_h);
+            places.extend(
+                stack(&heights[split..], cols, card_w, gap)
+                    .into_iter()
+                    .map(|p| p.translate(below)),
+            );
+            let total = bottom(&places).max(strong_h + link_h);
+            (places, strong_h, link_h, total)
+        };
         // Plain rows step by index; otherwise the arrow keys go by place.
-        self.grid_places = if fit || split < self.results.len() {
+        self.grid_places = if fit || split < self.results.len() || day_headers {
             self.results
                 .iter()
                 .map(|h| h.id)
@@ -1003,7 +1332,6 @@ impl App {
         } else {
             Vec::new()
         };
-        let total = bottom(&places).max(strong_h + link_h);
 
         // A scroll place of its own: the list's rows are shorter than cards.
         let mut sa = egui::ScrollArea::vertical()
@@ -1074,6 +1402,15 @@ impl App {
         let out = sa.show_viewport(ui, |ui, viewport| {
             ui.set_height(total);
             let origin = ui.max_rect().min;
+            for &(group, count, header_y) in &headers {
+                if header_y + GRID_HEADER_H >= viewport.min.y && header_y <= viewport.max.y {
+                    let hrect = Rect::from_min_size(
+                        Pos2::new(origin.x, origin.y + header_y),
+                        Vec2::new(width, GRID_HEADER_H),
+                    );
+                    list::paint_header(ui, hrect, group, count);
+                }
+            }
             let shows =
                 |place: &Rect| place.bottom() >= viewport.min.y && place.top() <= viewport.max.y;
             // Cards fill from the reading-start side.
@@ -1128,7 +1465,7 @@ impl App {
                     .then(|| code_colors.of(it))
                     .flatten();
                 let colored = colored.as_deref();
-                let chip = paint_card(
+                let parts = paint_card_full(
                     ui,
                     rect,
                     hot,
@@ -1141,14 +1478,29 @@ impl App {
                     colored,
                     hit.by_meaning,
                 );
-                if let Some(chip) = chip {
+                if let Some(chip) = parts.meaning_chip {
                     let id = egui::Id::unique(("meaning-chip", it.id));
                     tip(
                         ui.interact(chip, id, Sense::hover()),
                         &t!("item-by-meaning-tip"),
                     );
                 }
-                if resp.clicked() {
+                let mut copied_color = false;
+                if let Some((copy_rect, other_value)) = parts.color_copy {
+                    let c_resp = ui
+                        .interact(
+                            copy_rect,
+                            egui::Id::unique(("color-copy", it.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let tip_label = t!("details-copy-color", value = bidi::isolate(&other_value));
+                    if tip(c_resp, &tip_label).clicked() {
+                        actions.push(Command::CopyText(other_value));
+                        copied_color = true;
+                    }
+                }
+                if resp.clicked() && !copied_color {
                     // Ctrl and Shift select several.
                     let keys = ui.input(|i| i.modifiers);
                     actions.push(match (keys.command, keys.shift) {
@@ -1319,16 +1671,33 @@ mod tests {
                     assert!(height <= same * 1.6, "{case}: {height}");
                     let card = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
                     let body = card_body(card, usize::from(tagged));
+                    let code = is_code(it);
+                    let extra = if code {
+                        CODE_HEADER_H + space::TINY + 2.0 * CODE_SURFACE_PAD
+                    } else {
+                        0.0
+                    };
+                    let inner_of = |b: Rect| {
+                        if code {
+                            Vec2::new(
+                                (b.width() - 2.0 * CODE_SURFACE_PAD).max(40.0),
+                                (b.height() - extra)
+                                    .max(line_height(ui, &FontId::monospace(size::CONTROL))),
+                            )
+                        } else {
+                            b.size()
+                        }
+                    };
                     // As the card draws it, all of it, and at the cap.
-                    let (shown, _) = card_text(ui, it, &[], body.size(), None);
-                    let every = Vec2::new(body.width(), f32::INFINITY);
+                    let (shown, _) = card_text(ui, it, &[], inner_of(body), None);
+                    let every = Vec2::new(inner_of(body).x, f32::INFINITY);
                     let (all, _) = card_text(ui, it, &[], every, None);
                     let tallest = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, same * 1.6));
                     let (capped, _) = card_text(
                         ui,
                         it,
                         &[],
-                        card_body(tallest, usize::from(tagged)).size(),
+                        inner_of(card_body(tallest, usize::from(tagged))),
                         None,
                     );
                     assert_eq!(rows(&shown), rows(&capped), "{case}");
@@ -1338,9 +1707,13 @@ mod tests {
                     } else {
                         assert_eq!(rows(&shown), rows(&all), "{case}: a line was lost");
                     }
-                    // Exactly as tall as its lines.
+                    // Exactly as tall as its lines (plus header & padding for code).
                     let lines_h: f32 = shown.iter().map(|(g, _)| g.size().y).sum();
-                    assert!((lines_h - body.height()).abs() < 0.01, "{case}: {lines_h}");
+                    assert!(
+                        (lines_h + extra - body.height()).abs() < 0.01,
+                        "{case}: {lines_h} + {extra} vs {}",
+                        body.height()
+                    );
                 }
                 let one_line = fitted_height(ui, &samples[0], false, 370.0, 210.0);
                 let line = line_height(ui, &FontId::proportional(size::LARGE));
@@ -1433,7 +1806,9 @@ mod tests {
             for fitted in [false, true] {
                 let case = format!("{value}, fitted {fitted}, rtl {rtl}");
                 let mut card = Rect::NOTHING;
+                let mut expected_body = 0.0;
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    expected_body = color_content_height(ui);
                     let height = if fitted {
                         fitted_height(ui, &it, false, 300.0, 210.0)
                     } else {
@@ -1477,29 +1852,22 @@ mod tests {
                 }
                 assert_eq!(swatches.len(), 1, "{case}: {swatches:?}");
                 let swatch = swatches[0];
-                assert_eq!(swatch.size(), Vec2::splat(SWATCH), "{case}");
-                let corner = if rtl {
-                    swatch.right_top() == body.right_top()
-                } else {
-                    swatch.left_top() == body.left_top()
-                };
-                assert!(corner, "{case}: {swatch:?} in {body:?}");
+                assert_eq!(swatch.width(), body.width(), "{case}");
+                assert_eq!(swatch.height(), COLOR_BANNER_H, "{case}");
+                assert_eq!(swatch.left_top(), body.left_top(), "{case}");
                 let (value_line, other_line) = (value_line.expect(&case), other_line.expect(&case));
-                for line in [value_line, other_line] {
-                    let gap = if rtl {
-                        swatch.left() - line.right()
-                    } else {
-                        line.left() - swatch.right()
-                    };
-                    assert!((gap - SWATCH_GAP).abs() <= 0.5, "{case}: {gap}");
-                }
-                assert!(value_line.bottom() <= other_line.top(), "{case}");
-                let lines_middle = (value_line.top() + other_line.bottom()) / 2.0;
-                assert!((lines_middle - swatch.center().y).abs() <= 1.0, "{case}");
+                assert!(
+                    swatch.contains(value_line.center()),
+                    "{case}: value should be centered on banner"
+                );
+                assert!(other_line.top() >= swatch.bottom(), "{case}");
                 if fitted {
-                    // As tall as its content: the swatch fills the body.
-                    assert!((body.height() - SWATCH).abs() <= 0.01, "{case}: {body:?}");
-                    assert!(other_line.bottom() <= body.bottom() + 0.5, "{case}");
+                    assert!(
+                        (body.height() - expected_body).abs() <= 0.01,
+                        "{case}: {} vs {expected_body}",
+                        body.height()
+                    );
+                    assert!(other_line.bottom() <= body.bottom() + 1.0, "{case}");
                 }
             }
         }
@@ -1882,6 +2250,79 @@ mod tests {
         assert_eq!(
             heights.height(&it, true, later, 210.0, || 162.0),
             (162.0, true)
+        );
+    }
+
+    #[test]
+    fn group_runs_splits_contiguous_sections() {
+        let runs = group_runs(
+            [
+                Group::Pinned,
+                Group::Pinned,
+                Group::Today,
+                Group::Older,
+                Group::Older,
+                Group::Older,
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            runs,
+            vec![
+                (Group::Pinned, 0..2),
+                (Group::Today, 2..3),
+                (Group::Older, 3..6),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_card_excerpt_centers_on_deep_match() {
+        let mut lines: Vec<String> = (1..=30).map(|i| format!("line {i}")).collect();
+        lines[24] = "critical timeout reached on port 5432".into();
+        let doc = lines.join("\n");
+        let excerpt = text_card_excerpt(&doc, &["timeout".into()]);
+        assert!(excerpt.starts_with("…\n"), "{excerpt}");
+        assert!(excerpt.contains("critical timeout reached"), "{excerpt}");
+    }
+
+    #[test]
+    fn image_card_draws_ocr_match_strip_during_search() {
+        let ctx = egui::Context::default();
+        add_fonts(&ctx);
+        icons::register(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let white = egui::ColorImage::filled([64, 48], Color32::WHITE);
+        let thumb = ctx.load_texture("ocr-img", white, Default::default());
+        let mut it = Item::new(1, Kind::Image, Origin::Clipboard, "".into());
+        (it.width, it.height) = (640, 480);
+        it.ocr = Some("Monthly Receipt Total $42.00".into());
+        let card = Rect::from_min_size(Pos2::ZERO, Vec2::new(280.0, 210.0));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint_card(
+                ui,
+                card,
+                false,
+                &it,
+                Some(thumb.clone()),
+                None,
+                None,
+                false,
+                &["receipt".into()],
+                None,
+                false,
+            );
+        });
+        output.textures_delta.clear();
+        let has_ocr_text = output.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Text(t) => t.galley.text().contains("Receipt"),
+            _ => false,
+        });
+        assert!(
+            has_ocr_text,
+            "expected OCR match snippet strip on image card"
         );
     }
 }

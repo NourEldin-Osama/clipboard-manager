@@ -122,6 +122,181 @@ struct Seen {
     hash: Option<u64>,
 }
 
+/// Processes one clipboard change event. Returns `false` when the receiver is
+/// gone or too many crashes happened close together.
+fn process_change(
+    cb: &mut arboard::Clipboard,
+    flags: &Flags,
+    seen: &mut Seen,
+    crashes: &mut Crashes,
+    tx: &Sender<Capture>,
+    wake: &impl Fn(),
+) -> bool {
+    let seq = sequence_number();
+    if seq.is_some() && seq == seen.seq {
+        return true;
+    }
+    let ignoring = flags.ignore_next.load(Ordering::SeqCst);
+    let step = catch_unwind(AssertUnwindSafe(|| next_copy(cb, flags, seq, seen)));
+    // The skipped copy ends the window's sign that one would be.
+    if ignoring && !flags.ignore_next.load(Ordering::SeqCst) {
+        wake();
+    }
+    match step {
+        Ok(Some(capture)) => {
+            if tx.send(capture).is_err() {
+                return false;
+            }
+            wake();
+        }
+        Ok(None) => {}
+        Err(_) => {
+            // The panic itself is in the log. This copy is skipped.
+            seen.seq = seq;
+            if crashes.too_many(Instant::now()) {
+                log::error!(
+                    "clipboard watcher stopped: it crashed {CRASHES_BEFORE_STOP} times within {CRASH_WINDOW:?}"
+                );
+                wake();
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn poll_loop(
+    cb: &mut arboard::Clipboard,
+    flags: &Flags,
+    seen: &mut Seen,
+    crashes: &mut Crashes,
+    tx: &Sender<Capture>,
+    wake: &impl Fn(),
+) {
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        if !process_change(cb, flags, seen, crashes, tx, wake) {
+            return;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn listen_windows(
+    cb: &mut arboard::Clipboard,
+    flags: &Flags,
+    seen: &mut Seen,
+    crashes: &mut Crashes,
+    tx: &Sender<Capture>,
+    wake: &impl Fn(),
+) -> Result<(), &'static str> {
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM,
+    };
+    use windows_sys::Win32::System::DataExchange::{
+        AddClipboardFormatListener, RemoveClipboardFormatListener,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+        RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WM_CLIPBOARDUPDATE, WNDCLASSW,
+    };
+
+    thread_local! {
+        static CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_CLIPBOARDUPDATE {
+            CHANGED.with(|c| c.set(true));
+            return 0;
+        }
+        // SAFETY: forwards unhandled window messages to the system default proc.
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    struct ListenerGuard {
+        hwnd: HWND,
+        registered: bool,
+    }
+
+    impl Drop for ListenerGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.hwnd` was created by this thread in `listen_windows`.
+            unsafe {
+                if self.registered {
+                    RemoveClipboardFormatListener(self.hwnd);
+                }
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+
+    let class_name: Vec<u16> = "ClipboardManagerListener\0".encode_utf16().collect();
+    // SAFETY: zeroed WNDCLASSW with valid static wnd_proc and null-terminated class name.
+    let wc = unsafe {
+        let mut wc: WNDCLASSW = std::mem::zeroed();
+        wc.lpfnWndProc = Some(wnd_proc);
+        wc.lpszClassName = class_name.as_ptr();
+        wc.hInstance = std::ptr::null_mut();
+        wc
+    };
+    // SAFETY: registering the local class name; ERROR_CLASS_ALREADY_EXISTS is expected on restart.
+    let atom = unsafe { RegisterClassW(&wc) };
+    if atom == 0 && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS {
+        return Err("RegisterClassW failed");
+    }
+    // SAFETY: creates a message-only window owned by this thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err("CreateWindowExW failed");
+    }
+    let mut guard = ListenerGuard {
+        hwnd,
+        registered: false,
+    };
+    // SAFETY: `hwnd` is a valid window owned by this thread.
+    if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
+        return Err("AddClipboardFormatListener failed");
+    }
+    guard.registered = true;
+    CHANGED.with(|c| c.set(false));
+
+    // Catch any change that happened between initial snapshot and registering the listener.
+    if !process_change(cb, flags, seen, crashes, tx, wake) {
+        return Ok(());
+    }
+
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    // SAFETY: blocking message loop for our message-only window until error or exit.
+    while unsafe { GetMessageW(&mut msg, hwnd, 0, 0) } > 0 {
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if msg.message == WM_CLIPBOARDUPDATE || CHANGED.with(|c| c.replace(false)) {
+            if !process_change(cb, flags, seen, crashes, tx, wake) {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Watches the clipboard and sends each new copy. The thread ends when the
 /// receiver is gone, or after repeated crashes; the receiver then sees the
 /// channel closed.
@@ -144,39 +319,15 @@ pub fn spawn_watcher(flags: Arc<Flags>, tx: Sender<Capture>, wake: impl Fn() + S
                 hash: read_with_retry(&mut cb).ok().flatten().map(|c| c.hash()),
             };
             let mut crashes = Crashes::default();
-            loop {
-                std::thread::sleep(Duration::from_millis(250));
-                let seq = sequence_number();
-                if seq.is_some() && seq == seen.seq {
-                    continue;
-                }
-                let ignoring = flags.ignore_next.load(Ordering::SeqCst);
-                let step = catch_unwind(AssertUnwindSafe(|| next_copy(&mut cb, &flags, seq, &mut seen)));
-                // The skipped copy ends the window's sign that one would be.
-                if ignoring && !flags.ignore_next.load(Ordering::SeqCst) {
-                    wake();
-                }
-                match step {
-                    Ok(Some(capture)) => {
-                        if tx.send(capture).is_err() {
-                            return;
-                        }
-                        wake();
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        // The panic itself is in the log. This copy is skipped.
-                        seen.seq = seq;
-                        if crashes.too_many(Instant::now()) {
-                            log::error!(
-                                "clipboard watcher stopped: it crashed {CRASHES_BEFORE_STOP} times within {CRASH_WINDOW:?}"
-                            );
-                            wake();
-                            return;
-                        }
-                    }
-                }
+            #[cfg(windows)]
+            if let Err(reason) =
+                listen_windows(&mut cb, &flags, &mut seen, &mut crashes, &tx, &wake)
+            {
+                log::warn!("falling back to clipboard polling: {reason}");
+                poll_loop(&mut cb, &flags, &mut seen, &mut crashes, &tx, &wake);
             }
+            #[cfg(not(windows))]
+            poll_loop(&mut cb, &flags, &mut seen, &mut crashes, &tx, &wake);
         })
         .expect("spawn clipboard watcher");
 }
