@@ -288,10 +288,10 @@ fn listen_windows(
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if msg.message == WM_CLIPBOARDUPDATE || CHANGED.with(|c| c.replace(false)) {
-            if !process_change(cb, flags, seen, crashes, tx, wake) {
-                break;
-            }
+        if (msg.message == WM_CLIPBOARDUPDATE || CHANGED.with(|c| c.replace(false)))
+            && !process_change(cb, flags, seen, crashes, tx, wake)
+        {
+            break;
         }
     }
     Ok(())
