@@ -82,12 +82,12 @@ impl App {
     pub(super) fn search_page(&mut self, ui: &mut Ui, d: &mut Config) {
         let def = Config::default();
         // The models each saved server has, for the model menus (D67).
-        self.server_lists.ask(&d.servers, ui.ctx());
+        self.settings.server_lists.ask(&d.servers, ui.ctx());
         let state = self.meaning_state();
         // Without a search model in use, the ones found on this PC come first.
         let in_use =
             d.search_engine == SearchEngine::Server && d.is_model_for(d.search_model, true);
-        self.local_servers.look(ui.ctx(), &d.programs_off);
+        self.settings.local_servers.look(ui.ctx(), &d.programs_off);
         let failing = state.0 == RED;
         // The model programs show in one section only: search's first.
         let mut programs_shown = false;
@@ -298,7 +298,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::arabic_run;
 
     /// What one frame of the switch's row shows: the card's inside, the
     /// name's lines, the chip and its words and dot, the gray line's lines,
@@ -427,33 +426,7 @@ mod tests {
         }
     }
 
-    /// A window with the app's fonts and style, which tells screen readers
-    /// what it shows.
-    fn window() -> egui::Context {
-        let ctx = egui::Context::default();
-        crate::app::view::add_fonts(&ctx);
-        crate::app::view::style(&ctx, DarkPanels::Lighter);
-        ctx.enable_accesskit();
-        ctx
-    }
-
-    /// The reading-start edge of `rect`.
-    fn start_edge(rect: Rect) -> f32 {
-        if i18n::rtl() {
-            rect.right()
-        } else {
-            rect.left()
-        }
-    }
-
-    /// The far edge of `rect`.
-    fn far_edge(rect: Rect) -> f32 {
-        if i18n::rtl() {
-            rect.left()
-        } else {
-            rect.right()
-        }
-    }
+    use crate::test_ui::{arabic_test_pair, far_edge, start_edge, window};
 
     /// How far `a` comes before `b` in reading order.
     fn before(a: f32, b: f32) -> f32 {
@@ -484,8 +457,6 @@ mod tests {
             t!("settings-meaning-chip-off"),
             t!("settings-meaning-off"),
         );
-        // The fonts apply from the next frame.
-        switch_frame(&ctx, &mut engine, &state, 600.0, Vec::new());
         let row = switch_frame(&ctx, &mut engine, &state, 600.0, Vec::new());
         assert_eq!(row.name.len(), 1, "the name on one line: {:?}", row.name);
         let title = row.name[0];
@@ -533,26 +504,12 @@ mod tests {
         assert_eq!(engine, SearchEngine::Server);
     }
 
-    #[test]
-    fn search_by_meaning_is_a_switch_with_its_state_under_its_name() {
-        check_switch_and_state();
-    }
-
-    #[test]
-    fn search_by_meaning_is_a_switch_with_its_state_under_its_name_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "search_by_meaning_is_a_switch_with_its_state_under_its_name_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by search_by_meaning_is_a_switch_with_its_state_under_its_name_right_to_left"]
-    fn search_by_meaning_is_a_switch_with_its_state_under_its_name_in_arabic() {
-        if arabic_run() {
-            check_switch_and_state();
-        }
-    }
+    arabic_test_pair!(
+        search_by_meaning_is_a_switch_with_its_state_under_its_name,
+        search_by_meaning_is_a_switch_with_its_state_under_its_name_right_to_left,
+        search_by_meaning_is_a_switch_with_its_state_under_its_name_in_arabic,
+        check_switch_and_state
+    );
 
     /// The switch's row in each state in a column just wide enough for the
     /// switch beside its text: the switch stays there, at the row's far
@@ -642,24 +599,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_narrow_row_wraps_the_name_before_the_switch_moves() {
-        check_narrow_row();
-    }
-
-    #[test]
-    fn a_narrow_row_wraps_the_name_before_the_switch_moves_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "a_narrow_row_wraps_the_name_before_the_switch_moves_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by a_narrow_row_wraps_the_name_before_the_switch_moves_right_to_left"]
-    fn a_narrow_row_wraps_the_name_before_the_switch_moves_in_arabic() {
-        if arabic_run() {
-            check_narrow_row();
-        }
-    }
+    arabic_test_pair!(
+        a_narrow_row_wraps_the_name_before_the_switch_moves,
+        a_narrow_row_wraps_the_name_before_the_switch_moves_right_to_left,
+        a_narrow_row_wraps_the_name_before_the_switch_moves_in_arabic,
+        check_narrow_row
+    );
 }

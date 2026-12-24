@@ -50,13 +50,13 @@ impl App {
         if open
             && (!popup_made(ctx)
                 || self.win.popup_placing.load(Ordering::SeqCst)
-                || self.popup_hidden_last_frame)
+                || self.popup.hidden_last_frame)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
         if !open {
-            if self.popup_was_open {
+            if self.popup.was_open {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
             }
@@ -86,12 +86,12 @@ impl App {
     /// and hidden after first creation so subsequent opens feel instant.
     pub(super) fn popup_window(&mut self, ctx: &egui::Context) {
         if !self.win.is_popup_open() {
-            if self.popup_was_open {
-                self.popup_was_open = false;
-                self.popup_hidden_last_frame = true;
+            if self.popup.was_open {
+                self.popup.was_open = false;
+                self.popup.hidden_last_frame = true;
                 ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::Visible(false));
             }
-            if self.popup_warm && popup_made(ctx) && !self.quitting {
+            if self.popup.warm && popup_made(ctx) && !self.quitting {
                 ctx.show_viewport_deferred(
                     popup_id(),
                     popup_builder().with_visible(false),
@@ -110,30 +110,30 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        self.popup_warm = true;
-        self.popup_was_open = true;
+        self.popup.warm = true;
+        self.popup.was_open = true;
         let placing = self.win.popup_placing.swap(false, Ordering::SeqCst);
         if placing {
-            self.popup_at = popup_corner(ctx);
-            if let Some(at) = self.popup_at {
+            self.popup.at = popup_corner(ctx);
+            if let Some(at) = self.popup.at {
                 ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::OuterPosition(at));
             }
             ctx.request_repaint();
         }
         // Shown from its second frame, once there is something drawn in it.
         let mut builder = popup_builder().with_visible(!placing);
-        if let Some(at) = self.popup_at {
+        if let Some(at) = self.popup.at {
             builder = builder.with_position(at);
         }
-        let showing = self.popup_hidden_last_frame && !placing;
-        self.popup_hidden_last_frame = placing;
+        let showing = self.popup.hidden_last_frame && !placing;
+        self.popup.hidden_last_frame = placing;
         ctx.show_viewport_immediate(popup_id(), builder, |ui, _| self.popup_ui(ui));
         #[cfg(windows)]
         if self
             .popup_window_handle
             .is_none_or(|h| !note::is_window_alive(h))
         {
-            self.popup_window_handle = note::find_own_window(&t!("popup-title"));
+            self.popup.window_handle = note::find_own_window(&t!("popup-title"));
         }
         // Sent from the main window's frame: eframe drops what the popup's
         // own frame sends while the main window is hidden or minimised.
@@ -141,7 +141,7 @@ impl App {
             ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::Focus);
         }
-        if std::mem::take(&mut self.popup_moving) {
+        if std::mem::take(&mut self.popup.moving) {
             ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::StartDrag);
         }
     }
@@ -160,7 +160,7 @@ impl App {
             .interact(bar, ui.scope_id().with("move"), Sense::DRAG)
             .on_hover_cursor(egui::CursorIcon::Grab);
         if drag.drag_started() {
-            self.popup_moving = true;
+            self.popup.moving = true;
         }
         let prev = self.win.previous.load(Ordering::SeqCst);
         let has_target = paste::exists(prev);
@@ -419,7 +419,7 @@ impl App {
             self.left_for_another_program();
             return;
         }
-        let had_settings = self.draft.is_some();
+        let had_settings = self.settings.draft.is_some();
         self.keyboard_focus = keyboard_moved_focus(&ctx, self.keyboard_focus);
         self.keyboard(&ctx, true);
         let fill = ui.visuals().panel_fill;
@@ -527,7 +527,7 @@ impl App {
         self.toasts(&ctx, true);
         self.keys_sheet(&ctx, true);
         // Settings opened here, by a link in the empty list, need the full window.
-        if !had_settings && self.draft.is_some() {
+        if !had_settings && self.settings.draft.is_some() {
             self.win.show_full();
         }
         // Without a title bar, a thin edge sets the popup apart from what is
@@ -797,24 +797,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_quick_paste_hint_reads_in_order() {
-        check_quick_paste_order();
-    }
-
-    #[test]
-    fn the_quick_paste_hint_reads_in_order_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_quick_paste_hint_reads_in_order_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_quick_paste_hint_reads_in_order_right_to_left"]
-    fn the_quick_paste_hint_reads_in_order_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_quick_paste_order();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_quick_paste_hint_reads_in_order,
+        the_quick_paste_hint_reads_in_order_right_to_left,
+        the_quick_paste_hint_reads_in_order_in_arabic,
+        check_quick_paste_order
+    );
 }

@@ -352,10 +352,10 @@ pub fn test_search(mut cfg: ServerConfig) -> Result<SearchTest> {
     let start = Instant::now();
     let mut out = embedder.embed_texts(&["Clipboard Manager test".into()], TextRole::Query)?;
     let took = start.elapsed();
-    let (size, vectors) = match out.pop().ok_or_else(|| anyhow!("no embedding returned"))? {
-        Embedding::Dense(v) => (v.len(), 1),
-        Embedding::Multi(vs) => (vs.first().map_or(0, Vec::len), vs.len()),
-    };
+    let (size, vectors) = out
+        .pop()
+        .ok_or_else(|| anyhow!("no embedding returned"))?
+        .shape();
     let images = embedder.cfg.images.then(|| {
         let image = image::load_from_memory(crate::ocr::TEST_IMAGE)?;
         embedder.embed_image(&image).map(|_| ()).inspect_err(|e| {

@@ -286,10 +286,10 @@ fn picture(
 impl App {
     /// Shows picture `id` full screen, over its whole monitor.
     pub(super) fn view_full_screen(&mut self, id: u64) {
-        if self.viewer.is_some() || !self.is_picture(id) {
+        if self.media.viewer.is_some() || !self.is_picture(id) {
             return;
         }
-        self.viewer = Some(Viewer::new(id));
+        self.media.viewer = Some(Viewer::new(id));
         self.select_viewed(id);
         self.win
             .main_window(egui::ViewportCommand::Fullscreen(true));
@@ -298,7 +298,7 @@ impl App {
     /// Ends full screen. Windows puts the window back as it was: maximized
     /// or not, in its place and size.
     pub(crate) fn close_viewer(&mut self) {
-        if self.viewer.take().is_some() {
+        if self.media.viewer.take().is_some() {
             self.win
                 .main_window(egui::ViewportCommand::Fullscreen(false));
             // Typing searches again.
@@ -324,12 +324,12 @@ impl App {
     /// Goes to the picture after the one shown in the list or grid, or
     /// before it.
     fn step_picture(&mut self, forward: bool) {
-        let Some(current) = self.viewer.as_ref().map(|viewer| viewer.id) else {
+        let Some(current) = self.media.viewer.as_ref().map(|viewer| viewer.id) else {
             return;
         };
         let next = neighbour_picture(&self.results, current, forward, |id| self.is_picture(id));
         if let Some(id) = next {
-            self.viewer = Some(Viewer::new(id));
+            self.media.viewer = Some(Viewer::new(id));
             self.select_viewed(id);
         }
     }
@@ -362,7 +362,7 @@ impl App {
             });
             (close, left, right)
         });
-        let shown = self.viewer.as_ref().map(|viewer| viewer.id);
+        let shown = self.media.viewer.as_ref().map(|viewer| viewer.id);
         if let Some(id) = shown.filter(|_| paste || copy || delete) {
             self.act_on_viewed(id, paste, copy, delete);
         } else if close {
@@ -391,7 +391,7 @@ impl App {
             self.run_by_key(Command::Delete(id));
             match next {
                 Some(next) => {
-                    self.viewer = Some(Viewer::new(next));
+                    self.media.viewer = Some(Viewer::new(next));
                     self.select_viewed(next);
                 }
                 None => self.close_viewer(),
@@ -403,7 +403,11 @@ impl App {
     /// decoded, and meanwhile a smaller copy already loaded. A picture that
     /// can't be shown at its own size shows its preview.
     fn viewer_picture(&mut self, it: &Item) -> Shown {
-        let full = self.viewer.as_ref().and_then(|viewer| viewer.full.clone());
+        let full = self
+            .media
+            .viewer
+            .as_ref()
+            .and_then(|viewer| viewer.full.clone());
         let stand_in = self.stand_in(it.id);
         match full {
             Some(Some(texture)) => Shown::Picture(texture),
@@ -416,7 +420,7 @@ impl App {
                 let Some(path) = &it.image else {
                     return Shown::Missing;
                 };
-                self.loader.request(it.id, path, Size::Full);
+                self.media.loader.request(it.id, path, Size::Full);
                 stand_in.map_or(Shown::Loading, Shown::Picture)
             }
         }
@@ -425,16 +429,16 @@ impl App {
     /// A smaller copy of picture `id` already loaded: the details' preview,
     /// or else the thumbnail.
     fn stand_in(&self, id: u64) -> Option<TextureHandle> {
-        let preview = match &self.preview {
+        let preview = match &self.media.preview {
             Some((shown, Some(texture))) if *shown == id => Some(texture.clone()),
             _ => None,
         };
-        preview.or_else(|| self.thumbs.get(&id).cloned().flatten())
+        preview.or_else(|| self.media.thumbs.get(&id).cloned().flatten())
     }
 
     /// The picture full screen on black, with the arrows and Close over it.
     pub(super) fn viewer_ui(&mut self, ui: &mut Ui) {
-        let Some(id) = self.viewer.as_ref().map(|viewer| viewer.id) else {
+        let Some(id) = self.media.viewer.as_ref().map(|viewer| viewer.id) else {
             return;
         };
         // Gone meanwhile: deleted by age or by the history's limit.
@@ -448,6 +452,7 @@ impl App {
         let has_next = neighbour_picture(&self.results, id, true, is_picture).is_some();
         let place = place_among_pictures(&self.results, id, is_picture);
         let mut view = self
+            .media
             .viewer
             .as_ref()
             .map_or_else(View::default, |viewer| viewer.view);
@@ -527,7 +532,7 @@ impl App {
                     ui.painter().galley(text_at, galley, ON_BLACK_TEXT);
                 }
             });
-        if let Some(viewer) = &mut self.viewer {
+        if let Some(viewer) = &mut self.media.viewer {
             viewer.view = view;
         }
         if close {

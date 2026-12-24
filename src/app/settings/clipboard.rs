@@ -267,21 +267,7 @@ mod tests {
     use super::*;
     use egui::accesskit::{Role, Toggled};
 
-    /// A window in the light theme with the app's fonts and style, which
-    /// tells screen readers what it shows.
-    fn window() -> egui::Context {
-        let ctx = egui::Context::default();
-        crate::app::view::add_fonts(&ctx);
-        crate::app::view::style(&ctx, DarkPanels::Lighter);
-        ctx.set_theme(egui::Theme::Light);
-        ctx.enable_accesskit();
-        // The fonts take effect from the next frame; the font atlas uploads
-        // no renderer takes here are dropped.
-        ctx.run_ui(egui::RawInput::default(), |_| {})
-            .textures_delta
-            .clear();
-        ctx
-    }
+    use crate::test_ui::{settings_frame, window};
 
     /// What screen readers hear of one thing: its role, its name, whether
     /// it is on or checked, whether it is open, whether it can't be used,
@@ -300,18 +286,13 @@ mod tests {
     fn frame(
         ctx: &egui::Context,
         events: Vec<egui::Event>,
-        mut draw: impl FnMut(&mut Ui),
+        draw: impl FnMut(&mut Ui),
     ) -> Vec<Heard> {
         let input = egui::RawInput {
             events,
             ..Default::default()
         };
-        let mut output = ctx.run_ui(input, |ui| {
-            // As in the settings' column, where the pages set their gaps.
-            ui.spacing_mut().item_spacing.y = 0.0;
-            draw(ui);
-        });
-        output.textures_delta.clear();
+        let output = settings_frame(ctx, input, draw);
         let update = output.platform_output.accesskit_update.expect("a tree");
         let mut heard: Vec<Heard> = update
             .nodes

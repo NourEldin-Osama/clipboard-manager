@@ -31,6 +31,8 @@ mod secure;
 mod single_instance;
 mod store;
 mod system;
+#[cfg(test)]
+mod test_ui;
 mod tray;
 mod update;
 mod vault;

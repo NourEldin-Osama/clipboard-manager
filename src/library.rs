@@ -42,6 +42,10 @@ pub struct Library {
     /// Every tag in use with its count, worked out again only after the
     /// history changes: the top bar shows them in every frame.
     tags: OnceLock<Arc<[(String, usize)]>>,
+    /// Cached search snapshot, rebuilt lazily only after a mutation.
+    snapshot: OnceLock<Arc<Snapshot>>,
+    /// First index in `items` for each clipboard item's hash, for O(1) duplicate lookup.
+    clipboard_hashes: HashMap<u64, usize>,
 }
 
 /// An item taken out of the history but not yet deleted from the disk, so it
@@ -65,6 +69,8 @@ impl Library {
             lower,
             embeddings: HashMap::new(),
             tags: OnceLock::new(),
+            snapshot: OnceLock::new(),
+            clipboard_hashes: HashMap::new(),
         };
         library.reindex_from(0);
         Ok(library)
@@ -83,13 +89,15 @@ impl Library {
         self.positions.get(&id).map(|&p| &*self.items[p])
     }
 
-    /// What a search reads. Quick: texts and vectors are shared, not copied.
-    pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            items: self.items.clone(),
-            lower: self.lower.clone(),
-            embeddings: self.embeddings.clone(),
-        }
+    /// What a search reads. O(1) pointer clone until the history changes.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(self.snapshot.get_or_init(|| {
+            Arc::new(Snapshot::from_parts(
+                self.items.clone(),
+                &self.lower,
+                &self.embeddings,
+            ))
+        }))
     }
 
     /// An id no item has used in this session.
@@ -158,17 +166,23 @@ impl Library {
     }
 
     fn push(&mut self, item: Item) {
+        let pos = self.items.len();
+        if item.origin == Origin::Clipboard {
+            self.clipboard_hashes.entry(item.hash).or_insert(pos);
+        }
         self.lower.insert(item.id, lowered(&item));
-        self.positions.insert(item.id, self.items.len());
+        self.positions.insert(item.id, pos);
         self.items.push(Arc::new(item));
         self.tags.take();
+        self.snapshot.take();
     }
 
     /// The item to change; copied first if a search still reads it.
     fn get_mut(&mut self, id: u64) -> Option<&mut Item> {
         let p = *self.positions.get(&id)?;
-        // Its tags may change.
+        // Its tags or text may change.
         self.tags.take();
+        self.snapshot.take();
         Some(Arc::make_mut(&mut self.items[p]))
     }
 
@@ -179,12 +193,17 @@ impl Library {
     /// same once trimmed counts too, when no item has the very same
     /// content. Returns whether there was one.
     pub fn touch_duplicate(&mut self, hash: u64, trimmed: Option<&str>) -> Result<bool> {
-        let copied = |i: &Item| i.origin == Origin::Clipboard;
-        let same = self.items.iter().position(|i| copied(i) && i.hash == hash);
+        let same = self.clipboard_hashes.get(&hash).copied().filter(|&p| {
+            self.items
+                .get(p)
+                .is_some_and(|i| i.origin == Origin::Clipboard && i.hash == hash)
+        });
         let same_trimmed = || {
             let trimmed = trimmed?;
             self.items.iter().position(|i| {
-                copied(i) && matches!(i.kind, Kind::Text | Kind::Link) && i.text.trim() == trimmed
+                i.origin == Origin::Clipboard
+                    && matches!(i.kind, Kind::Text | Kind::Link)
+                    && i.text.trim() == trimmed
             })
         };
         let Some(p) = same.or_else(same_trimmed) else {
@@ -194,6 +213,7 @@ impl Library {
         it.created = now();
         let (id, created) = (it.id, it.created);
         self.store.update(id, |stored| stored.created = created)?;
+        self.snapshot.take();
         Ok(true)
     }
 
@@ -241,6 +261,8 @@ impl Library {
             Kind::Text
         };
         let was_formatted = it.formatted;
+        let old_hash = it.hash;
+        let is_clipboard = it.origin == Origin::Clipboard;
         let shared: Arc<str> = Arc::from(new_text.as_str());
         it.text = shared.clone();
         it.hash = new_hash;
@@ -260,6 +282,9 @@ impl Library {
         }
         self.lower.insert(id, new_lower);
         self.embeddings.remove(&id);
+        if is_clipboard && old_hash != new_hash {
+            self.rebuild_clipboard_hashes();
+        }
         Ok(true)
     }
 
@@ -346,6 +371,7 @@ impl Library {
         let (tags, lower) = (it.tags.clone(), lowered(it));
         self.store.update(id, |stored| stored.tags = tags)?;
         self.lower.insert(id, lower);
+        self.snapshot.take();
         Ok(())
     }
 
@@ -357,15 +383,18 @@ impl Library {
             .into_iter()
             .map(|(id, e)| (id, Arc::new(e)))
             .collect();
+        self.snapshot.take();
     }
 
     pub fn set_embedding(&mut self, id: u64, e: Embedding) {
         self.embeddings.insert(id, Arc::new(e));
+        self.snapshot.take();
     }
 
     /// Another model is loading: the vectors in memory no longer match it.
     pub fn clear_embeddings(&mut self) {
         self.embeddings.clear();
+        self.snapshot.take();
     }
 
     /// Items the current model has no vector for yet.
@@ -500,8 +529,19 @@ impl Library {
         for (p, item) in self.items.iter().enumerate().skip(start) {
             self.positions.insert(item.id, p);
         }
+        self.rebuild_clipboard_hashes();
         // Items came or went.
         self.tags.take();
+        self.snapshot.take();
+    }
+
+    fn rebuild_clipboard_hashes(&mut self) {
+        self.clipboard_hashes.clear();
+        for (p, item) in self.items.iter().enumerate() {
+            if item.origin == Origin::Clipboard {
+                self.clipboard_hashes.entry(item.hash).or_insert(p);
+            }
+        }
     }
 }
 
@@ -723,7 +763,7 @@ mod tests {
         lib.toggle_pin(a).unwrap();
         lib.add_tags(a, "final").unwrap();
         assert!(!seen.items[0].pinned, "the search reads the item as it was");
-        assert!(!seen.lower[&a].contains("final"));
+        assert!(!seen.lower_by_idx[0].contains("final"));
         assert!(lib.get(a).unwrap().pinned);
         assert!(lib.lower[&a].contains("final"));
         drop(lib);
@@ -906,6 +946,42 @@ mod tests {
         assert_eq!(reloaded.kind, Kind::Link);
         assert!(!reloaded.formatted);
         drop(reopened);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn snapshot_is_shared_until_library_mutates() {
+        let (dir, mut lib) = open("snapshot_share");
+        let a = add(&mut lib, "alpha clip", 1);
+        let snap1 = lib.snapshot();
+        let snap2 = lib.snapshot();
+        assert!(Arc::ptr_eq(&snap1, &snap2));
+
+        assert!(lib
+            .touch_duplicate(crate::store::fnv1a(b"alpha clip"), None)
+            .unwrap());
+        let snap3 = lib.snapshot();
+        assert!(!Arc::ptr_eq(&snap1, &snap3));
+
+        assert!(lib.touch_duplicate(0, Some("alpha clip")).unwrap());
+        let snap4 = lib.snapshot();
+        assert!(!Arc::ptr_eq(&snap3, &snap4));
+
+        lib.toggle_pin(a).unwrap();
+        let snap5 = lib.snapshot();
+        assert!(!Arc::ptr_eq(&snap4, &snap5));
+
+        lib.update_text(a, "beta clip".into()).unwrap();
+        let snap6 = lib.snapshot();
+        assert!(!Arc::ptr_eq(&snap5, &snap6));
+        assert!(!lib
+            .touch_duplicate(crate::store::fnv1a(b"alpha clip"), None)
+            .unwrap());
+        assert!(lib
+            .touch_duplicate(crate::store::fnv1a(b"beta clip"), None)
+            .unwrap());
+
+        drop(lib);
         std::fs::remove_dir_all(dir).ok();
     }
 }

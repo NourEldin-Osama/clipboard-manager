@@ -63,10 +63,10 @@ impl App {
     /// main window is hidden). A frame without it closes it.
     pub(super) fn note_window(&mut self, ctx: &egui::Context) {
         if self.note_toast().is_none() {
-            self.note_at = None;
+            self.note.at = None;
             self.messages.note_hovered = false;
             // A new window is made next time.
-            self.note_window_handle = None;
+            self.note.window_handle = None;
             return;
         }
         if !note_made(ctx) {
@@ -75,25 +75,25 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        let size = Vec2::new(WIDTH, self.note_height);
+        let size = Vec2::new(WIDTH, self.note.height);
         // Placed once, where the pointer is, so it doesn't follow the mouse.
-        if self.note_at.is_none() {
-            self.note_at = note_corner(ctx, size);
+        if self.note.at.is_none() {
+            self.note.at = note_corner(ctx, size);
         }
         let mut builder = note_builder().with_inner_size(size).with_visible(true);
-        if let Some(at) = self.note_at {
+        if let Some(at) = self.note.at {
             builder = builder.with_position(at);
         }
         ctx.show_viewport_immediate(note_id(), builder, |ui, _| self.note_ui(ui));
         // winit writes a window's whole extended style again each time one
         // of its own flags changes, which drops the note's: it is checked in
         // every frame.
-        if self.note_window_handle.is_none() {
-            self.note_window_handle = find_own_window(&t!("note-title"));
+        if self.note.window_handle.is_none() {
+            self.note.window_handle = find_own_window(&t!("note-title"));
         }
-        if let Some(handle) = self.note_window_handle {
+        if let Some(handle) = self.note.window_handle {
             if !keep_quiet(handle) {
-                self.note_window_handle = None;
+                self.note.window_handle = None;
             }
         }
     }
@@ -122,9 +122,9 @@ impl App {
         let laid = lay_out(ui, toast, card.width(), false, Some(&icon));
         // Its window takes the height the message needs, from the next
         // frame, placed again so its bottom stays above the taskbar.
-        if (laid.height - self.note_height).abs() > 0.5 {
-            self.note_height = laid.height;
-            self.note_at = None;
+        if (laid.height - self.note.height).abs() > 0.5 {
+            self.note.height = laid.height;
+            self.note.at = None;
             ctx.request_repaint();
         }
         let body = ui.interact(card, egui::Id::unique("note-body"), Sense::click());
@@ -152,7 +152,8 @@ impl App {
 
     /// The app icon as a texture, made once.
     pub(super) fn app_icon(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
-        self.app_icon
+        self.note
+            .app_icon
             .get_or_insert_with(|| {
                 let (rgba, size) = crate::icon_rgba();
                 let size = size as usize;

@@ -403,6 +403,105 @@ pub(super) fn row_title(it: &Item) -> String {
     }
 }
 
+/// Attaches the shared ListBoxOption accessibility info for a list row or grid card.
+pub(super) fn set_item_widget_info(
+    resp: &egui::Response,
+    it: &Item,
+    program: Option<&Program>,
+    by_meaning: bool,
+    lit: bool,
+) {
+    resp.widget_info(|| {
+        let mut name = item_name(it, program);
+        if by_meaning {
+            name = format!("{name}, {}", t!("item-by-meaning"));
+        }
+        egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, lit, name)
+    });
+}
+
+/// Adds the hover tooltip region over a row/card's "By meaning" chip.
+pub(super) fn paint_meaning_chip_tip(ui: &mut Ui, id: u64, chip: Option<Rect>) {
+    if let Some(chip) = chip {
+        let tip_id = egui::Id::unique(("meaning-chip", id));
+        tip(
+            ui.interact(chip, tip_id, Sense::hover()),
+            &t!("item-by-meaning-tip"),
+        );
+    }
+}
+
+/// Processes click, Ctrl/Shift selection, double-click copy, and context-menu triggers
+/// shared by list rows and grid cards. Returns `true` when a popup row was clicked.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle_item_clicks(
+    ui: &Ui,
+    resp: &egui::Response,
+    rect: Rect,
+    id: u64,
+    chosen: bool,
+    in_popup: bool,
+    skip_click: bool,
+    menu_key: bool,
+    menu_anchor_offset: Vec2,
+    actions: &mut Vec<Command>,
+    open_menu: &mut Option<(u64, Pos2, bool)>,
+) -> bool {
+    let mut picked = false;
+    if resp.clicked() && !skip_click {
+        let mods = ui.input(|i| i.modifiers);
+        actions.push(match (in_popup, mods.command, mods.shift) {
+            (false, true, _) => Command::ToggleMark(id),
+            (false, _, true) => Command::MarkRange(id),
+            _ => Command::Select(id),
+        });
+        picked = in_popup;
+    }
+    if resp.double_clicked() {
+        actions.push(Command::Copy(id, Paste::Yes));
+    }
+    if resp.secondary_clicked() {
+        let at = resp.interact_pointer_pos().unwrap_or(rect.center());
+        *open_menu = Some((id, at, false));
+    } else if menu_key && chosen {
+        let anchor = rect.min + menu_anchor_offset;
+        let at = flip(rect, Rect::from_min_size(anchor, Vec2::ZERO)).min;
+        *open_menu = Some((id, at, true));
+    }
+    picked
+}
+
+/// Builds the Delete / Pin / Quick-Copy / Open hover button specs for a row or card.
+pub(super) fn hover_item_buttons(
+    it: &Item,
+    keys: &crate::config::Keys,
+    quick_way: &(Icon, String, Paste),
+    can_open: bool,
+) -> Vec<(Icon, String, Command)> {
+    let pin = if it.pinned {
+        (Icon::PinFilled, hint(&t!("item-unpin"), &keys.pin))
+    } else {
+        (Icon::Pin, hint(&t!("item-pin"), &keys.pin))
+    };
+    let mut buttons = vec![
+        (
+            Icon::Delete,
+            hint(&t!("item-delete"), &keys.delete),
+            Command::Delete(it.id),
+        ),
+        (pin.0, pin.1, Command::Pin(it.id)),
+        (
+            quick_way.0,
+            quick_way.1.clone(),
+            Command::Copy(it.id, quick_way.2),
+        ),
+    ];
+    if can_open {
+        buttons.push((Icon::Open, t!("item-open-details"), Command::Open(it.id)));
+    }
+    buttons
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

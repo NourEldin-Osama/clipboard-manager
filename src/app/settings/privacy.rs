@@ -43,10 +43,10 @@ impl App {
         });
         // Change goes to the key's own row in Shortcuts, listening.
         if change {
-            self.settings_page = SettingsPage::Shortcuts;
+            self.settings.page = SettingsPage::Shortcuts;
             self.record_problem = None;
-            self.hotkeys = None;
-            self.hotkeys_paused = true;
+            self.hotkey.hotkeys = None;
+            self.hotkey.paused = true;
             self.recording = Some(ShortcutField::IgnoreNext);
             self.scroll_to_recording = true;
         }
@@ -236,7 +236,7 @@ impl App {
     pub(in crate::app) fn put_rule_back(&mut self, index: usize, rule: crate::rules::Rule) {
         let mut d = self.cfg.clone();
         d.rules.insert(index.min(d.rules.len()), rule.clone());
-        if let Some(draft) = self.draft.as_mut() {
+        if let Some(draft) = self.settings.draft.as_mut() {
             draft.rules.insert(index.min(draft.rules.len()), rule);
         }
         let ctx = self.win.ctx.clone();
@@ -434,25 +434,7 @@ fn rule_rows(ui: &mut Ui, d: &mut Config) -> Option<(usize, crate::rules::Rule)>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::arabic_run;
-
-    /// The reading-start edge of `rect`.
-    fn start_edge(rect: Rect) -> f32 {
-        if i18n::rtl() {
-            rect.right()
-        } else {
-            rect.left()
-        }
-    }
-
-    /// The far edge of `rect`, where its text ends.
-    fn far_edge(rect: Rect) -> f32 {
-        if i18n::rtl() {
-            rect.left()
-        } else {
-            rect.right()
-        }
-    }
+    use crate::test_ui::{arabic_test_pair, far_edge, start_edge, window};
 
     /// How far `x` is from `from` in reading order.
     fn along(from: f32, x: f32) -> f32 {
@@ -503,9 +485,7 @@ mod tests {
             ),
         ];
         let mut inside = Rect::NOTHING;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            // As in the settings' column, where the pages set their gaps.
-            ui.spacing_mut().item_spacing.y = 0.0;
+        let output = crate::test_ui::settings_frame(ctx, egui::RawInput::default(), |ui| {
             let column = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(width, 600.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
                 card(ui, |ui| {
@@ -514,7 +494,6 @@ mod tests {
                 });
             });
         });
-        output.textures_delta.clear();
         let (mut names, mut answers) = (Vec::new(), Vec::new());
         for clipped in &output.shapes {
             if let egui::Shape::Text(text) = &clipped.shape {
@@ -535,20 +514,6 @@ mod tests {
         // The rows' room at their sides.
         let rows_start = start_edge(inside.shrink2(Vec2::new(space::LARGE, 0.0)));
         (rows_start, names, answers)
-    }
-
-    /// A window with the app's fonts and style in the light theme.
-    fn window() -> egui::Context {
-        let ctx = egui::Context::default();
-        crate::app::view::add_fonts(&ctx);
-        crate::app::view::style(&ctx, DarkPanels::Lighter);
-        ctx.set_theme(egui::Theme::Light);
-        // The fonts take effect from the next frame; the font atlas uploads
-        // no renderer takes here are dropped.
-        ctx.run_ui(egui::RawInput::default(), |_| {})
-            .textures_delta
-            .clear();
-        ctx
     }
 
     /// In the widest column each name starts at its row's reading start,
@@ -599,24 +564,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_answers_start_after_the_longest_name() {
-        check_answers_after_the_longest_name();
-    }
-
-    #[test]
-    fn the_answers_start_after_the_longest_name_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_answers_start_after_the_longest_name_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_answers_start_after_the_longest_name_right_to_left"]
-    fn the_answers_start_after_the_longest_name_in_arabic() {
-        if arabic_run() {
-            check_answers_after_the_longest_name();
-        }
-    }
+    arabic_test_pair!(
+        the_answers_start_after_the_longest_name,
+        the_answers_start_after_the_longest_name_right_to_left,
+        the_answers_start_after_the_longest_name_in_arabic,
+        check_answers_after_the_longest_name
+    );
 }

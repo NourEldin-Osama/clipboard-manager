@@ -58,8 +58,10 @@ impl App {
         let found = if steps[OPTIONAL_STEP].0 {
             None
         } else {
-            self.local_servers.look(ui.ctx(), &self.cfg.programs_off);
-            self.local_servers.found.iter().find_map(|server| {
+            self.settings
+                .local_servers
+                .look(ui.ctx(), &self.cfg.programs_off);
+            self.settings.local_servers.found.iter().find_map(|server| {
                 let model = server
                     .models
                     .iter()

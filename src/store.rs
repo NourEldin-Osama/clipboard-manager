@@ -1005,7 +1005,7 @@ mod tests {
         let store = Store::open(&path, &dir).unwrap();
         assert!(store.embeddings("m").unwrap().is_empty(), "no table yet");
         let dense = Embedding::Dense(vec![0.6, 0.8]);
-        let multi = Embedding::Multi(vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+        let multi = Embedding::from_rows(vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
         store
             .put_embeddings("m", &[(1, &dense), (2, &multi)])
             .unwrap();
@@ -1085,7 +1085,7 @@ mod tests {
         let store = plain_store(&dir.join("t.redb"), &dir);
         assert!(store.embeddings("m").unwrap().is_empty(), "no table yet");
         store.put(&item(1, "one")).unwrap();
-        let multi = Embedding::Multi(vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+        let multi = Embedding::from_rows(vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
         store.put_embedding("m", 1, &multi).unwrap();
         assert_eq!(
             stored_row(&store, EMBEDDINGS, "m", 1),
@@ -1153,7 +1153,7 @@ mod tests {
             .put_embedding("m", 1, &Embedding::Dense(vec![1.0, 0.0]))
             .unwrap();
         store
-            .put_embedding("m", 2, &Embedding::Multi(vec![vec![0.0, 1.0]; 3]))
+            .put_embedding("m", 2, &Embedding::from_rows(vec![vec![0.0, 1.0]; 3]))
             .unwrap();
         store
             .put_embedding("other", 2, &Embedding::Dense(vec![0.5]))

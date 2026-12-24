@@ -255,8 +255,8 @@ impl App {
     /// Shows removable rounded pills for inline filters parsed out of the
     /// query box (`is:*`, `@app`, `#tag`), in both the main window and popup.
     pub(super) fn active_inline_filter_pills(&mut self, ui: &mut Ui) {
-        let parsed = crate::search::parse_query(&self.list.query);
-        if parsed.tokens.is_empty() {
+        let tokens = self.list.parsed_query().tokens.clone();
+        if tokens.is_empty() {
             return;
         }
         ui.add_space(space::TINY);
@@ -272,7 +272,7 @@ impl App {
             } else {
                 (start, end)
             };
-            for (idx, (kind, raw)) in parsed.tokens.iter().enumerate() {
+            for (idx, (kind, raw)) in tokens.iter().enumerate() {
                 let icon = match kind {
                     crate::search::InlineFilter::Kind(f) => filter_icon(*f),
                     crate::search::InlineFilter::Tag(_) => Icon::Tag,
@@ -1133,23 +1133,12 @@ mod tests {
         .clear();
     }
 
-    #[test]
-    fn the_search_buttons_fit() {
-        check_search_buttons_fit();
-    }
-
-    #[test]
-    fn the_search_buttons_fit_in_arabic_too() {
-        crate::i18n::passes_in_arabic(module_path!(), "the_search_buttons_fit_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_search_buttons_fit_in_arabic_too"]
-    fn the_search_buttons_fit_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_search_buttons_fit();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_search_buttons_fit,
+        the_search_buttons_fit_in_arabic_too,
+        the_search_buttons_fit_in_arabic,
+        check_search_buttons_fit
+    );
 
     /// One frame of a top panel holding filter chips `width` wide, or a
     /// block `stale` tall in its place: where the panel ends and the chips
@@ -1210,23 +1199,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_filter_chips_stay_at_the_top_of_a_tall_remembered_panel() {
-        check_chips_stay_at_the_top();
-    }
-
-    #[test]
-    fn the_filter_chips_stay_at_the_top_right_to_left() {
-        crate::i18n::passes_in_arabic(module_path!(), "the_filter_chips_stay_at_the_top_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_filter_chips_stay_at_the_top_right_to_left"]
-    fn the_filter_chips_stay_at_the_top_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_chips_stay_at_the_top();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_filter_chips_stay_at_the_top_of_a_tall_remembered_panel,
+        the_filter_chips_stay_at_the_top_right_to_left,
+        the_filter_chips_stay_at_the_top_in_arabic,
+        check_chips_stay_at_the_top
+    );
 
     /// The line before the tags stays on the row of the first tag, after
     /// filters of any width; where both don't fit, the first tag starts the
@@ -1285,26 +1263,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_tags_line_stays_with_the_first_tag() {
-        check_tags_divider();
-    }
-
-    #[test]
-    fn the_tags_line_stays_with_the_first_tag_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_tags_line_stays_with_the_first_tag_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_tags_line_stays_with_the_first_tag_right_to_left"]
-    fn the_tags_line_stays_with_the_first_tag_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_tags_divider();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_tags_line_stays_with_the_first_tag,
+        the_tags_line_stays_with_the_first_tag_right_to_left,
+        the_tags_line_stays_with_the_first_tag_in_arabic,
+        check_tags_divider
+    );
 
     #[test]
     fn the_programs_menu_puts_the_most_copies_first_and_finds_by_either_name() {
@@ -1510,21 +1474,10 @@ mod tests {
         assert_eq!(mirrored, [false, false, rtl], "{icons:?}");
     }
 
-    #[test]
-    fn the_pane_icon_is_drawn_as_it_is() {
-        check_pane_icon();
-    }
-
-    #[test]
-    fn the_pane_icon_is_mirrored_right_to_left() {
-        crate::i18n::passes_in_arabic(module_path!(), "the_pane_icon_is_mirrored_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_pane_icon_is_mirrored_right_to_left"]
-    fn the_pane_icon_is_mirrored_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_pane_icon();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_pane_icon_is_drawn_as_it_is,
+        the_pane_icon_is_mirrored_right_to_left,
+        the_pane_icon_is_mirrored_in_arabic,
+        check_pane_icon
+    );
 }

@@ -534,66 +534,24 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_sheets_words_stand_on_the_line_of_their_keys() {
-        check_rows_line_up();
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_sheets_words_stand_on_the_line_of_their_keys,
+        the_sheets_words_stand_on_the_line_of_their_keys_right_to_left,
+        the_sheets_words_stand_on_the_line_of_their_keys_in_arabic,
+        check_rows_line_up
+    );
 
-    #[test]
-    fn the_sheets_words_stand_on_the_line_of_their_keys_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_sheets_words_stand_on_the_line_of_their_keys_in_arabic",
-        );
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_sheets_rows_keep_clear_of_the_scroll_handle,
+        the_sheets_rows_keep_clear_of_the_scroll_handle_right_to_left,
+        the_sheets_rows_keep_clear_of_the_scroll_handle_in_arabic,
+        check_sheet_clear_of_the_handle
+    );
 
-    #[test]
-    #[ignore = "run in a process of its own by the_sheets_words_stand_on_the_line_of_their_keys_right_to_left"]
-    fn the_sheets_words_stand_on_the_line_of_their_keys_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_rows_line_up();
-        }
-    }
-
-    #[test]
-    fn the_sheets_rows_keep_clear_of_the_scroll_handle() {
-        check_sheet_clear_of_the_handle();
-    }
-
-    #[test]
-    fn the_sheets_rows_keep_clear_of_the_scroll_handle_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_sheets_rows_keep_clear_of_the_scroll_handle_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_sheets_rows_keep_clear_of_the_scroll_handle_right_to_left"]
-    fn the_sheets_rows_keep_clear_of_the_scroll_handle_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_sheet_clear_of_the_handle();
-        }
-    }
-
-    #[test]
-    fn the_quick_paste_keys_read_in_order_everywhere() {
-        check_quick_paste_everywhere();
-    }
-
-    #[test]
-    fn the_quick_paste_keys_read_in_order_everywhere_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_quick_paste_keys_read_in_order_everywhere_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_quick_paste_keys_read_in_order_everywhere_right_to_left"]
-    fn the_quick_paste_keys_read_in_order_everywhere_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_quick_paste_everywhere();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_quick_paste_keys_read_in_order_everywhere,
+        the_quick_paste_keys_read_in_order_everywhere_right_to_left,
+        the_quick_paste_keys_read_in_order_everywhere_in_arabic,
+        check_quick_paste_everywhere
+    );
 }

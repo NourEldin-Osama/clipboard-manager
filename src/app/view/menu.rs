@@ -669,24 +669,10 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn the_grayed_paste_says_why_and_does_nothing() {
-        check_the_grayed_paste();
-    }
-
-    #[test]
-    fn the_grayed_paste_says_why_and_does_nothing_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_grayed_paste_says_why_and_does_nothing_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_grayed_paste_says_why_and_does_nothing_right_to_left"]
-    fn the_grayed_paste_says_why_and_does_nothing_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_the_grayed_paste();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_grayed_paste_says_why_and_does_nothing,
+        the_grayed_paste_says_why_and_does_nothing_right_to_left,
+        the_grayed_paste_says_why_and_does_nothing_in_arabic,
+        check_the_grayed_paste
+    );
 }

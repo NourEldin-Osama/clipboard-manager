@@ -278,10 +278,104 @@ impl Retry {
     }
 }
 
+struct PopupState {
+    /// Scroll offset and visible height of the list in the popup.
+    list_view: (f32, f32),
+    /// Where the popup last opened, in points.
+    at: Option<egui::Pos2>,
+    /// The popup was made hidden in the last frame; it shows in this one.
+    hidden_last_frame: bool,
+    /// The popup's bar is being dragged: the next frame starts moving it.
+    moving: bool,
+    /// Once created, the popup viewport stays warm and hidden between opens.
+    warm: bool,
+    /// Whether the popup was open on the previous frame (for sending Visible(false) once).
+    was_open: bool,
+    /// The popup's OS window handle on Windows, once DWM round corners are applied.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    window_handle: Option<isize>,
+}
+
+struct NoteState {
+    /// The note's height for its message, learned as it draws.
+    height: f32,
+    /// Where the note's window is, from when it appeared.
+    at: Option<egui::Pos2>,
+    /// The note's window, as Windows' handle for it, once found: its
+    /// style is kept in every frame.
+    window_handle: Option<isize>,
+    /// The app icon, for the note.
+    app_icon: Option<egui::TextureHandle>,
+}
+
+struct GridState {
+    /// Cards per row in the grid, from the last frame, for ↑ ↓ navigation.
+    cols: usize,
+    /// With cards as tall as their content, or with weaker matches on rows
+    /// of their own, where each card was drawn last, from the grid's top
+    /// left, for the arrow keys. Empty otherwise.
+    places: Vec<(u64, egui::Rect)>,
+    /// The heights of cards as tall as their content, measured once for
+    /// each layout of the grid.
+    heights: view::CardHeights,
+    layout_cache: view::GridLayoutCache,
+}
+
+struct MediaCache {
+    thumbs: HashMap<u64, Option<TextureHandle>>,
+    /// The frame each image item was last drawn in, for dropping thumbnails.
+    thumb_seen: HashMap<u64, u64>,
+    preview: Option<(u64, Option<TextureHandle>)>,
+    /// The picture shown full screen, while it is.
+    viewer: Option<view::Viewer>,
+    loader: ImageLoader,
+    /// Which paths of the item in the details pane are folders, by item.
+    folders_of: Option<(u64, Vec<bool>)>,
+}
+
+struct HotkeyState {
+    hotkeys: Option<Hotkeys>,
+    ids: Arc<HotkeyIds>,
+    /// Global shortcuts are off while one is being recorded in Settings.
+    paused: bool,
+    error: Option<String>,
+    /// Global shortcuts Windows refused because another app, or Windows
+    /// itself, already uses them.
+    conflicts: Vec<String>,
+    /// Where Win+V for the popup stands (D109).
+    win_v: WinV,
+    /// The helper restarting Explorer for Win+V is running.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    explorer_restarting: bool,
+}
+
+struct SettingsUi {
+    page: SettingsPage,
+    draft: Option<Config>,
+    /// A text field in Settings had the keyboard when the keys were last
+    /// looked at (see `keyboard`).
+    typing: bool,
+    /// The server being added or edited in Settings.
+    server_editor: Option<ServerEditor>,
+    /// Servers' editors left with changes not saved, by server id (D61):
+    /// kept until Save, Discard or quitting the app.
+    server_drafts: HashMap<u32, ServerEditor>,
+    /// A choice that would send to a server outside this PC, waiting for
+    /// the user's yes.
+    pending_send: Option<PendingSend>,
+    /// The test of the model the last Use on a found server put in use.
+    use_test: Option<settings::UseTest>,
+    /// What the search model's server offers, for the default model's name.
+    model_list: ModelList,
+    /// Model servers found on this PC (D66).
+    local_servers: LocalServers,
+    /// What the saved servers list, for the model menus (D67).
+    server_lists: ServerLists,
+}
+
 pub struct App {
     paths: Paths,
     cfg: Config,
-    draft: Option<Config>,
     worker: Worker,
     events: Receiver<Event>,
     captures: Receiver<Capture>,
@@ -304,15 +398,7 @@ pub struct App {
     messages: Messages,
     /// The message whose Show is held down: its copy's whole text shows.
     toast_showing: Option<u64>,
-    /// The note's height for its message, learned as it draws.
-    note_height: f32,
-    /// Where the note's window is, from when it appeared.
-    note_at: Option<egui::Pos2>,
-    /// The note's window, as Windows' handle for it, once found: its
-    /// style is kept in every frame.
-    note_window_handle: Option<isize>,
-    /// The app icon, for the note.
-    app_icon: Option<egui::TextureHandle>,
+    note: NoteState,
     /// Alt+C was pressed and its copy hasn't come yet.
     skip_next_armed: bool,
     /// Until when rows and cards glide to their new places: after a delete
@@ -360,11 +446,7 @@ pub struct App {
     focus_search: Arc<AtomicBool>,
     focused: Arc<AtomicBool>,
 
-    thumbs: HashMap<u64, Option<TextureHandle>>,
-    /// The frame each image item was last drawn in, for dropping thumbnails.
-    thumb_seen: HashMap<u64, u64>,
-    /// Which paths of the item in the details pane are folders, by item.
-    folders_of: Option<(u64, Vec<bool>)>,
+    media: MediaCache,
     /// Tab moved the focus last, so the focused control is outlined; a
     /// click hides the outline again.
     keyboard_focus: bool,
@@ -374,13 +456,6 @@ pub struct App {
     /// How wide Sort by and the result count were in the last frame, so
     /// the filter chips wrap in the rest of the row.
     filter_end_w: f32,
-    /// A text field in Settings had the keyboard when the keys were last
-    /// looked at (see `keyboard`).
-    settings_typing: bool,
-    preview: Option<(u64, Option<TextureHandle>)>,
-    /// The picture shown full screen, while it is.
-    viewer: Option<view::Viewer>,
-    loader: ImageLoader,
     /// The names and icons of the programs copies came from.
     programs: programs::Programs,
     /// The window pasting goes to and its program, read once per window.
@@ -393,54 +468,12 @@ pub struct App {
     detail: Option<DetailText>,
     research_pending: bool,
     last_search: Instant,
-    hotkeys: Option<Hotkeys>,
-    hotkey_ids: Arc<HotkeyIds>,
-    /// Global shortcuts are off while one is being recorded in Settings.
-    hotkeys_paused: bool,
-    hotkey_error: Option<String>,
-    /// Global shortcuts Windows refused because another app, or Windows
-    /// itself, already uses them.
-    hotkey_conflicts: Vec<String>,
-    /// Where Win+V for the popup stands (D109).
-    win_v: WinV,
-    /// The helper restarting Explorer for Win+V is running.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    explorer_restarting: bool,
-    /// What the search model's server offers, for the default model's name.
-    model_list: ModelList,
-    /// Model servers found on this PC (D66).
-    local_servers: LocalServers,
-    /// What the saved servers list, for the model menus (D67).
-    server_lists: ServerLists,
-    settings_page: SettingsPage,
+    hotkey: HotkeyState,
+    settings: SettingsUi,
     confirm: Option<Confirm>,
-    /// The server being added or edited in Settings.
-    server_editor: Option<ServerEditor>,
-    /// Servers' editors left with changes not saved, by server id (D61):
-    /// kept until Save, Discard or quitting the app.
-    server_drafts: HashMap<u32, ServerEditor>,
-    /// A choice that would send to a server outside this PC, waiting for
-    /// the user's yes.
-    pending_send: Option<PendingSend>,
-    /// The test of the model the last Use on a found server put in use.
-    use_test: Option<settings::UseTest>,
     /// Scroll offset and visible height of the list, from the last frame.
     list_view: (f32, f32),
-    /// The same for the list in the popup.
-    popup_list_view: (f32, f32),
-    /// Where the popup last opened, in points.
-    popup_at: Option<egui::Pos2>,
-    /// The popup was made hidden in the last frame; it shows in this one.
-    popup_hidden_last_frame: bool,
-    /// The popup's bar is being dragged: the next frame starts moving it.
-    popup_moving: bool,
-    /// Once created, the popup viewport stays warm and hidden between opens.
-    popup_warm: bool,
-    /// Whether the popup was open on the previous frame (for sending Visible(false) once).
-    popup_was_open: bool,
-    /// The popup's OS window handle on Windows, once DWM round corners are applied.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    popup_window_handle: Option<isize>,
+    popup: PopupState,
     /// Inline text editor state for a text or link clip: `(item_id, buffer)`.
     editing_clip: Option<(u64, String)>,
     /// Moves focus into the inline clip editor on its first frame.
@@ -452,15 +485,10 @@ pub struct App {
     main_list: Option<ListState>,
     /// Grid and List views show the details pane only after "Open details".
     details_open: bool,
-    /// Cards per row in the grid, from the last frame, for ↑ ↓ navigation.
-    grid_cols: usize,
-    /// With cards as tall as their content, or with weaker matches on rows
-    /// of their own, where each card was drawn last, from the grid's top
-    /// left, for the arrow keys. Empty otherwise.
-    grid_places: Vec<(u64, egui::Rect)>,
-    /// The heights of cards as tall as their content, measured once for
-    /// each layout of the grid.
-    card_heights: view::CardHeights,
+    grid: GridState,
+    /// Generation bumped whenever `results` or item group membership changes.
+    results_gen: u64,
+    list_layout_cache: view::ListLayoutCache,
     /// Touchpad scrolling between frames: when it last came, and a step
     /// that may be a swipe's late coasting.
     touchpad: view::Touchpad,
@@ -605,7 +633,6 @@ impl App {
                 0
             },
             paths,
-            draft: None,
             worker,
             events,
             captures,
@@ -620,10 +647,12 @@ impl App {
             error: None,
             messages: Messages::default(),
             toast_showing: None,
-            note_height: 64.0,
-            note_at: None,
-            note_window_handle: None,
-            app_icon: None,
+            note: NoteState {
+                height: 64.0,
+                at: None,
+                window_handle: None,
+                app_icon: None,
+            },
             skip_next_armed: false,
             glide_until: None,
             undo_history: UndoHistory::default(),
@@ -654,19 +683,20 @@ impl App {
             place_anchor: false,
             focus_search,
             focused: Arc::new(AtomicBool::new(true)),
-            thumbs: HashMap::new(),
-            thumb_seen: HashMap::new(),
-            folders_of: None,
+            media: MediaCache {
+                thumbs: HashMap::new(),
+                thumb_seen: HashMap::new(),
+                preview: None,
+                viewer: None,
+                loader: {
+                    let c = ctx.clone();
+                    ImageLoader::new(image_files, move || c.request_repaint())
+                },
+                folders_of: None,
+            },
             keyboard_focus: false,
-            settings_typing: false,
             top_actions_w: 300.0,
             filter_end_w: 120.0,
-            preview: None,
-            viewer: None,
-            loader: {
-                let c = ctx.clone();
-                ImageLoader::new(image_files, move || c.request_repaint())
-            },
             programs: programs::Programs::new(ctx.clone()),
             paste_program: (paste::NO_WINDOW, None),
             window_state: cc.storage.and_then(|s| s.get_string(WINDOW_KEY)),
@@ -674,38 +704,51 @@ impl App {
             detail: None,
             research_pending: false,
             last_search: Instant::now(),
-            hotkeys: None,
-            hotkey_ids: Arc::default(),
-            hotkeys_paused: false,
-            hotkey_error: None,
-            hotkey_conflicts: Vec::new(),
-            win_v: WinV::Off,
-            explorer_restarting: false,
-            model_list: ModelList::default(),
-            local_servers: LocalServers::default(),
-            server_lists: ServerLists::default(),
-            settings_page: SettingsPage::Search,
+            hotkey: HotkeyState {
+                hotkeys: None,
+                ids: Arc::default(),
+                paused: false,
+                error: None,
+                conflicts: Vec::new(),
+                win_v: WinV::Off,
+                explorer_restarting: false,
+            },
+            settings: SettingsUi {
+                page: SettingsPage::Search,
+                draft: None,
+                typing: false,
+                server_editor: None,
+                server_drafts: HashMap::new(),
+                pending_send: None,
+                use_test: None,
+                model_list: ModelList::default(),
+                local_servers: LocalServers::default(),
+                server_lists: ServerLists::default(),
+            },
             confirm: None,
-            server_editor: None,
-            server_drafts: HashMap::new(),
-            pending_send: None,
-            use_test: None,
             list_view: (0.0, 0.0),
-            popup_list_view: (0.0, 0.0),
-            popup_at: None,
-            popup_hidden_last_frame: false,
-            popup_moving: false,
-            popup_warm: false,
-            popup_was_open: false,
-            popup_window_handle: None,
+            popup: PopupState {
+                list_view: (0.0, 0.0),
+                at: None,
+                hidden_last_frame: false,
+                moving: false,
+                warm: false,
+                was_open: false,
+                window_handle: None,
+            },
             editing_clip: None,
             edit_focus: false,
             details_scroll_key: None,
             main_list: None,
             details_open: false,
-            grid_cols: 1,
-            grid_places: Vec::new(),
-            card_heights: view::CardHeights::default(),
+            grid: GridState {
+                cols: 1,
+                places: Vec::new(),
+                heights: view::CardHeights::default(),
+                layout_cache: view::GridLayoutCache::default(),
+            },
+            results_gen: 0,
+            list_layout_cache: view::ListLayoutCache::default(),
             touchpad: view::Touchpad::default(),
             update: UpdateState::Idle,
             update_rx: None,
@@ -747,7 +790,7 @@ impl App {
         app.register_hotkeys(&ctx);
         // Win+V is on, but Explorer still holds it (another app or a
         // Windows update took the V out of its list): say what helps.
-        if matches!(app.win_v, WinV::Waiting { .. }) {
+        if matches!(app.hotkey.win_v, WinV::Waiting { .. }) {
             app.ask_to_restart_explorer(true, false);
         }
         if app.cfg.tray {
@@ -870,7 +913,7 @@ impl App {
     fn set_recording(&mut self, on: bool) {
         self.cfg.monitor_clipboard = on;
         // Open Settings applies its draft every frame, which would undo this.
-        if let Some(draft) = &mut self.draft {
+        if let Some(draft) = &mut self.settings.draft {
             draft.monitor_clipboard = on;
         }
         self.flags.enabled.store(on, Ordering::SeqCst);
@@ -912,7 +955,12 @@ impl App {
             search.images = false;
         }
         // Open Settings applies its draft every frame, which would undo this.
-        if let Some(search) = self.draft.as_mut().and_then(Config::search_settings_mut) {
+        if let Some(search) = self
+            .settings
+            .draft
+            .as_mut()
+            .and_then(Config::search_settings_mut)
+        {
             search.images = false;
         }
         let ctx = self.win.ctx.clone();
@@ -1556,7 +1604,7 @@ impl App {
             Done::Crashed => self.set_error(log_error!("error-background-crash")),
             #[cfg(windows)]
             Done::ExplorerRestarted(result) => {
-                self.explorer_restarting = false;
+                self.hotkey.explorer_restarting = false;
                 use crate::win_v::RestartRefused;
                 let refused = match result {
                     // Turned on, `win_v_logic` says when Win+V works.
@@ -1581,9 +1629,9 @@ impl App {
     }
 
     fn handle_events(&mut self, ctx: &egui::Context) {
-        self.model_list.poll();
-        self.local_servers.poll();
-        self.server_lists.poll();
+        self.settings.model_list.poll();
+        self.settings.local_servers.poll();
+        self.settings.server_lists.poll();
         loop {
             match self.captures.try_recv() {
                 Ok(c) => self.on_capture(c),
@@ -1638,11 +1686,16 @@ impl App {
                     // Learn the server's default model name for the status bar.
                     if let EmbedBackend::Server(sc) = self.cfg.search_backend() {
                         if sc.model.trim().is_empty()
-                            && self.model_list.pending.is_none()
-                            && self.model_list.url != ModelList::key(&sc.base_url, &sc.api_key)
+                            && self.settings.model_list.pending.is_none()
+                            && self.settings.model_list.url
+                                != ModelList::key(&sc.base_url, &sc.api_key)
                         {
-                            self.model_list
-                                .fetch(&sc.base_url, &sc.api_key, sc.server_kind, ctx);
+                            self.settings.model_list.fetch(
+                                &sc.base_url,
+                                &sc.api_key,
+                                sc.server_kind,
+                                ctx,
+                            );
                         }
                     }
                     self.library.set_embeddings(stored);
@@ -1705,11 +1758,11 @@ impl App {
                 }
             }
         }
-        let loaded: Vec<_> = self.loader.finished().collect();
+        let loaded: Vec<_> = self.media.loader.finished().collect();
         let max_side = ctx.input(|i| i.max_texture_side);
         for l in loaded {
             if l.skipped {
-                self.loader.forget(l.id, l.size);
+                self.media.loader.forget(l.id, l.size);
                 continue;
             }
             // Mipmaps keep thumbnails smooth when shrunk into a list row, and
@@ -1735,20 +1788,20 @@ impl App {
             let tex = image.map(|ci| ctx.load_texture(format!("{name}{}", l.id), ci, opts));
             match l.size {
                 Size::Thumb => {
-                    self.thumbs.insert(l.id, tex);
+                    self.media.thumbs.insert(l.id, tex);
                 }
                 Size::Preview => {
                     // A preview for an item the user already moved past is dropped.
                     if self.list.selected == Some(l.id) {
-                        self.preview = Some((l.id, tex));
+                        self.media.preview = Some((l.id, tex));
                     }
-                    self.loader.forget(l.id, Size::Preview);
+                    self.media.loader.forget(l.id, Size::Preview);
                 }
                 Size::Full => {
-                    if let Some(viewer) = &mut self.viewer {
+                    if let Some(viewer) = &mut self.media.viewer {
                         viewer.picture_came(l.id, tex);
                     }
-                    self.loader.forget(l.id, Size::Full);
+                    self.media.loader.forget(l.id, Size::Full);
                 }
             }
         }
@@ -1816,11 +1869,12 @@ impl App {
             Ok(true) => {
                 self.detail = None;
                 self.code_colors.forget(&[id]);
-                self.card_heights.forget_item(id);
+                self.grid.heights.forget_item(id);
                 if self.ready_key().is_some() {
                     self.worker.send(Job::Embed(id));
                 }
                 self.editing_clip = None;
+                self.results_gen = self.results_gen.wrapping_add(1);
                 self.dirty = true;
                 self.toast(t!("toast-clip-saved"));
             }
@@ -1835,6 +1889,7 @@ impl App {
         if let Err(e) = self.library.toggle_pin(id) {
             self.set_error(log_error!("error-saving-item", error = e.to_string()));
         }
+        self.results_gen = self.results_gen.wrapping_add(1);
         self.dirty = true;
     }
 
@@ -1900,7 +1955,7 @@ impl App {
             return;
         };
         self.glide();
-        self.loader.forget(id, Size::Thumb);
+        self.media.loader.forget(id, Size::Thumb);
         self.drop_stale_tag_filter();
         self.drop_stale_program_filter();
         // Keep the selection on a neighbour: the row that takes its place.
@@ -1988,14 +2043,14 @@ impl App {
     }
 
     fn preview(&mut self, it: &Item) -> Preview {
-        match &self.preview {
+        match &self.media.preview {
             Some((id, Some(t))) if *id == it.id => return Preview::Ready(t.clone()),
             Some((id, None)) if *id == it.id => return Preview::Missing,
             _ => {}
         }
         match &it.image {
             Some(p) => {
-                self.loader.request(it.id, p, Size::Preview);
+                self.media.loader.request(it.id, p, Size::Preview);
                 Preview::Loading
             }
             None => Preview::Missing,
@@ -2141,6 +2196,10 @@ mod window;
 use background::{Background, CopyError, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
 use hotkeys::*;
+#[cfg(test)]
+pub(crate) fn test_register_icons(ctx: &egui::Context) {
+    icons::register(ctx);
+}
 use results::*;
 use server_lists::*;
 use settings::{PendingSend, ServerEditor, SettingsPage};
@@ -2148,6 +2207,8 @@ use toasts::*;
 use undo::UndoHistory;
 use updating::*;
 use view::{add_fonts, apply_theme, looks_like_code, set_accent, style};
+#[cfg(test)]
+pub(crate) use view::{add_fonts as test_add_fonts, style as test_style};
 use window::*;
 pub(crate) use window::{SMALLEST_WINDOW, WINDOW_SIZE};
 

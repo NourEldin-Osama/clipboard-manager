@@ -48,6 +48,9 @@ impl WeakerLink {
 pub(super) struct ListState {
     /// The search text, as typed.
     pub(super) query: String,
+    cached_raw: String,
+    cached_parsed: search::ParsedQuery,
+    cached_words: Vec<String>,
     /// The vector the search model gave for a search text, with that text.
     pub(super) query_vec: Option<(String, Arc<Embedding>)>,
     pub(super) filter: Filter,
@@ -76,6 +79,9 @@ impl ListState {
     pub(super) fn fresh() -> Self {
         Self {
             query: String::new(),
+            cached_raw: String::new(),
+            cached_parsed: search::ParsedQuery::default(),
+            cached_words: Vec::new(),
             query_vec: None,
             filter: Filter::All,
             tag_filter: None,
@@ -88,12 +94,34 @@ impl ListState {
         }
     }
 
+    /// Re-parses inline filters and normalized words only when `query` changed.
+    pub(super) fn sync_query(&mut self) {
+        if self.cached_raw != self.query {
+            self.cached_raw.clone_from(&self.query);
+            self.cached_parsed = search::parse_query(&self.query);
+            self.cached_words = search::normalize(&self.cached_parsed.text)
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+        }
+    }
+
+    pub(super) fn parsed_query(&mut self) -> &search::ParsedQuery {
+        self.sync_query();
+        &self.cached_parsed
+    }
+
+    pub(super) fn search_terms(&mut self) -> &[String] {
+        self.sync_query();
+        &self.cached_words
+    }
+
     /// The vector for the search text, once the one that came is for the
     /// text as it is now.
-    fn vector(&self) -> Option<Arc<Embedding>> {
+    fn vector(&mut self) -> Option<Arc<Embedding>> {
+        self.sync_query();
         let (text, vector) = self.query_vec.as_ref()?;
-        let parsed = search::parse_query(&self.query);
-        (text.trim() == parsed.text.trim()).then(|| vector.clone())
+        (text.trim() == self.cached_parsed.text.trim()).then(|| vector.clone())
     }
 
     /// New `results` show: the selection stays on an item still listed.
@@ -119,11 +147,12 @@ impl ListState {
 
 impl App {
     pub(super) fn refresh_results(&mut self) {
+        self.list.sync_query();
         // Ask the model for a query vector once typing pauses.
         if let Some(t) = self.query_changed {
             if t.elapsed() >= QUERY_DEBOUNCE {
                 self.query_changed = None;
-                let text = search::parse_query(&self.list.query).text;
+                let text = self.list.cached_parsed.text.clone();
                 if self.ready_key().is_some()
                     && self.cfg.search_mode != SearchMode::Keyword
                     && !text.is_empty()
@@ -140,7 +169,7 @@ impl App {
         if self.dirty {
             self.dirty = false;
             self.last_search = Instant::now();
-            let has_text = !search::parse_query(&self.list.query).text.is_empty();
+            let has_text = !self.list.cached_parsed.text.is_empty();
             let query = search::Query {
                 text: self.list.query.clone(),
                 vector: self.list.vector(),
@@ -189,6 +218,7 @@ impl App {
         // Weaker matches wait under their link, unless it was opened for
         // this search text.
         (self.results, self.weaker) = self.list.weaker_link.fold(self.list.query.trim(), hits);
+        self.results_gen = self.results_gen.wrapping_add(1);
         if self.list.follow_results(&self.results) {
             self.scroll_to_selected = true;
         }
@@ -215,9 +245,10 @@ impl App {
             self.results.append(&mut self.weaker);
         }
         for id in ids {
-            self.thumbs.remove(id);
-            self.thumb_seen.remove(id);
+            self.media.thumbs.remove(id);
+            self.media.thumb_seen.remove(id);
         }
+        self.results_gen = self.results_gen.wrapping_add(1);
         self.dirty = true;
     }
 
@@ -225,7 +256,11 @@ impl App {
     /// The popup has no Sort by: it lists the newest copies first, and a
     /// search's best matches first.
     pub(super) fn sort(&self) -> SortOrder {
-        let searching = !search::parse_query(&self.list.query).text.is_empty();
+        let searching = !if self.list.cached_raw == self.list.query {
+            self.list.cached_parsed.text.is_empty()
+        } else {
+            search::parse_query(&self.list.query).text.is_empty()
+        };
         if self.main_list.is_some() {
             return if searching {
                 SortOrder::BestMatch
@@ -244,7 +279,7 @@ impl App {
     }
 
     pub(super) fn set_sort(&mut self, s: SortOrder) {
-        if search::parse_query(&self.list.query).text.is_empty() {
+        if self.list.parsed_query().text.is_empty() {
             self.cfg.sort = s;
         } else {
             self.cfg.search_sort = s;

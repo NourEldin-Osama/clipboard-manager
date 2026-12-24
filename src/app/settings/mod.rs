@@ -96,12 +96,12 @@ impl SettingsPage {
 impl App {
     pub(super) fn open_settings(&mut self, page: SettingsPage) {
         self.stash_server_editor();
-        self.server_lists = Default::default();
-        self.draft = Some(self.cfg.clone());
-        self.settings_page = page;
+        self.settings.server_lists = Default::default();
+        self.settings.draft = Some(self.cfg.clone());
+        self.settings.page = page;
         self.recording = None;
         self.confirm = None;
-        self.pending_send = None;
+        self.settings.pending_send = None;
     }
 
     /// Leaving settings applies everything. A server being edited and not
@@ -109,12 +109,12 @@ impl App {
     /// hasn't agreed to gets nothing.
     pub(super) fn close_settings(&mut self, ctx: &egui::Context) {
         self.stash_server_editor();
-        self.pending_send = None;
-        if let Some(d) = self.draft.take() {
+        self.settings.pending_send = None;
+        if let Some(d) = self.settings.draft.take() {
             self.apply_settings(d, ctx, true);
         }
         self.recording = None;
-        if self.hotkeys_paused {
+        if self.hotkey.paused {
             ctx.request_repaint();
         }
         self.confirm = None;
@@ -207,7 +207,7 @@ impl App {
 
     pub(super) fn settings_ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let Some(mut d) = self.draft.take() else {
+        let Some(mut d) = self.settings.draft.take() else {
             return;
         };
         let before = d.clone();
@@ -215,7 +215,7 @@ impl App {
         let mut apply_keys = false;
 
         // A server's settings wait for its Save.
-        if top_bar(ui, self.server_editor.is_none()) {
+        if top_bar(ui, self.settings.server_editor.is_none()) {
             close = true;
         }
 
@@ -223,7 +223,7 @@ impl App {
         page_list_panel(panel).show(ui, |ui| {
             for page in SettingsPage::ALL {
                 let (icon, name) = page.label();
-                let sel = self.settings_page == page;
+                let sel = self.settings.page == page;
                 let (rect, r) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, sel, &name));
@@ -277,7 +277,7 @@ impl App {
                     color,
                 );
                 if r.clicked() {
-                    self.settings_page = page;
+                    self.settings.page = page;
                     self.confirm = None;
                     self.recording = None;
                     self.stash_server_editor();
@@ -285,7 +285,7 @@ impl App {
             }
         });
 
-        page_column(ui, self.settings_page, |ui| match self.settings_page {
+        page_column(ui, self.settings.page, |ui| match self.settings.page {
             SettingsPage::General => self.general_page(ui, &mut d),
             SettingsPage::Appearance => appearance_page(ui, &mut d),
             SettingsPage::Clipboard => self.clipboard_page(ui, &mut d),
@@ -301,7 +301,7 @@ impl App {
         if close {
             // Back from a server's editor goes to the page, not out of Settings.
             if !self.stash_server_editor() {
-                self.draft = Some(d);
+                self.settings.draft = Some(d);
                 self.close_settings(&ctx);
                 return;
             }
@@ -326,10 +326,10 @@ impl App {
             self.apply_settings(c, &ctx, false);
         }
         // App::logic turns the global shortcuts back on in the next frame.
-        if self.hotkeys_paused && self.recording.is_none() {
+        if self.hotkey.paused && self.recording.is_none() {
             ctx.request_repaint();
         }
-        self.draft = Some(d);
+        self.settings.draft = Some(d);
     }
 }
 
@@ -488,25 +488,23 @@ fn page_column(ui: &mut Ui, page: SettingsPage, add: impl FnOnce(&mut Ui)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::arabic_run;
+    use crate::test_ui::{arabic_test_pair, frame, window};
 
     /// Where the page list's rows and the page's column are in a window
     /// `width` wide.
     fn rows_and_column(width: f32) -> (Rect, Rect) {
-        let ctx = egui::Context::default();
+        let ctx = window();
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 700.0))),
             ..Default::default()
         };
         let (mut rows, mut column) = (Rect::NOTHING, Rect::NOTHING);
-        let mut output = ctx.run_ui(input, |ui| {
+        frame(&ctx, input, |ui| {
             let fill = ui.visuals().panel_fill;
             // The rows take the page list's whole width.
             page_list_panel(fill).show(ui, |ui| rows = ui.max_rect());
             page_column(ui, SettingsPage::General, |ui| column = ui.max_rect());
         });
-        // The font atlas upload no renderer takes here.
-        output.textures_delta.clear();
         (rows, column)
     }
 
@@ -538,11 +536,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_column_starts_beside_the_page_list() {
-        check_column_beside_page_list();
-    }
-
     /// Where the text `text` is in `shapes`.
     fn text_rect(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<Rect> {
         shapes.iter().find_map(|clipped| match &clipped.shape {
@@ -557,20 +550,17 @@ mod tests {
     /// wide with the app's fonts and look: what they paint, where the page
     /// list's rows are and where the column is.
     fn settings_frame(width: f32) -> (Vec<egui::epaint::ClippedShape>, Rect, Rect) {
-        let ctx = egui::Context::default();
-        super::super::view::add_fonts(&ctx);
-        super::super::view::style(&ctx, DarkPanels::Lighter);
+        let ctx = window();
         let (mut rows, mut column) = (Rect::NOTHING, Rect::NOTHING);
         let mut shapes = Vec::new();
         let mut d = Config::default();
-        // The fonts apply from the next frame, and the top bar follows the
-        // column from the frame after it is first drawn.
-        for _ in 0..3 {
+        // The top bar follows the column from the frame after it is first drawn.
+        for _ in 0..2 {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 800.0))),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| {
+            let output = frame(&ctx, input, |ui| {
                 top_bar(ui, true);
                 let fill = ui.visuals().panel_fill;
                 page_list_panel(fill).show(ui, |ui| rows = ui.max_rect());
@@ -579,7 +569,6 @@ mod tests {
                     general::general_settings(ui, &mut d);
                 });
             });
-            output.textures_delta.clear();
             shapes = output.shapes;
         }
         (shapes, rows, column)
@@ -609,19 +598,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_column_starts_beside_the_page_list_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_column_starts_beside_the_page_list_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_column_starts_beside_the_page_list_right_to_left"]
-    fn the_column_starts_beside_the_page_list_in_arabic() {
-        if arabic_run() {
-            check_column_beside_page_list();
-        }
-    }
+    arabic_test_pair!(
+        the_column_starts_beside_the_page_list,
+        the_column_starts_beside_the_page_list_right_to_left,
+        the_column_starts_beside_the_page_list_in_arabic,
+        check_column_beside_page_list
+    );
 }

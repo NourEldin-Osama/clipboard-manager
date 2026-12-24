@@ -202,6 +202,7 @@ pub(super) fn rtl_pieces(line: &str, run: Range<usize>) -> Vec<(Range<usize>, St
 }
 
 /// Greedy word wrap of one paragraph into lines that fit `width`.
+/// Fast-paths single-line paragraphs and binary-searches overlong word breaks.
 fn wrap(ui: &Ui, text: &str, font: &FontId, width: f32) -> Vec<String> {
     let measure = |s: &str| {
         ui.fonts_mut(|f| {
@@ -210,33 +211,137 @@ fn wrap(ui: &Ui, text: &str, font: &FontId, width: f32) -> Vec<String> {
                 .x
         })
     };
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_inclusive(' ') {
-        let candidate = format!("{line}{word}");
-        if line.is_empty() || measure(candidate.trim_end()) <= width {
-            line = candidate;
-        } else {
-            lines.push(std::mem::take(&mut line).trim_end().to_string());
-            line = word.to_string();
-        }
-        // A single word wider than the line is broken by characters.
-        while measure(line.trim_end()) > width && line.chars().count() > 1 {
-            let mut cut = line.len();
-            while cut > 0 && measure(&line[..cut]) > width {
-                cut = line[..cut]
-                    .char_indices()
-                    .last()
-                    .map(|(i, _)| i)
-                    .unwrap_or(0);
-            }
-            let cut = cut.max(line.chars().next().map(char::len_utf8).unwrap_or(1));
-            lines.push(line[..cut].to_string());
-            line = line[cut..].to_string();
-        }
+    let trimmed = text.trim_end();
+    if trimmed.is_empty() || measure(trimmed) <= width {
+        return vec![trimmed.to_string()];
     }
-    lines.push(line.trim_end().to_string());
+    let words: Vec<&str> = text.split_inclusive(' ').collect();
+    let mut lines = Vec::new();
+    let mut wi = 0;
+    while wi < words.len() {
+        let mut line = words[wi].to_string();
+        wi += 1;
+        if measure(line.trim_end()) > width {
+            // Single word wider than the line: break by characters with binary search.
+            while measure(line.trim_end()) > width && line.chars().count() > 1 {
+                let mut bounds: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
+                bounds.push(line.len());
+                let (mut lo, mut hi) = (1usize, bounds.len() - 1);
+                let mut best = 1usize;
+                while lo <= hi {
+                    let mid = (lo + hi) / 2;
+                    if measure(&line[..bounds[mid]]) <= width {
+                        best = mid;
+                        lo = mid + 1;
+                    } else if mid == 0 {
+                        break;
+                    } else {
+                        hi = mid - 1;
+                    }
+                }
+                let cut = bounds[best];
+                lines.push(line[..cut].to_string());
+                line = line[cut..].to_string();
+            }
+            if wi < words.len() {
+                // Continue packing subsequent words onto the remainder of the broken word.
+                let mut candidate = line.clone();
+                while wi < words.len() {
+                    let next_len = candidate.len();
+                    candidate.push_str(words[wi]);
+                    if measure(candidate.trim_end()) <= width {
+                        line.push_str(words[wi]);
+                        wi += 1;
+                    } else {
+                        candidate.truncate(next_len);
+                        break;
+                    }
+                }
+            }
+            lines.push(line.trim_end().to_string());
+            continue;
+        }
+        // Binary search the furthest word index that fits on this line.
+        let mut lo = wi;
+        let mut hi = words.len();
+        let mut best = wi;
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let mut probe = line.clone();
+            for w in &words[wi..mid] {
+                probe.push_str(w);
+            }
+            if measure(probe.trim_end()) <= width {
+                best = mid;
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        for w in &words[wi..best] {
+            line.push_str(w);
+        }
+        wi = best;
+        lines.push(line.trim_end().to_string());
+    }
     lines
+}
+
+const MAX_BIDI_CACHE: usize = 512;
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct LinesCacheKey {
+    text_hash: u64,
+    terms_hash: u64,
+    width_q: u32,
+    font_size_q: u32,
+    font_family: u8,
+    color: [u8; 4],
+    highlight: [u8; 4],
+    strong: [u8; 4],
+    max_rows: usize,
+    rtl_override: Option<bool>,
+    ui_rtl: bool,
+    ppp_q: u32,
+}
+
+struct LinesCacheEntry {
+    text: String,
+    terms: Vec<String>,
+    galleys: Vec<(Arc<Galley>, bool)>,
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct BalanceCacheKey {
+    text_hash: u64,
+    width_q: u32,
+    font_size_q: u32,
+    font_family: u8,
+    ppp_q: u32,
+}
+
+thread_local! {
+    static LINES_CACHE: RefCell<HashMap<LinesCacheKey, LinesCacheEntry>> =
+        RefCell::new(HashMap::new());
+    static BALANCE_CACHE: RefCell<HashMap<BalanceCacheKey, (String, f32)>> =
+        RefCell::new(HashMap::new());
+}
+
+fn font_family_tag(font: &FontId) -> u8 {
+    match font.family {
+        egui::FontFamily::Proportional => 0,
+        egui::FontFamily::Monospace => 1,
+        egui::FontFamily::Name(_) => 2,
+    }
+}
+
+fn hash_terms(terms: &[String]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for t in terms {
+        h ^= crate::store::fnv1a(t.as_bytes());
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 /// Laid-out lines of `text`, at most `max_rows` (the last ends in "…" when cut),
@@ -255,6 +360,34 @@ pub(super) fn lines(
     max_rows: usize,
     rtl: Option<bool>,
 ) -> Vec<(Arc<Galley>, bool)> {
+    let strong_color = ui.visuals().strong_text_color();
+    let cacheable = !matches!(font.family, egui::FontFamily::Name(_));
+    let key = cacheable.then(|| LinesCacheKey {
+        text_hash: crate::store::fnv1a(text.as_bytes()),
+        terms_hash: hash_terms(terms),
+        width_q: (width * 2.0).round() as u32,
+        font_size_q: (font.size * 10.0).round() as u32,
+        font_family: font_family_tag(&font),
+        color: color.to_array(),
+        highlight: highlight.to_array(),
+        strong: strong_color.to_array(),
+        max_rows,
+        rtl_override: rtl,
+        ui_rtl: crate::i18n::rtl(),
+        ppp_q: (ui.pixels_per_point() * 100.0).round() as u32,
+    });
+    if let Some(ref k) = key {
+        let hit = LINES_CACHE.with(|cache| {
+            let cache = cache.borrow();
+            cache
+                .get(k)
+                .filter(|e| e.text == text && e.terms.as_slice() == terms)
+                .map(|e| e.galleys.clone())
+        });
+        if let Some(galleys) = hit {
+            return galleys;
+        }
+    }
     let plain = TextFormat {
         font_id: font.clone(),
         color,
@@ -264,7 +397,7 @@ pub(super) fn lines(
     // where the rest of the line is gray.
     let hl = TextFormat {
         background: highlight,
-        color: ui.visuals().strong_text_color(),
+        color: strong_color,
         ..plain.clone()
     };
     let mut out: Vec<(String, bool)> = Vec::new();
@@ -277,7 +410,7 @@ pub(super) fn lines(
     }
     if out.len() > max_rows {
         out.truncate(max_rows.max(1));
-        // Shorten the last line until it fits with an ellipsis.
+        // Shorten the last line until it fits with an ellipsis, using binary search.
         if let Some((last, _)) = out.last_mut() {
             let fits = |s: &str| {
                 ui.fonts_mut(|f| {
@@ -286,13 +419,29 @@ pub(super) fn lines(
                         .x
                 }) <= width
             };
-            while !last.is_empty() && !fits(last) {
-                last.pop();
+            if !fits(last) {
+                let mut bounds: Vec<usize> = last.char_indices().map(|(i, _)| i).collect();
+                bounds.push(last.len());
+                let (mut lo, mut hi) = (0usize, bounds.len() - 1);
+                let mut best = 0usize;
+                while lo <= hi {
+                    let mid = (lo + hi) / 2;
+                    if fits(&last[..bounds[mid]]) {
+                        best = mid;
+                        lo = mid + 1;
+                    } else if mid == 0 {
+                        break;
+                    } else {
+                        hi = mid - 1;
+                    }
+                }
+                last.truncate(bounds[best]);
             }
             last.push('…');
         }
     }
-    out.into_iter()
+    let result: Vec<(Arc<Galley>, bool)> = out
+        .into_iter()
         .map(|(l, rtl)| {
             let marks = crate::search::find_words(&l, terms);
             let mut job = LayoutJob::default();
@@ -303,7 +452,24 @@ pub(super) fn lines(
             };
             (ui.fonts_mut(|f| f.layout_job(job)), rtl)
         })
-        .collect()
+        .collect();
+    if let Some(k) = key {
+        LINES_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= MAX_BIDI_CACHE {
+                cache.clear();
+            }
+            cache.insert(
+                k,
+                LinesCacheEntry {
+                    text: text.to_string(),
+                    terms: terms.to_vec(),
+                    galleys: result.clone(),
+                },
+            );
+        });
+    }
+    result
 }
 
 /// Paints lines from `lines` from the top of `rect`, each against its own edge
@@ -387,6 +553,25 @@ const BALANCE_TRIES: usize = 8;
 /// keeps them narrows to its widest line, where they wrap the same. egui
 /// keeps what it laid out, so frames after the first lay out nothing new.
 fn balanced_width(ui: &Ui, text: &str, font: &FontId, width: f32) -> f32 {
+    let key = (!matches!(font.family, egui::FontFamily::Name(_))).then(|| BalanceCacheKey {
+        text_hash: crate::store::fnv1a(text.as_bytes()),
+        width_q: (width * 2.0).round() as u32,
+        font_size_q: (font.size * 10.0).round() as u32,
+        font_family: font_family_tag(font),
+        ppp_q: (ui.pixels_per_point() * 100.0).round() as u32,
+    });
+    if let Some(ref k) = key {
+        let hit = BALANCE_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .get(k)
+                .filter(|(cached, _)| cached == text)
+                .map(|(_, w)| *w)
+        });
+        if let Some(w) = hit {
+            return w;
+        }
+    }
     let measure = |s: &str| {
         ui.fonts_mut(|f| {
             f.layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE)
@@ -394,36 +579,47 @@ fn balanced_width(ui: &Ui, text: &str, font: &FontId, width: f32) -> f32 {
                 .x
         })
     };
-    if text.split('\n').all(|p| measure(p.trim_end()) <= width) {
-        return width;
-    }
-    // How many lines `text` takes at `w`, and how wide the widest is.
-    let wrapped = |w: f32| {
-        let lines: Vec<String> = text
-            .split('\n')
-            .flat_map(|p| wrap(ui, p, font, w))
-            .collect();
-        let widest = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
-        (lines.len(), widest)
+    let result = if text.split('\n').all(|p| measure(p.trim_end()) <= width) {
+        width
+    } else {
+        // How many lines `text` takes at `w`, and how wide the widest is.
+        let wrapped = |w: f32| {
+            let lines: Vec<String> = text
+                .split('\n')
+                .flat_map(|p| wrap(ui, p, font, w))
+                .collect();
+            let widest = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
+            (lines.len(), widest)
+        };
+        let (count, mut wide) = wrapped(width);
+        // The text shared out over that many lines, less a space at each
+        // break: anything narrower takes more lines.
+        let whole: f32 = text.split('\n').map(|p| measure(p.trim_end())).sum();
+        let mut narrow = whole / count as f32 - font.size;
+        for _ in 0..BALANCE_TRIES {
+            if wide - narrow <= 1.0 {
+                break;
+            }
+            let middle = (narrow + wide) / 2.0;
+            let (lines, widest) = wrapped(middle);
+            if lines <= count {
+                wide = widest;
+            } else {
+                narrow = middle;
+            }
+        }
+        wide
     };
-    let (count, mut wide) = wrapped(width);
-    // The text shared out over that many lines, less a space at each
-    // break: anything narrower takes more lines.
-    let whole: f32 = text.split('\n').map(|p| measure(p.trim_end())).sum();
-    let mut narrow = whole / count as f32 - font.size;
-    for _ in 0..BALANCE_TRIES {
-        if wide - narrow <= 1.0 {
-            break;
-        }
-        let middle = (narrow + wide) / 2.0;
-        let (lines, widest) = wrapped(middle);
-        if lines <= count {
-            wide = widest;
-        } else {
-            narrow = middle;
-        }
+    if let Some(k) = key {
+        BALANCE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 256 {
+                cache.clear();
+            }
+            cache.insert(k, (text.to_string(), result));
+        });
     }
-    wide
+    result
 }
 
 /// An item's own text to read, as a paragraph: lines at most about 70
@@ -628,30 +824,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn addresses_read_left_to_right_in_arabic_sentences() {
-        crate::i18n::passes_in_arabic(module_path!(), "addresses_read_left_to_right_in_arabic");
-    }
+    crate::test_ui::arabic_test_pair!(
+        only_arabic: addresses_read_left_to_right_in_arabic_sentences,
+        addresses_read_left_to_right_in_arabic,
+        check_addresses_read_left_to_right
+    );
 
-    #[test]
-    #[ignore = "run in a process of its own by addresses_read_left_to_right_in_arabic_sentences"]
-    fn addresses_read_left_to_right_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_addresses_read_left_to_right();
-        }
-    }
-
-    /// A window with the app's fonts.
-    fn window() -> egui::Context {
-        let ctx = egui::Context::default();
-        crate::app::view::add_fonts(&ctx);
-        // The fonts apply from the next frame; the font atlas uploads no
-        // renderer takes here are dropped.
-        ctx.run_ui(egui::RawInput::default(), |_| {})
-            .textures_delta
-            .clear();
-        ctx
-    }
+    use crate::test_ui::window;
 
     /// How wide `text` is on one line in `font`.
     fn width_of(ctx: &egui::Context, text: &str, font: &FontId) -> f32 {
@@ -740,23 +919,12 @@ mod tests {
         assert_eq!(even, plain);
     }
 
-    #[test]
-    fn a_wrapped_line_is_balanced() {
-        check_balanced_lines();
-    }
-
-    #[test]
-    fn a_wrapped_line_is_balanced_right_to_left() {
-        crate::i18n::passes_in_arabic(module_path!(), "a_wrapped_line_is_balanced_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by a_wrapped_line_is_balanced_right_to_left"]
-    fn a_wrapped_line_is_balanced_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_balanced_lines();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        a_wrapped_line_is_balanced,
+        a_wrapped_line_is_balanced_right_to_left,
+        a_wrapped_line_is_balanced_in_arabic,
+        check_balanced_lines
+    );
 
     /// The parts of `text` that `lines` highlights for `search`, on one
     /// line wide enough for all of it.
@@ -829,5 +997,38 @@ mod tests {
         });
         // The font atlas upload no renderer takes here.
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn lines_cache_hits_and_invalidates() {
+        let ctx = window();
+        let text = "مرحبا بالعالم من الاختبار";
+        let font = FontId::proportional(size::BODY);
+        let run = |width: f32, terms: &[String]| {
+            let mut ptr = std::ptr::null();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let a = lines(
+                    ui,
+                    text,
+                    terms,
+                    font.clone(),
+                    Color32::WHITE,
+                    Color32::YELLOW,
+                    width,
+                    4,
+                    None,
+                );
+                ptr = Arc::as_ptr(&a[0].0);
+            });
+            out.textures_delta.clear();
+            ptr
+        };
+        let p0 = run(300.0, &[]);
+        let p1 = run(300.0, &[]);
+        assert_eq!(p0, p1, "same key hits cache and reuses Galley Arc");
+        let p2 = run(300.0, &["مرحبا".to_string()]);
+        assert_ne!(p1, p2, "changing terms invalidates cache entry");
+        let p3 = run(80.0, &[]);
+        assert_ne!(p0, p3, "changing width invalidates cache entry");
     }
 }

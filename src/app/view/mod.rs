@@ -21,12 +21,14 @@ mod code;
 mod details;
 mod field;
 mod grid;
+mod grid_card;
 mod items;
 mod key_hints;
 mod keyboard;
 mod keys_sheet;
 mod licenses;
 mod list;
+mod list_row;
 mod menu;
 mod messages;
 mod motion;
@@ -52,10 +54,12 @@ use widgets::*;
 // The ones the rest of the app uses.
 pub(crate) use details::reveal;
 pub(crate) use field::Field;
-pub(crate) use grid::{CardHeights, CARD_CHIP_PADDING, CHIP_SIDE, GRID_GAP};
+pub(crate) use grid::{CardHeights, GridLayoutCache, GRID_GAP};
+pub(crate) use grid_card::{CARD_CHIP_PADDING, CHIP_SIDE};
 pub(crate) use items::looks_like_code;
 pub(crate) use keyboard::Touchpad;
 pub(crate) use keys_sheet::select_rows;
+pub(crate) use list::ListLayoutCache;
 pub(crate) use messages::{Question, UpdateParts};
 pub(crate) use motion::ease_out;
 pub(crate) use theme::{
@@ -67,10 +71,12 @@ pub(crate) use theme::{
     CLOSE_CROSS, GREEN, ICON_GAP, READING_WIDTH, RED,
 };
 pub(crate) use viewer::Viewer;
+#[cfg(test)]
+pub(crate) use widgets::search_words;
 pub(crate) use widgets::{
     chip, cut_line, divider, enter_in, far, far_layout, flip, lbl, matches, menu_search_words,
     nothing_matches, paint_option_back, paint_progress, paint_text, part_corners, pill_job,
-    primary_button, program_row, row, row_layout, row_of, row_wrapped, search_words, section_title,
+    primary_button, program_row, row, row_layout, row_of, row_wrapped, section_title,
     set_choice_name, set_name, slow_spinner, start_anchor, steady_list, tip, title_lbl, txt,
     Reacts, ACTION_HEIGHT, PROGRESS_LINE,
 };
@@ -223,11 +229,15 @@ impl App {
         for command in actions {
             self.run(command);
         }
-        if self.thumbs.len() > MAX_THUMBS {
-            for id in thumbs_to_drop(&self.thumb_seen, self.thumbs.keys().copied(), THUMBS_KEPT) {
-                self.thumbs.remove(&id);
-                self.thumb_seen.remove(&id);
-                self.loader.forget(id, Size::Thumb);
+        if self.media.thumbs.len() > MAX_THUMBS {
+            for id in thumbs_to_drop(
+                &self.media.thumb_seen,
+                self.media.thumbs.keys().copied(),
+                THUMBS_KEPT,
+            ) {
+                self.media.thumbs.remove(&id);
+                self.media.thumb_seen.remove(&id);
+                self.media.loader.forget(id, Size::Thumb);
             }
         }
     }
@@ -249,7 +259,7 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let is_temporary = self.was_minimized || self.viewer.is_some();
+        let is_temporary = self.was_minimized || self.media.viewer.is_some();
         keep_window_state(storage, is_temporary, &mut self.window_state);
     }
 
@@ -264,7 +274,7 @@ impl eframe::App for App {
         // However a shortcut recording ended (new keys, the same keys, Esc, another
         // settings page, or leaving Settings), the global shortcuts come back.
         // New keys are already registered by apply_settings, which clears the flag.
-        if self.hotkeys_paused && self.recording.is_none() {
+        if self.hotkey.paused && self.recording.is_none() {
             self.register_hotkeys(ctx);
         }
         self.win_v_logic(ctx);
@@ -340,12 +350,12 @@ impl eframe::App for App {
         }
         // Settings and what is new need the window: a picture full screen
         // gives it back.
-        if self.draft.is_some() || self.whats_new_open {
+        if self.settings.draft.is_some() || self.whats_new_open {
             self.close_viewer();
         }
-        if self.draft.is_some() {
+        if self.settings.draft.is_some() {
             self.settings_ui(ui);
-        } else if self.viewer.is_some() {
+        } else if self.media.viewer.is_some() {
             self.viewer_ui(ui);
         } else {
             self.top_bar(ui);

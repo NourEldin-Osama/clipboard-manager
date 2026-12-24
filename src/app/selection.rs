@@ -98,7 +98,7 @@ impl App {
         let mut removed = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(r) = self.library.take(id) {
-                self.loader.forget(id, Size::Thumb);
+                self.media.loader.forget(id, Size::Thumb);
                 removed.push(r);
             }
         }
@@ -194,7 +194,8 @@ impl App {
             return self.move_selection(0);
         };
         let next = self
-            .grid_places
+            .grid
+            .places
             .iter()
             .filter(|(_, p)| (p.left() - at.left()).abs() < 1.0)
             .filter(|(_, p)| {
@@ -228,7 +229,8 @@ impl App {
         };
         let target = at.left() + columns as f32 * (at.width() + view::GRID_GAP);
         let next = self
-            .grid_places
+            .grid
+            .places
             .iter()
             .filter(|(_, p)| (p.left() - target).abs() < 1.0)
             .min_by(|(_, a), (_, b)| {
@@ -245,7 +247,8 @@ impl App {
     /// Where the selected card was drawn, with cards stacked in columns.
     fn selected_place(&self) -> Option<egui::Rect> {
         let id = self.list.selected?;
-        self.grid_places
+        self.grid
+            .places
             .iter()
             .find(|(i, _)| *i == id)
             .map(|(_, p)| *p)

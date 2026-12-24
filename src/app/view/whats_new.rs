@@ -180,21 +180,17 @@ mod tests {
     /// The sheet in a window `size` big, with the app's fonts and look,
     /// once it has settled.
     fn shown(size: Vec2) -> egui::ModalResponse<(Rect, bool)> {
-        let ctx = egui::Context::default();
-        add_fonts(&ctx);
-        style(&ctx, crate::config::DarkPanels::Lighter);
+        let ctx = crate::test_ui::window();
         let notes = update::notes(update::VERSION);
         assert!(!notes.is_empty(), "no notes for {}", update::VERSION);
         let mut last = None;
-        // The fonts apply from the next frame, and the sheet takes its place
-        // from its size in the frame before.
-        for _ in 0..4 {
+        // The sheet takes its place from its size in the frame before.
+        for _ in 0..3 {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| last = Some(notes_sheet(ui.ctx(), &notes)));
-            output.textures_delta.clear();
+            crate::test_ui::frame(&ctx, input, |ui| last = Some(notes_sheet(ui.ctx(), &notes)));
         }
         last.expect("a frame ran")
     }

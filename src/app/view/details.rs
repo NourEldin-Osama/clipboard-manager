@@ -673,7 +673,13 @@ impl App {
             self.inline_clip_editor(ui, it.id);
             return;
         }
-        let terms = search_words(&self.list.query);
+        let (parsed_text, terms) = {
+            self.list.sync_query();
+            (
+                self.list.parsed_query().text.clone(),
+                self.list.search_terms().to_vec(),
+            )
+        };
         if !terms.is_empty() {
             let haystack = match it.kind {
                 Kind::Image => it.ocr.as_deref().unwrap_or(""),
@@ -697,15 +703,21 @@ impl App {
             Kind::Files => {
                 // Checked once per item: the pane draws every frame,
                 // and a path on an unreachable drive can take seconds.
-                if self.folders_of.as_ref().is_none_or(|(id, _)| *id != it.id) {
+                if self
+                    .media
+                    .folders_of
+                    .as_ref()
+                    .is_none_or(|(id, _)| *id != it.id)
+                {
                     let folders = it
                         .text
                         .lines()
                         .map(|l| std::path::Path::new(l).is_dir())
                         .collect();
-                    self.folders_of = Some((it.id, folders));
+                    self.media.folders_of = Some((it.id, folders));
                 }
                 let folders = self
+                    .media
                     .folders_of
                     .as_ref()
                     .map(|(_, f)| f.clone())
@@ -874,7 +886,7 @@ impl App {
         if terms.is_empty() {
             self.details_scroll_key = None;
         } else if let Some(hit_rect) = first_hit {
-            let key = (it.id, crate::search::parse_query(&self.list.query).text);
+            let key = (it.id, parsed_text);
             if self.details_scroll_key.as_ref() != Some(&key) {
                 self.details_scroll_key = Some(key);
                 ui.scroll_to_rect(hit_rect, Some(egui::Align::Center));
@@ -1350,24 +1362,12 @@ mod tests {
         assert_eq!(rest.width(), LIST_LEAST_WIDTH, "{pane:?}");
     }
 
-    #[test]
-    fn a_double_click_on_the_edge_gives_the_pane_its_first_width() {
-        check_double_click_on_the_edge();
-    }
-
-    #[test]
-    fn a_double_click_on_the_edge_gives_the_pane_its_first_width_right_to_left() {
-        crate::i18n::passes_in_arabic(module_path!(), "a_double_click_on_the_edge_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by \
-                a_double_click_on_the_edge_gives_the_pane_its_first_width_right_to_left"]
-    fn a_double_click_on_the_edge_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_double_click_on_the_edge();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        a_double_click_on_the_edge_gives_the_pane_its_first_width,
+        a_double_click_on_the_edge_gives_the_pane_its_first_width_right_to_left,
+        a_double_click_on_the_edge_in_arabic,
+        check_double_click_on_the_edge
+    );
 
     /// Drags the edge between the pane and the list towards the list, then
     /// clicks it twice: the pane is as wide as at first again.
@@ -1643,23 +1643,12 @@ mod tests {
         assert!(wrapped_at > 0, "the facts wrap in a narrow pane");
     }
 
-    #[test]
-    fn the_facts_read_in_order() {
-        check_facts_in_reading_order();
-    }
-
-    #[test]
-    fn the_facts_read_in_order_right_to_left() {
-        crate::i18n::passes_in_arabic(module_path!(), "the_facts_read_in_order_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_facts_read_in_order_right_to_left"]
-    fn the_facts_read_in_order_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_facts_in_reading_order();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_facts_read_in_order,
+        the_facts_read_in_order_right_to_left,
+        the_facts_read_in_order_in_arabic,
+        check_facts_in_reading_order
+    );
 
     /// The actions row starts the pane, in its first 20 points: Back at
     /// the reading start when it shows, then the main button on its line.
@@ -1731,24 +1720,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_actions_lead_the_pane_and_stay() {
-        check_the_actions_lead_and_stay();
-    }
-
-    #[test]
-    fn the_actions_lead_the_pane_and_stay_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_actions_lead_the_pane_and_stay_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_actions_lead_the_pane_and_stay_right_to_left"]
-    fn the_actions_lead_the_pane_and_stay_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_the_actions_lead_and_stay();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_actions_lead_the_pane_and_stay,
+        the_actions_lead_the_pane_and_stay_right_to_left,
+        the_actions_lead_the_pane_and_stay_in_arabic,
+        check_the_actions_lead_and_stay
+    );
 }

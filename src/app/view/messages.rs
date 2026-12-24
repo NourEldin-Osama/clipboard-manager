@@ -1067,26 +1067,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_question_keeps_the_program_s_name_in_order() {
-        check_the_question_keeps_the_name_in_order();
-    }
-
-    #[test]
-    fn the_question_keeps_the_program_s_name_in_order_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_question_keeps_the_program_s_name_in_order_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_question_keeps_the_program_s_name_in_order_right_to_left"]
-    fn the_question_keeps_the_program_s_name_in_order_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_the_question_keeps_the_name_in_order();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_question_keeps_the_program_s_name_in_order,
+        the_question_keeps_the_program_s_name_in_order_right_to_left,
+        the_question_keeps_the_program_s_name_in_order_in_arabic,
+        check_the_question_keeps_the_name_in_order
+    );
 
     /// The lines of `toast`'s title and second line, as its card lays them
     /// out with the app's fonts, without the invisible marks.
@@ -1145,26 +1131,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_moved_aside_message_shows_whole() {
-        check_the_moved_aside_message_shows_whole();
-    }
-
-    #[test]
-    fn the_moved_aside_message_shows_whole_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_moved_aside_message_shows_whole_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_moved_aside_message_shows_whole_right_to_left"]
-    fn the_moved_aside_message_shows_whole_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_the_moved_aside_message_shows_whole();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_moved_aside_message_shows_whole,
+        the_moved_aside_message_shows_whole_right_to_left,
+        the_moved_aside_message_shows_whole_in_arabic,
+        check_the_moved_aside_message_shows_whole
+    );
 
     /// The message after an update that never worked was put back shows
     /// all of its text.
@@ -1180,26 +1152,12 @@ mod tests {
         assert!(lines.len() > 1, "{lines:?}");
     }
 
-    #[test]
-    fn the_rolled_back_message_shows_whole() {
-        check_the_rolled_back_message_shows_whole();
-    }
-
-    #[test]
-    fn the_rolled_back_message_shows_whole_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_rolled_back_message_shows_whole_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_rolled_back_message_shows_whole_right_to_left"]
-    fn the_rolled_back_message_shows_whole_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_the_rolled_back_message_shows_whole();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_rolled_back_message_shows_whole,
+        the_rolled_back_message_shows_whole_right_to_left,
+        the_rolled_back_message_shows_whole_in_arabic,
+        check_the_rolled_back_message_shows_whole
+    );
 
     /// Cancel and Esc close only the question, in its own window, and make
     /// no rule: nothing runs.
@@ -1375,23 +1333,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_message_has_a_close_button() {
-        check_every_message_has_a_close_button();
-    }
-
-    #[test]
-    fn every_message_has_a_close_button_right_to_left() {
-        crate::i18n::passes_in_arabic(module_path!(), "every_message_has_a_close_button_in_arabic");
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by every_message_has_a_close_button_right_to_left"]
-    fn every_message_has_a_close_button_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_every_message_has_a_close_button();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        every_message_has_a_close_button,
+        every_message_has_a_close_button_right_to_left,
+        every_message_has_a_close_button_in_arabic,
+        check_every_message_has_a_close_button
+    );
 
     /// Never record, filled, then Cancel at the far end; each answers.
     #[test]

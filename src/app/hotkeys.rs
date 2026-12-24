@@ -85,14 +85,14 @@ fn win_v_error(e: &anyhow::Error) -> String {
 
 impl App {
     pub(super) fn register_hotkeys(&mut self, ctx: &egui::Context) {
-        self.hotkeys = None;
-        self.hotkeys_paused = false;
-        self.hotkey_error = None;
-        self.hotkey_conflicts.clear();
+        self.hotkey.hotkeys = None;
+        self.hotkey.paused = false;
+        self.hotkey.error = None;
+        self.hotkey.conflicts.clear();
         let manager = match GlobalHotKeyManager::new() {
             Ok(m) => m,
             Err(e) => {
-                self.hotkey_error = Some(log_error!(
+                self.hotkey.error = Some(log_error!(
                     "error-hotkeys-unavailable",
                     error = e.to_string()
                 ));
@@ -108,12 +108,12 @@ impl App {
                     Ok(()) => Some(h),
                     // Windows refused it: another app (or Windows) holds these keys.
                     Err(global_hotkey::Error::AlreadyRegistered(_)) => {
-                        self.hotkey_conflicts.push(s.trim().to_string());
-                        self.hotkey_error = Some(log_error!("error-hotkey-taken", keys = s.trim()));
+                        self.hotkey.conflicts.push(s.trim().to_string());
+                        self.hotkey.error = Some(log_error!("error-hotkey-taken", keys = s.trim()));
                         None
                     }
                     Err(e) => {
-                        self.hotkey_error = Some(log_error!(
+                        self.hotkey.error = Some(log_error!(
                             "error-hotkey-invalid",
                             keys = s.trim(),
                             error = e.to_string()
@@ -122,7 +122,7 @@ impl App {
                     }
                 },
                 Err(e) => {
-                    self.hotkey_error = Some(log_error!(
+                    self.hotkey.error = Some(log_error!(
                         "error-hotkey-invalid",
                         keys = s.trim(),
                         error = e.to_string()
@@ -136,7 +136,7 @@ impl App {
         let ignore = parse(&self.cfg.ignore_next_hotkey);
         let win_v = self.register_win_v(&manager, &[popup, window, ignore]);
         let id = |h: Option<HotKey>| h.map_or(NO_HOTKEY, |h| u64::from(h.id()));
-        let ids = &self.hotkey_ids;
+        let ids = &self.hotkey.ids;
         ids.popup.store(id(popup), Ordering::SeqCst);
         ids.window.store(id(window), Ordering::SeqCst);
         ids.ignore.store(id(ignore), Ordering::SeqCst);
@@ -146,7 +146,7 @@ impl App {
             self.flags.clone(),
             self.focused.clone(),
             self.win.clone(),
-            self.hotkey_ids.clone(),
+            self.hotkey.ids.clone(),
         );
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state() != HotKeyState::Pressed {
@@ -175,7 +175,7 @@ impl App {
             }
             c.request_repaint();
         }));
-        self.hotkeys = Some(Hotkeys { manager });
+        self.hotkey.hotkeys = Some(Hotkeys { manager });
     }
 
     /// Registers Win+V for the popup while the setting is on (D109). While
@@ -187,22 +187,22 @@ impl App {
         taken: &[Option<HotKey>],
     ) -> Option<HotKey> {
         if !self.cfg.win_v || !cfg!(windows) {
-            self.win_v = WinV::Off;
+            self.hotkey.win_v = WinV::Off;
             return None;
         }
         // Windows' list couldn't be changed: Win+V stays Explorer's.
-        if matches!(self.win_v, WinV::Failed(_)) {
+        if matches!(self.hotkey.win_v, WinV::Failed(_)) {
             return None;
         }
         let key = win_v_hotkey();
         // One of the app's own shortcuts is Win+V already.
         if taken.iter().flatten().any(|h| h.id() == key.id()) {
-            self.win_v = WinV::Ready;
+            self.hotkey.win_v = WinV::Ready;
             return None;
         }
         match manager.register(key) {
             Ok(()) => {
-                self.win_v = WinV::Ready;
+                self.hotkey.win_v = WinV::Ready;
                 Some(key)
             }
             Err(e) => {
@@ -210,8 +210,8 @@ impl App {
                     log::warn!("registering Win+V failed: {e}");
                 }
                 // A wait that a restart sped up keeps its pace.
-                if !matches!(self.win_v, WinV::Waiting { .. }) {
-                    self.win_v = WinV::waiting();
+                if !matches!(self.hotkey.win_v, WinV::Waiting { .. }) {
+                    self.hotkey.win_v = WinV::waiting();
                 }
                 None
             }
@@ -221,7 +221,7 @@ impl App {
     /// While Explorer holds Win+V, asks Windows for it again: often right
     /// after a restart, then every 30 seconds. Runs in every frame.
     pub(crate) fn win_v_logic(&mut self, ctx: &egui::Context) {
-        let WinV::Waiting { next, fast_until } = self.win_v else {
+        let WinV::Waiting { next, fast_until } = self.hotkey.win_v else {
             return;
         };
         let now = Instant::now();
@@ -230,15 +230,16 @@ impl App {
             return;
         }
         // None while a shortcut is being recorded; asked again after that.
-        let Some(hotkeys) = &self.hotkeys else {
+        let Some(hotkeys) = &self.hotkey.hotkeys else {
             return;
         };
         let key = win_v_hotkey();
         if hotkeys.manager.register(key).is_ok() {
-            self.hotkey_ids
+            self.hotkey
+                .ids
                 .win_v
                 .store(u64::from(key.id()), Ordering::SeqCst);
-            self.win_v = WinV::Ready;
+            self.hotkey.win_v = WinV::Ready;
             self.toast_for(t!("toast-win-v-ready"), WIN_V_NEWS_FOR);
             return;
         }
@@ -248,7 +249,7 @@ impl App {
         } else {
             WIN_V_RETRY
         };
-        self.win_v = WinV::Waiting {
+        self.hotkey.win_v = WinV::Waiting {
             next: now + wait,
             fast_until,
         };
@@ -262,7 +263,7 @@ impl App {
     pub(super) fn check_win_v(&mut self) {
         if self.cfg.win_v {
             if let Err(e) = crate::win_v::claim() {
-                self.win_v = WinV::Failed(win_v_error(&e));
+                self.hotkey.win_v = WinV::Failed(win_v_error(&e));
             }
         } else if crate::win_v::has_marker() {
             match crate::win_v::give_back() {
@@ -278,7 +279,7 @@ impl App {
     #[cfg(windows)]
     pub(crate) fn switch_win_v(&mut self, ctx: &egui::Context) {
         if self.cfg.win_v {
-            self.win_v = WinV::Off;
+            self.hotkey.win_v = WinV::Off;
             if let Err(e) = crate::win_v::claim() {
                 self.set_error(win_v_error(&e));
                 self.cfg.win_v = false;
@@ -286,7 +287,7 @@ impl App {
                 return;
             }
             self.register_hotkeys(ctx);
-            match self.win_v {
+            match self.hotkey.win_v {
                 WinV::Ready => self.toast_for(t!("toast-win-v-ready"), WIN_V_NEWS_FOR),
                 WinV::Waiting { .. } => self.ask_to_restart_explorer(true, true),
                 _ => {}
@@ -329,15 +330,15 @@ impl App {
     /// often meanwhile.
     #[cfg(windows)]
     pub(super) fn restart_explorer(&mut self) {
-        if self.explorer_restarting {
+        if self.hotkey.explorer_restarting {
             return;
         }
-        self.explorer_restarting = true;
+        self.hotkey.explorer_restarting = true;
         self.toast(t!("toast-win-v-restarting"));
         self.background.restart_explorer();
-        if let WinV::Waiting { .. } = self.win_v {
+        if let WinV::Waiting { .. } = self.hotkey.win_v {
             let now = Instant::now();
-            self.win_v = WinV::Waiting {
+            self.hotkey.win_v = WinV::Waiting {
                 next: now,
                 fast_until: Some(now + Duration::from_secs(30)),
             };

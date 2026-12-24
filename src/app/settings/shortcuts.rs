@@ -85,7 +85,7 @@ impl App {
                     icons::chip(ui, Icon::Warning, &t!("settings-shortcut-not-usable"), RED);
                 } else if twice {
                     chip(ui, t!("settings-shortcut-used-twice"), AMBER);
-                } else if self.hotkey_conflicts.iter().any(|k| k == value.trim()) {
+                } else if self.hotkey.conflicts.iter().any(|k| k == value.trim()) {
                     chip(ui, t!("settings-shortcut-taken"), RED);
                 }
             });
@@ -96,8 +96,8 @@ impl App {
             match result {
                 shortcut::Recorded::Started => {
                     // Off while recording, so pressing the current keys doesn't hide the window.
-                    self.hotkeys = None;
-                    self.hotkeys_paused = true;
+                    self.hotkey.hotkeys = None;
+                    self.hotkey.paused = true;
                     self.recording = Some(id);
                 }
                 shortcut::Recorded::Changed | shortcut::Recorded::Cancelled => {
@@ -109,7 +109,7 @@ impl App {
         }
         #[cfg(windows)]
         self.win_v_setting(ui, d, def);
-        if let Some(e) = &self.hotkey_error {
+        if let Some(e) = &self.hotkey.error {
             warning(ui, e);
         }
     }
@@ -132,12 +132,14 @@ impl App {
             return;
         }
         let mut restart = false;
-        match &self.win_v {
+        match &self.hotkey.win_v {
             WinV::Waiting { .. } => nested(ui, |ui| {
                 plain_setting(ui, &t!("settings-win-v-waiting"), "", "", |ui| {
                     let text = txt(&t!("settings-win-v-restart"), size::CONTROL, None);
                     let button = egui::Button::new(text);
-                    restart = ui.add_enabled(!self.explorer_restarting, button).clicked();
+                    restart = ui
+                        .add_enabled(!self.hotkey.explorer_restarting, button)
+                        .clicked();
                 });
             }),
             WinV::Failed(e) => warning(ui, e),

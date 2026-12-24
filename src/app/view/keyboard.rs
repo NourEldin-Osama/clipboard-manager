@@ -361,7 +361,7 @@ impl App {
             }
             return;
         }
-        if self.draft.is_some() && !in_popup {
+        if self.settings.draft.is_some() && !in_popup {
             // Esc first closes what is open inside Settings: a shortcut field
             // listening (its "cancel"), a menu, or a text field being typed
             // in. Only an Esc with none of these goes back: from a server's
@@ -371,7 +371,7 @@ impl App {
             // this runs, so the field typed in at the last frame counts.
             let focused = ctx.memory(|m| m.focused());
             let typing = focused.is_some_and(|id| TextEditState::load(ctx, id).is_some());
-            let was_typing = std::mem::replace(&mut self.settings_typing, typing);
+            let was_typing = std::mem::replace(&mut self.settings.typing, typing);
             let busy = self.recording.is_some() || egui::Popup::is_any_open(ctx) || was_typing;
             if !busy && ctx.input(|i| i.key_pressed(Key::Escape)) && !self.stash_server_editor() {
                 self.close_settings(ctx);
@@ -379,10 +379,10 @@ impl App {
             return;
         }
         if !in_popup {
-            self.settings_typing = false;
+            self.settings.typing = false;
         }
         // A picture full screen takes the keys.
-        if !in_popup && self.viewer.is_some() {
+        if !in_popup && self.media.viewer.is_some() {
             self.viewer_keys(ctx);
             return;
         }
@@ -544,13 +544,13 @@ impl App {
         // would be moving the cursor in a typed query.
         let grid = self.cfg.view == ViewMode::Grid && !in_popup;
         let step = if grid {
-            self.grid_cols.max(1) as i32
+            self.grid.cols.max(1) as i32
         } else {
             1
         };
         // Cards as tall as their content stack in columns: ↑ ↓ move within
         // one, ← → to the nearest card in the next one (D69).
-        let stacked = grid && !self.grid_places.is_empty();
+        let stacked = grid && !self.grid.places.is_empty();
         // With Shift, the arrows take the items passed over into the ones
         // selected together; without, one item is selected again.
         let shift = !in_popup && ctx.input(|i| i.modifiers.shift);

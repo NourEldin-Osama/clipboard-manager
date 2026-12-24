@@ -22,6 +22,7 @@ impl App {
         let at = self.cfg.search_model?;
         let (server, model) = self.cfg.model(at)?;
         let learned = self
+            .settings
             .model_list
             .found
             .default
@@ -253,7 +254,7 @@ impl App {
                     }
                     // A global shortcut that doesn't work must be visible here
                     // too, not only in Settings.
-                    if let Some(keys) = self.hotkey_conflicts.first().cloned() {
+                    if let Some(keys) = self.hotkey.conflicts.first().cloned() {
                         let amber = text_shade(AMBER, ui.visuals().dark_mode);
                         icons::glyph(ui, Icon::Warning, 13.0, amber);
                         let text = t!("status-shortcut-taken", keys = keys);
@@ -728,26 +729,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_recording_button_says_pause_and_names_itself_in_full() {
-        check_the_recording_button();
-    }
-
-    #[test]
-    fn the_recording_button_says_pause_and_names_itself_in_full_right_to_left() {
-        crate::i18n::passes_in_arabic(
-            module_path!(),
-            "the_recording_button_says_pause_and_names_itself_in_full_in_arabic",
-        );
-    }
-
-    #[test]
-    #[ignore = "run in a process of its own by the_recording_button_says_pause_and_names_itself_in_full_right_to_left"]
-    fn the_recording_button_says_pause_and_names_itself_in_full_in_arabic() {
-        if crate::i18n::arabic_run() {
-            check_the_recording_button();
-        }
-    }
+    crate::test_ui::arabic_test_pair!(
+        the_recording_button_says_pause_and_names_itself_in_full,
+        the_recording_button_says_pause_and_names_itself_in_full_right_to_left,
+        the_recording_button_says_pause_and_names_itself_in_full_in_arabic,
+        check_the_recording_button
+    );
 
     #[test]
     fn a_model_file_shows_by_its_name() {

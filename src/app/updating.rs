@@ -264,7 +264,7 @@ impl App {
                     let key = r.key();
                     // Open Settings applies its draft every frame, which
                     // would undo this.
-                    if let Some(draft) = &mut self.draft {
+                    if let Some(draft) = &mut self.settings.draft {
                         draft.skipped_update = key.clone();
                     }
                     self.cfg.skipped_update = key;
