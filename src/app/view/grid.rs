@@ -516,11 +516,12 @@ impl App {
                             Rect::from_min_size(Pos2::new(x, y), Vec2::splat(size)),
                         )
                     };
+                    // Delete, the last one, stays apart at the other end.
                     let xs = [
-                        at(rect.left() + 8.0),
                         at(rect.right() - 8.0 - 3.0 * size - 8.0),
                         at(rect.right() - 8.0 - 2.0 * size - 4.0),
                         at(rect.right() - 8.0 - size),
+                        at(rect.left() + 8.0),
                     ];
                     let buttons = hover_item_buttons(it, &keys, &quick_way, true);
                     for (b, (icon, tip, action)) in xs.into_iter().zip(buttons) {

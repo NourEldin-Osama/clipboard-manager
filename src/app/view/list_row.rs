@@ -36,6 +36,7 @@ pub(super) fn paint_row(
     under_pinned: bool,
     time_column: f32,
     title_lines: usize,
+    can_open: bool,
 ) -> Option<Rect> {
     let show_pin = it.pinned && !under_pinned;
     let v = ui.visuals();
@@ -52,7 +53,7 @@ pub(super) fn paint_row(
     let fill = if selected {
         Some(selected_row(a, v.dark_mode))
     } else if hot {
-        Some(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6))
+        Some(v.widgets.hovered.weak_bg_fill.gamma_multiply(0.35))
     } else {
         None
     };
@@ -80,7 +81,7 @@ pub(super) fn paint_row(
     // stays as it is at rest and ends in a short fade before them, so
     // nothing in the row moves or is cut anew: but for a line that reads
     // against the window (`room_under_pointer`).
-    let buttons_edge = rect.right() - HOVER_BUTTONS;
+    let buttons_edge = rect.right() - hover_room(if can_open { 4 } else { 3 });
     let text_painter = if hot {
         let before_buttons = Rect::from_min_max(rect.min, Pos2::new(buttons_edge, rect.bottom()));
         p.with_clip_rect(m(before_buttons))
@@ -378,7 +379,7 @@ impl Across {
     /// `compact` with one line. The text column ends before the time
     /// column, and the title also before the pin and the bars, `badges`
     /// wide. The same under the pointer, so no text is cut anew there:
-    /// the hover buttons cover the row's far end (`HOVER_BUTTONS`).
+    /// the hover buttons cover the row's far end (`hover_room`).
     pub(super) fn of(
         width: f32,
         (in_popup, compact): (bool, bool),
@@ -740,9 +741,17 @@ pub(super) fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R
     }
 }
 
-/// The room the hover buttons take at a row's far end, and how wide the
-/// fade is in which the row's text ends before them.
-pub(super) const HOVER_BUTTONS: f32 = 150.0;
+/// How big a row's hover button is, the gap between two, and the wider one
+/// before Delete, the last.
+pub(super) const HOVER_BUTTON: f32 = 28.0;
+pub(super) const HOVER_GAP: f32 = 2.0;
+pub(super) const HOVER_APART: f32 = space::SMALL;
+
+/// The room `buttons` hover buttons take at a row's far end.
+pub(super) fn hover_room(buttons: usize) -> f32 {
+    space::TINY + buttons as f32 * (HOVER_BUTTON + HOVER_GAP) + HOVER_APART + space::TINY
+}
+
 /// The least width a row's text is cut to, however narrow the row.
 pub(super) const LEAST_TEXT: f32 = 40.0;
 pub(super) const HOVER_FADE: f32 = 16.0;

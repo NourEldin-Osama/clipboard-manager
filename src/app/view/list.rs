@@ -675,6 +675,7 @@ impl App {
                             day_headers && Group::of(it, pinned_first) == Group::Pinned,
                             time_column,
                             if h > row_h { 2 } else { 1 },
+                            can_open,
                         );
                         paint_meaning_chip_tip(ui, it.id, chip);
                         picked |= handle_item_clicks(
@@ -692,11 +693,9 @@ impl App {
                         );
                         if hot {
                             let buttons = hover_item_buttons(it, &keys, &quick_way, can_open);
-                            let (size, apart) = (28.0, 14.0);
-                            let mut x = rect.right()
-                                - ROW_PADDING
-                                - buttons.len() as f32 * (size + 2.0)
-                                - apart;
+                            let size = HOVER_BUTTON;
+                            let last = buttons.len() - 1;
+                            let mut x = rect.right() - hover_room(buttons.len()) + space::TINY;
                             // On the row's first line.
                             let y = rect.top() + row_h / 2.0 - size / 2.0;
                             for (i, (icon, tip, action)) in buttons.into_iter().enumerate() {
@@ -715,7 +714,9 @@ impl App {
                                 {
                                     actions.push(action);
                                 }
-                                x += size + 2.0 + if i == 0 { apart } else { 0.0 };
+                                x += size
+                                    + HOVER_GAP
+                                    + if i + 1 == last { HOVER_APART } else { 0.0 };
                             }
                         }
                     }
@@ -982,6 +983,7 @@ mod tests {
                 false,
                 column,
                 1,
+                false,
             );
         });
         (chip, row)
@@ -1066,6 +1068,7 @@ mod tests {
                         false,
                         column,
                         1,
+                        false,
                     );
                 }
             });
@@ -1188,6 +1191,7 @@ mod tests {
                         false,
                         column,
                         1,
+                        false,
                     );
                 });
                 let mut bars = 0;
@@ -1308,6 +1312,7 @@ mod tests {
                 under_pinned,
                 column,
                 1,
+                false,
             );
         });
         let mut painted = Painted {
@@ -1515,7 +1520,7 @@ mod tests {
             let title = painted.text("summary.pdf");
             let far_end = if hot {
                 // The hover buttons' room.
-                along(painted.row).1 - HOVER_BUTTONS
+                along(painted.row).1 - hover_room(3)
             } else {
                 along(painted.text(&time)).0
             };
@@ -1547,7 +1552,7 @@ mod tests {
         let hovered = painted_row(&long, Some((program, true)), true);
         let resting = at_rest.text("Inventory and Order");
         let name = hovered.text("Inventory and Order");
-        let buttons = along(hovered.row).1 - HOVER_BUTTONS;
+        let buttons = along(hovered.row).1 - hover_room(3);
         assert!(along(resting).1 > buttons, "rtl {rtl}: {resting:?}");
         if rtl {
             assert!(

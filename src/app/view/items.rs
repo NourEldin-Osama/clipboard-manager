@@ -497,20 +497,20 @@ pub(super) fn hover_item_buttons(
     };
     let mut buttons = vec![
         (
-            Icon::Delete,
-            hint(&t!("item-delete"), &keys.delete),
-            Command::Delete(it.id),
-        ),
-        (pin.0, pin.1, Command::Pin(it.id)),
-        (
             quick_way.0,
             quick_way.1.clone(),
             Command::Copy(it.id, quick_way.2),
         ),
+        (pin.0, pin.1, Command::Pin(it.id)),
     ];
     if can_open {
         buttons.push((Icon::Open, t!("item-open-details"), Command::Open(it.id)));
     }
+    buttons.push((
+        Icon::Delete,
+        hint(&t!("item-delete"), &keys.delete),
+        Command::Delete(it.id),
+    ));
     buttons
 }
 
@@ -568,6 +568,23 @@ mod tests {
         assert!(!looks_like_code("[Draft] Notes for the meeting: \"today\""));
         assert!(!looks_like_code("{name}, thank you for your order"));
         assert!(!looks_like_code("[\"To be or not to be\", he said]"));
+    }
+
+    /// The buttons over a row or a card: copying first, Delete last.
+    #[test]
+    fn delete_is_the_last_hover_button() {
+        let it = Item::new(1, Kind::Text, Origin::Clipboard, "Lunch".into());
+        let keys = crate::config::Config::default().keys;
+        let quick_way = quick_copy_way(&keys, 0);
+        for can_open in [false, true] {
+            let icons: Vec<Icon> = hover_item_buttons(&it, &keys, &quick_way, can_open)
+                .into_iter()
+                .map(|(icon, ..)| icon)
+                .collect();
+            assert!(icons.first() == Some(&quick_way.0), "open {can_open}");
+            assert!(icons.last() == Some(&Icon::Delete), "open {can_open}");
+            assert_eq!(icons.contains(&Icon::Open), can_open);
+        }
     }
 
     #[test]
