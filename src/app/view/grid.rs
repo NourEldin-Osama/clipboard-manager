@@ -16,29 +16,28 @@ fn cards_per_row(width: f32) -> usize {
 /// How tall a grid section header is (matching the list view).
 const GRID_HEADER_H: f32 = 30.0;
 
-/// Cards `heights` tall stacked in `cols` columns `card_w` wide, each in
-/// the shortest column so far, the leftmost of equals: where each goes from
-/// the top left.
-fn stack(heights: &[f32], cols: usize, card_w: f32, gap: f32) -> Vec<Rect> {
-    let mut tops = vec![0.0f32; cols.max(1)];
-    heights
-        .iter()
-        .map(|&h| {
-            let col = (0..tops.len())
-                .min_by(|&a, &b| tops[a].total_cmp(&tops[b]))
-                .unwrap_or(0);
-            let place = Rect::from_min_size(
-                Pos2::new(col as f32 * (card_w + gap), tops[col]),
-                Vec2::new(card_w, h),
-            );
-            tops[col] += h + gap;
-            place
-        })
-        .collect()
+/// Cards `heights` tall in rows of `cols` cards `card_w` wide, each row as
+/// tall as its tallest card: where each goes from the top left.
+fn in_rows(heights: &[f32], cols: usize, card_w: f32, gap: f32) -> Vec<Rect> {
+    let mut places = Vec::with_capacity(heights.len());
+    let mut top = 0.0;
+    for row in heights.chunks(cols.max(1)) {
+        let height = row.iter().copied().fold(0.0, f32::max);
+        places.extend((0..row.len()).map(|col| {
+            let corner = Pos2::new(col as f32 * (card_w + gap), top);
+            Rect::from_min_size(corner, Vec2::new(card_w, height))
+        }));
+        top += height + gap;
+    }
+    places
 }
 
-/// How long a frame may spend measuring cards (see `CardHeights`).
-const MEASURE_TIME: Duration = Duration::from_millis(4);
+/// How long a frame may spend measuring cards that don't show yet.
+const MEASURE_TIME: Duration = Duration::from_millis(3);
+
+/// How many times a frame may lay the grid out to settle the cards in its
+/// view: measuring one moves those after it, which can bring in others.
+const LAYOUTS_PER_FRAME: usize = 4;
 
 /// What the fitted heights of cards depend on besides the items: the
 /// cards' width, the density, the language and the screen's scale.
@@ -52,11 +51,12 @@ struct CardLayout {
 
 /// The fitted heights of cards (D69), kept so that each card is measured
 /// once for each layout of the grid: a frame with nothing new measures
-/// nothing. A new layout, such as each new width while the window is
-/// resized, measures the cards again in the results' order for as long as
-/// a frame may (`MEASURE_TIME`); until its turn, a card keeps the height
-/// it had in an earlier layout. Heights are kept for one item each, and
-/// those of items no longer in the history are dropped.
+/// nothing. The cards in the view are measured before they are drawn, and
+/// those within a view's height of it as time allows (`MEASURE_TIME`); a card
+/// further away keeps the height it had in an earlier layout, or stands in
+/// with the height cards have when they are all the same. Heights are kept
+/// for one item each, and those of items no longer in the history are
+/// dropped.
 #[derive(Default)]
 pub(crate) struct CardHeights {
     layout: Option<CardLayout>,
@@ -84,34 +84,27 @@ impl CardHeights {
         }
     }
 
-    /// The height of `it`'s card, with the meaning chip when `by_meaning`,
-    /// and whether it is up to date: as measured for this layout; or
-    /// measured now by `measure` before `deadline`; or else, until a later
-    /// frame, its height in an earlier layout, or `stand_in` when it has
-    /// none.
-    fn height(
-        &mut self,
-        it: &Item,
-        by_meaning: bool,
-        deadline: Instant,
-        stand_in: f32,
-        measure: impl FnOnce() -> f32,
-    ) -> (f32, bool) {
+    /// The height of `it`'s card, with the meaning chip when `by_meaning`:
+    /// as last measured, or `stand_in` when it never was.
+    fn height(&self, it: &Item, by_meaning: bool, stand_in: f32) -> f32 {
         let rows = rows_below(it, by_meaning);
-        let known = self
-            .by_item
+        self.by_item
             .get(&it.id)
             .filter(|m| m.rows == rows)
-            .map(|m| (m.generation, m.height));
-        if let Some((generation, height)) = known {
-            if generation == self.generation {
-                return (height, true);
-            }
-        }
-        if Instant::now() >= deadline {
-            return (known.map_or(stand_in, |(_, height)| height), false);
-        }
-        let height = measure();
+            .map_or(stand_in, |m| m.height)
+    }
+
+    /// Whether `it`'s card is measured for this layout.
+    fn is_measured(&self, it: &Item, by_meaning: bool) -> bool {
+        self.by_item.get(&it.id).is_some_and(|m| {
+            m.rows == rows_below(it, by_meaning) && m.generation == self.generation
+        })
+    }
+
+    /// Keeps the `height` measured for `it`'s card. Says whether it changed.
+    fn keep(&mut self, it: &Item, by_meaning: bool, stand_in: f32, height: f32) -> bool {
+        let rows = rows_below(it, by_meaning);
+        let before = self.height(it, by_meaning, stand_in);
         let generation = self.generation;
         self.by_item.insert(
             it.id,
@@ -121,8 +114,11 @@ impl CardHeights {
                 height,
             },
         );
-        self.measured_rev = self.measured_rev.wrapping_add(1);
-        (height, true)
+        let changed = (height - before).abs() > 0.01;
+        if changed {
+            self.measured_rev = self.measured_rev.wrapping_add(1);
+        }
+        changed
     }
 
     /// Drops the heights of items no longer in `library`, once there are
@@ -157,11 +153,15 @@ struct GridLayoutKey {
     has_link: bool,
     heights_gen: u64,
     heights_rev: u64,
+    /// The day headers go by today's date.
+    today: chrono::NaiveDate,
 }
 
 #[derive(Default)]
 pub(crate) struct GridLayoutCache {
     key: Option<GridLayoutKey>,
+    /// The results of each day header.
+    runs: Vec<(Group, std::ops::Range<usize>)>,
     headers: Vec<(Group, usize, f32)>,
     places: Vec<Rect>,
     strong_h: f32,
@@ -182,43 +182,135 @@ fn group_runs(groups: impl Iterator<Item = Group>) -> Vec<(Group, std::ops::Rang
 }
 
 impl App {
-    /// The height of each result's card when cards are as tall as their
-    /// content, `card_w` wide, `same` tall when they are all the same.
-    fn fitted_heights(&mut self, ui: &Ui, card_w: f32, same: f32) -> Vec<f32> {
-        self.grid.heights.start(CardLayout {
-            width: card_w,
-            compact: self.cfg.density == Density::Compact,
-            rtl: i18n::rtl(),
-            pixels_per_point: ui.pixels_per_point(),
-        });
-        let deadline = Instant::now() + MEASURE_TIME;
-        let mut behind = false;
-        let heights = self
-            .results
-            .iter()
-            .map(|hit| match self.library.get(hit.id) {
-                Some(it) => {
-                    let by_meaning = hit.by_meaning;
-                    let measure = || fitted_height(ui, it, by_meaning, card_w, same);
-                    let (height, current) = self
-                        .grid
-                        .heights
-                        .height(it, by_meaning, deadline, same, measure);
-                    behind |= !current;
-                    height
-                }
-                None => same,
-            })
-            .collect();
-        self.grid.heights.forget_gone(&self.library);
-        // The cards not measured in time are measured in the next frames.
-        if behind {
-            ui.ctx().request_repaint();
+    /// Measures the cards of the results placed between `from` and `to`
+    /// that this layout hasn't yet, `card_w` wide and at most `card_h` tall,
+    /// until the `deadline`, if any; the next frame goes on from there. Says
+    /// whether any height changed.
+    fn measure_cards(
+        &mut self,
+        ui: &Ui,
+        (from, to): (f32, f32),
+        (card_w, card_h): (f32, f32),
+        deadline: Option<Instant>,
+    ) -> bool {
+        let mut changed = false;
+        for (hit, place) in self.results.iter().zip(&self.grid.layout_cache.places) {
+            if place.bottom() < from || place.top() > to {
+                continue;
+            }
+            let Some(it) = self.library.get(hit.id) else {
+                continue;
+            };
+            if self.grid.heights.is_measured(it, hit.by_meaning) {
+                continue;
+            }
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                ui.ctx().request_repaint();
+                break;
+            }
+            let height = fitted_height(ui, it, hit.by_meaning, card_w, card_h);
+            changed |= self.grid.heights.keep(it, hit.by_meaning, card_h, height);
         }
-        heights
+        self.grid.heights.forget_gone(&self.library);
+        changed
     }
 
-    /// Cards in as many columns as fit, like a pinboard.
+    /// Places every result's card, with the day headers and the link to the
+    /// weaker matches, unless they are placed already as `key` says.
+    fn place_cards(&mut self, mut key: GridLayoutKey, cards: (usize, f32, f32)) {
+        let (cols, card_w, card_h) = cards;
+        if key.fit {
+            (key.heights_gen, key.heights_rev) = self.grid.heights.meta();
+        }
+        if self.grid.layout_cache.key.as_ref() == Some(&key) {
+            return;
+        }
+        let gap = GRID_GAP;
+        let GridLayoutKey {
+            fit,
+            day_headers,
+            pinned_first,
+            split,
+            has_link,
+            ..
+        } = key;
+        let heights: Vec<f32> = self
+            .results
+            .iter()
+            .map(|hit| match self.library.get(hit.id).filter(|_| fit) {
+                Some(it) => self.grid.heights.height(it, hit.by_meaning, card_h),
+                None => card_h,
+            })
+            .collect();
+        let place = |heights: &[f32]| in_rows(heights, cols, card_w, gap);
+        let bottom = |places: &[Rect]| places.iter().map(|p| p.bottom() + gap).fold(0.0, f32::max);
+        let mut headers: Vec<(Group, usize, f32)> = Vec::new();
+        // Whose day it is doesn't change while cards are measured.
+        let same_groups = self.grid.layout_cache.key.as_ref().is_some_and(|k| {
+            (k.results_gen, k.today, k.pinned_first) == (key.results_gen, key.today, pinned_first)
+        });
+        let mut runs = std::mem::take(&mut self.grid.layout_cache.runs);
+        let (places, strong_h, link_h, total) = if day_headers {
+            if !same_groups || runs.is_empty() {
+                runs = group_runs(self.results.iter().map(|h| {
+                    self.library
+                        .get(h.id)
+                        .map_or(Group::Older, |it| Group::of(it, pinned_first))
+                }));
+            }
+            let mut places = Vec::with_capacity(self.results.len());
+            let mut y = 0.0;
+            for (group, range) in &runs {
+                headers.push((*group, range.len(), y));
+                y += GRID_HEADER_H;
+                let group_places = place(&heights[range.clone()]);
+                let end = bottom(&group_places);
+                places.extend(
+                    group_places
+                        .into_iter()
+                        .map(|p| p.translate(Vec2::new(0.0, y))),
+                );
+                y += end;
+            }
+            (places, y, 0.0, y)
+        } else {
+            runs.clear();
+            let mut places = place(&heights[..split]);
+            let strong_h = bottom(&places);
+            let link_h = if has_link { WEAKER_LINE } else { 0.0 };
+            let below = Vec2::new(0.0, strong_h + link_h);
+            places.extend(
+                place(&heights[split..])
+                    .into_iter()
+                    .map(|p| p.translate(below)),
+            );
+            let total = bottom(&places).max(strong_h + link_h);
+            (places, strong_h, link_h, total)
+        };
+        self.grid.layout_cache = GridLayoutCache {
+            key: Some(key),
+            headers,
+            places,
+            strong_h,
+            link_h,
+            total,
+            runs,
+        };
+    }
+
+    /// Where the grid, `view` tall, scrolls to so that the item kept in place
+    /// from the view before stays where it was, if it is listed.
+    fn anchored_grid(&self, view: f32) -> Option<f32> {
+        let cache = &self.grid.layout_cache;
+        let places = self
+            .results
+            .iter()
+            .zip(&cache.places)
+            .map(|(hit, place)| (hit.id, place.top(), place.bottom()));
+        anchored_offset(self.view_anchor, places, view, cache.total)
+    }
+
+    /// Cards in as many columns as fit.
     pub(super) fn grid(&mut self, ui: &mut Ui) {
         if self.results.is_empty() {
             // Until the first results come, show nothing rather than "no matches".
@@ -233,7 +325,7 @@ impl App {
         self.checklist_above(ui, 0.0, full - 12.0);
         let compact = self.cfg.density == Density::Compact;
         let gap = GRID_GAP;
-        let card_h = if compact { 150.0 } else { 210.0 };
+        let card_h: f32 = if compact { 150.0 } else { 210.0 };
         // Leave room for the scroll bar so cards don't jump when it appears.
         let width = ui.available_width() - 12.0;
         let cols = cards_per_row(width);
@@ -250,13 +342,17 @@ impl App {
             && self.cfg.group_by_date
             && self.sort() == SortOrder::Recent;
         let pinned_first = self.cfg.pinned_first;
-        let heights_vec: Option<Vec<f32>> = if fit {
-            Some(self.fitted_heights(ui, card_w, card_h))
-        } else {
-            None
-        };
-        let (heights_gen, heights_rev) = self.grid.heights.meta();
-        let layout_key = GridLayoutKey {
+        self.grid.heights.start(CardLayout {
+            width: card_w,
+            compact,
+            rtl: i18n::rtl(),
+            pixels_per_point: ui.pixels_per_point(),
+        });
+        let today = i18n::local(crate::store::now()).date_naive();
+        let cards = (cols, card_w, card_h);
+        let view = ui.available_height();
+        let seen_h = self.list_view.1.max(view);
+        let base = GridLayoutKey {
             results_gen: self.results_gen,
             width_q: (width * 2.0).round() as u32,
             card_h_q: (card_h * 2.0).round() as u32,
@@ -265,65 +361,45 @@ impl App {
             pinned_first,
             split,
             has_link: link.is_some(),
-            heights_gen,
-            heights_rev,
+            heights_gen: 0,
+            heights_rev: 0,
+            today,
         };
-        if self.grid.layout_cache.key.as_ref() != Some(&layout_key) {
-            let heights_owned;
-            let heights: &[f32] = match &heights_vec {
-                Some(h) => h.as_slice(),
-                None => {
-                    heights_owned = vec![card_h; self.results.len()];
-                    heights_owned.as_slice()
-                }
-            };
-            let bottom =
-                |places: &[Rect]| places.iter().map(|p| p.bottom() + gap).fold(0.0, f32::max);
-            let mut headers: Vec<(Group, usize, f32)> = Vec::new();
-            let (places, strong_h, link_h, total) = if day_headers {
-                let runs = group_runs(self.results.iter().map(|h| {
-                    self.library
-                        .get(h.id)
-                        .map_or(Group::Older, |it| Group::of(it, pinned_first))
-                }));
-                let mut places = Vec::with_capacity(self.results.len());
-                let mut y = 0.0;
-                for (group, range) in runs {
-                    headers.push((group, range.len(), y));
-                    y += GRID_HEADER_H;
-                    let group_places = stack(&heights[range], cols, card_w, gap);
-                    places.extend(
-                        group_places
-                            .into_iter()
-                            .map(|p| p.translate(Vec2::new(0.0, y))),
-                    );
-                    y = bottom(&places);
-                }
-                let total = y;
-                (places, total, 0.0, total)
-            } else {
-                let mut places = stack(&heights[..split], cols, card_w, gap);
-                let strong_h = bottom(&places);
-                let link_h = if link.is_some() { WEAKER_LINE } else { 0.0 };
-                let below = Vec2::new(0.0, strong_h + link_h);
-                places.extend(
-                    stack(&heights[split..], cols, card_w, gap)
-                        .into_iter()
-                        .map(|p| p.translate(below)),
-                );
-                let total = bottom(&places).max(strong_h + link_h);
-                (places, strong_h, link_h, total)
-            };
-            self.grid.layout_cache = GridLayoutCache {
-                key: Some(layout_key),
-                headers,
-                places,
-                strong_h,
-                link_h,
-                total,
-            };
-        }
+        self.place_cards(base.clone(), cards);
+        // Where the view starts: where it was, or, coming from another view,
+        // where the item kept in place puts it.
         let placing = self.placing_anchor();
+        let start = |app: &Self| {
+            let anchored = placing.then(|| app.anchored_grid(view)).flatten();
+            anchored.unwrap_or(app.list_view.0)
+        };
+        let mut moved = 0.0;
+        if fit {
+            let seen_from = start(self);
+            // The first card in the view stays where it is while cards above
+            // it get their own heights.
+            let places = &self.grid.layout_cache.places;
+            let first = places.iter().position(|p| p.bottom() > seen_from);
+            let was = first.map(|i| places[i].top());
+            for _ in 0..LAYOUTS_PER_FRAME {
+                let from = start(self);
+                if !self.measure_cards(ui, (from, from + seen_h), (card_w, card_h), None) {
+                    break;
+                }
+                self.place_cards(base.clone(), cards);
+            }
+            // The ones around the view, for the next frames, as time allows.
+            let deadline = Instant::now() + MEASURE_TIME;
+            let from = start(self);
+            let near = (from - seen_h, from + 2.0 * seen_h);
+            if self.measure_cards(ui, near, (card_w, card_h), Some(deadline)) {
+                self.place_cards(base, cards);
+            }
+            if let (Some(i), Some(was)) = (first, was) {
+                moved = self.grid.layout_cache.places[i].top() - was;
+            }
+        }
+        let anchored = placing.then(|| self.anchored_grid(view)).flatten();
         let headers = &self.grid.layout_cache.headers;
         let places = &self.grid.layout_cache.places;
         let strong_h = self.grid.layout_cache.strong_h;
@@ -344,20 +420,19 @@ impl App {
         let mut sa = egui::ScrollArea::vertical()
             .id_salt("grid")
             .auto_shrink([false, false]);
+        let (off, view_h) = self.list_view;
+        let off = if off > 0.0 { off + moved } else { off };
+        if let Some(offset) = anchored {
+            sa = sa.vertical_scroll_offset(offset);
+        } else if moved.abs() > 0.5 && off > 0.0 {
+            sa = sa.vertical_scroll_offset(off);
+        }
         let card_places = || {
             self.results
                 .iter()
                 .zip(places)
                 .map(|(hit, place)| (hit.id, place.top(), place.bottom()))
         };
-        if placing {
-            let anchor = self.view_anchor;
-            let view = ui.available_height();
-            if let Some(offset) = anchored_offset(anchor, card_places(), view, total) {
-                sa = sa.vertical_scroll_offset(offset);
-            }
-        }
-        let (off, view_h) = self.list_view;
         // Until the grid has been drawn once, its height is unknown: the
         // scroll waits for that frame.
         if self.scroll_to_selected && view_h > 0.0 {
@@ -410,10 +485,12 @@ impl App {
             let origin = ui.max_rect().min;
             for &(group, count, header_y) in headers {
                 if header_y + GRID_HEADER_H >= viewport.min.y && header_y <= viewport.max.y {
+                    // Its text starts where the cards do.
                     let hrect = Rect::from_min_size(
                         Pos2::new(origin.x, origin.y + header_y),
                         Vec2::new(width, GRID_HEADER_H),
-                    );
+                    )
+                    .expand2(Vec2::new(ROW_PADDING, 0.0));
                     list::paint_header(ui, hrect, group, count);
                 }
             }
@@ -516,11 +593,12 @@ impl App {
                             Rect::from_min_size(Pos2::new(x, y), Vec2::splat(size)),
                         )
                     };
+                    // Delete, the last one, stays apart at the other end.
                     let xs = [
-                        at(rect.left() + 8.0),
                         at(rect.right() - 8.0 - 3.0 * size - 8.0),
                         at(rect.right() - 8.0 - 2.0 * size - 4.0),
                         at(rect.right() - 8.0 - size),
+                        at(rect.left() + 8.0),
                     ];
                     let buttons = hover_item_buttons(it, &keys, &quick_way, true);
                     for (b, (icon, tip, action)) in xs.into_iter().zip(buttons) {
@@ -561,14 +639,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cards_stack_in_the_shortest_column() {
-        let places = stack(&[100.0, 50.0, 80.0, 30.0], 2, 200.0, 10.0);
-        let at = |i: usize| (places[i].left(), places[i].top());
-        assert_eq!(at(0), (0.0, 0.0));
-        assert_eq!(at(1), (210.0, 0.0));
-        // The second column ends at 60, the first at 110.
-        assert_eq!(at(2), (210.0, 60.0));
-        assert_eq!(at(3), (0.0, 110.0));
+    fn a_row_of_cards_is_as_tall_as_its_tallest_card() {
+        let places = in_rows(&[100.0, 50.0, 80.0, 30.0, 40.0], 2, 200.0, 10.0);
+        let card = |x: f32, y: f32, height: f32| {
+            Rect::from_min_size(Pos2::new(x, y), Vec2::new(200.0, height))
+        };
+        let expected = [
+            card(0.0, 0.0, 100.0),
+            card(210.0, 0.0, 100.0),
+            card(0.0, 110.0, 80.0),
+            card(210.0, 110.0, 80.0),
+            // The last row has one card, and is as short as it.
+            card(0.0, 200.0, 40.0),
+        ];
+        assert_eq!(places, expected);
     }
 
     /// Runs `check` in a frame of a window with the app's fonts, at
@@ -616,15 +700,15 @@ mod tests {
             .collect();
         for scale in [1.0, 1.25, 1.5] {
             in_window(scale, |ui| {
-                for (it, width, same) in samples.iter().chain(&tagged).flat_map(|it| {
+                for (it, width, tallest) in samples.iter().chain(&tagged).flat_map(|it| {
                     [240.0, 300.0, 370.0, 494.0]
                         .into_iter()
-                        .flat_map(move |width| [150.0, 210.0].map(|same| (it, width, same)))
+                        .flat_map(move |width| [240.0, 336.0].map(|tallest| (it, width, tallest)))
                 }) {
-                    let case = format!("{:?} at {width} by {same}, scale {scale}", it.text);
+                    let case = format!("{:?} at {width} by {tallest}, scale {scale}", it.text);
                     let tagged = !it.tags.is_empty();
-                    let height = fitted_height(ui, it, false, width, same);
-                    assert!(height <= same * 1.6, "{case}: {height}");
+                    let height = fitted_height(ui, it, false, width, tallest);
+                    assert!(height <= tallest, "{case}: {height}");
                     let card = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
                     let body = card_body(card, usize::from(tagged));
                     let code = is_code(it);
@@ -648,12 +732,12 @@ mod tests {
                     let (shown, _) = card_text(ui, it, &[], inner_of(body), None);
                     let every = Vec2::new(inner_of(body).x, f32::INFINITY);
                     let (all, _) = card_text(ui, it, &[], every, None);
-                    let tallest = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, same * 1.6));
+                    let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, tallest));
                     let (capped, _) = card_text(
                         ui,
                         it,
                         &[],
-                        inner_of(card_body(tallest, usize::from(tagged))),
+                        inner_of(card_body(whole, usize::from(tagged))),
                         None,
                     );
                     assert_eq!(rows(&shown), rows(&capped), "{case}");
@@ -910,51 +994,33 @@ mod tests {
             rtl: false,
             pixels_per_point: 1.0,
         };
-        let later = Instant::now() + Duration::from_secs(600);
         heights.start(layout(300.0));
-        assert_eq!(
-            heights.height(&it, false, later, 210.0, || 84.0),
-            (84.0, true)
-        );
+        // Until it is measured, a card is as tall as cards of one height.
+        assert!(!heights.is_measured(&it, false));
+        assert_eq!(heights.height(&it, false, 210.0), 210.0);
+        assert!(heights.keep(&it, false, 210.0, 84.0));
+        assert_eq!(heights.height(&it, false, 210.0), 84.0);
         // The next frame with nothing new measures nothing.
         heights.start(layout(300.0));
-        let not_again = || -> f32 { panic!("measured again") };
-        assert_eq!(
-            heights.height(&it, false, later, 210.0, not_again),
-            (84.0, true)
-        );
-        // Another width measures again; out of time, the height of the
-        // earlier width stands in.
+        assert!(heights.is_measured(&it, false));
+        // At another width the earlier height stands in until the card is
+        // measured again.
         heights.start(layout(280.0));
-        let no_time = Instant::now();
-        assert_eq!(
-            heights.height(&it, false, no_time, 210.0, not_again),
-            (84.0, false)
-        );
-        assert_eq!(
-            heights.height(&it, false, later, 210.0, || 106.0),
-            (106.0, true)
-        );
-        // Tags add their row: measured again, and until then the card is as
-        // tall as cards of one height.
+        assert!(!heights.is_measured(&it, false));
+        assert_eq!(heights.height(&it, false, 210.0), 84.0);
+        assert!(heights.keep(&it, false, 210.0, 106.0));
+        assert_eq!(heights.height(&it, false, 210.0), 106.0);
+        // Tags add their row, and so does the meaning chip in a search that
+        // finds the item by meaning: measured again.
         it.tags = vec!["work".into()];
-        assert_eq!(
-            heights.height(&it, false, no_time, 210.0, not_again),
-            (210.0, false)
-        );
-        assert_eq!(
-            heights.height(&it, false, later, 210.0, || 134.0),
-            (134.0, true)
-        );
-        // So does the meaning chip, in a search that finds the item by meaning.
-        assert_eq!(
-            heights.height(&it, true, no_time, 210.0, not_again),
-            (210.0, false)
-        );
-        assert_eq!(
-            heights.height(&it, true, later, 210.0, || 162.0),
-            (162.0, true)
-        );
+        assert!(!heights.is_measured(&it, false));
+        assert_eq!(heights.height(&it, false, 210.0), 210.0);
+        assert!(heights.keep(&it, false, 210.0, 134.0));
+        assert!(!heights.is_measured(&it, true));
+        assert!(heights.keep(&it, true, 210.0, 162.0));
+        // Measured to the same height, nothing after it has to move.
+        heights.start(layout(290.0));
+        assert!(!heights.keep(&it, true, 210.0, 162.0));
     }
 
     #[test]

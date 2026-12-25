@@ -464,7 +464,7 @@ settings-card-height-fit = Fit the content
 settings-pinned-on-top = Pinned on top
 settings-pinned-on-top-hint = Pinned items come first while you browse; search results keep their own order
 settings-group-by-day = Group by day
-settings-group-by-day-hint = In the List view, show Pinned, Today, Yesterday… headers while browsing (not while searching)
+settings-group-by-day-hint = Show Pinned, Today, Yesterday… headers while browsing (not while searching)
 settings-recording = Recording
 settings-how-long = How long items stay
 settings-record = Record clipboard history
@@ -598,7 +598,7 @@ settings-strictness-very-close = Very close
 settings-strictness-custom = Custom ({ $value })
 settings-search = Search
 settings-search-mode = How search works
-settings-search-mode-meaning-off = Search by meaning is off, so search finds exact words only
+settings-search-mode-meaning-off = Search by meaning is off, so search goes by the words you type; a small typo is fine
 settings-search-mode-help =
     Smart: finds items that contain your words and items that mean the same thing, merged into one list.
     Meaning: only by meaning (needs a search model).
@@ -1044,7 +1044,7 @@ tray-tooltip-paused = Clipboard Manager · Recording paused
 popup-title = Quick paste — Clipboard Manager
 popup-pasting-into = Pasting into { $app }
 popup-ready-to-paste = Ready to paste
-search-mode-words-fuzzy = Words · Fuzzy
+search-mode-words-fuzzy = By words
 details-edit = Edit
 details-save = Save
 details-cancel = Cancel

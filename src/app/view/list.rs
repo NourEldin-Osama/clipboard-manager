@@ -328,6 +328,8 @@ struct ListLayoutKey {
     pinned_first: bool,
     link_first_weak: Option<usize>,
     link_count: usize,
+    /// The day headers go by today's date.
+    today: chrono::NaiveDate,
 }
 
 #[derive(Default)]
@@ -356,10 +358,14 @@ impl App {
             self.checklist_above(ui, offset, width);
         }
         self.list.sync_query();
-        // The popup now uses rich two-line rows with 38 px thumbnails and
-        // live preview beside them.
+        // The popup's rows always have two lines, and sit closer together
+        // than the window's: eight show whole.
         let compact = !in_popup && self.cfg.density == Density::Compact;
-        let row_h = if compact { 40.0 } else { 58.0 };
+        let row_h = if compact {
+            ONE_LINE_ROW
+        } else {
+            TwoLines::of(in_popup).row
+        };
         let header_h = 30.0;
         let searching = !self.list.parsed_query().text.is_empty();
         // The details pane is always beside the list in Detail view, so rows
@@ -378,6 +384,7 @@ impl App {
             pinned_first,
             link_first_weak: link.and_then(|l| l.first_weak),
             link_count: link.map_or(0, |l| l.count),
+            today: i18n::local(crate::store::now()).date_naive(),
         };
         if self.list_layout_cache.key.as_ref() != Some(&layout_key) {
             let mut lines: Vec<Line> = Vec::with_capacity(self.results.len() + 8);
@@ -675,6 +682,7 @@ impl App {
                             day_headers && Group::of(it, pinned_first) == Group::Pinned,
                             time_column,
                             if h > row_h { 2 } else { 1 },
+                            can_open,
                         );
                         paint_meaning_chip_tip(ui, it.id, chip);
                         picked |= handle_item_clicks(
@@ -692,11 +700,9 @@ impl App {
                         );
                         if hot {
                             let buttons = hover_item_buttons(it, &keys, &quick_way, can_open);
-                            let (size, apart) = (28.0, 14.0);
-                            let mut x = rect.right()
-                                - ROW_PADDING
-                                - buttons.len() as f32 * (size + 2.0)
-                                - apart;
+                            let size = HOVER_BUTTON;
+                            let last = buttons.len() - 1;
+                            let mut x = rect.right() - hover_room(buttons.len()) + space::TINY;
                             // On the row's first line.
                             let y = rect.top() + row_h / 2.0 - size / 2.0;
                             for (i, (icon, tip, action)) in buttons.into_iter().enumerate() {
@@ -715,7 +721,9 @@ impl App {
                                 {
                                     actions.push(action);
                                 }
-                                x += size + 2.0 + if i == 0 { apart } else { 0.0 };
+                                x += size
+                                    + HOVER_GAP
+                                    + if i + 1 == last { HOVER_APART } else { 0.0 };
                             }
                         }
                     }
@@ -982,6 +990,7 @@ mod tests {
                 false,
                 column,
                 1,
+                false,
             );
         });
         (chip, row)
@@ -1066,6 +1075,7 @@ mod tests {
                         false,
                         column,
                         1,
+                        false,
                     );
                 }
             });
@@ -1188,6 +1198,7 @@ mod tests {
                         false,
                         column,
                         1,
+                        false,
                     );
                 });
                 let mut bars = 0;
@@ -1308,6 +1319,7 @@ mod tests {
                 under_pinned,
                 column,
                 1,
+                false,
             );
         });
         let mut painted = Painted {
@@ -1353,6 +1365,64 @@ mod tests {
         }
         painted
     }
+
+    /// A fact too long for the line is cut before the tag, which shows whole
+    /// however wide the row is, in the popup too.
+    fn check_a_tag_keeps_its_room() {
+        let ctx = window_with_icons();
+        let mut it = Item::new(1, Kind::Text, Origin::Clipboard, "#5865F2".into());
+        it.app = Some("Code.exe".into());
+        it.tags = vec!["design".into()];
+        let hit = Hit {
+            id: 1,
+            closeness: None,
+            weak: false,
+            by_meaning: false,
+        };
+        let program = Program {
+            name: "Visual Studio Code".into(),
+            icon: None,
+        };
+        let tag = t!("tags-chip", tag = "design");
+        for tenths in 3800..4400 {
+            let width = tenths as f32 / 10.0;
+            let row = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(width, 46.0));
+            let output = frame(&ctx, egui::RawInput::default(), |ui| {
+                let column = time_column(ui, std::iter::once((&it, false)));
+                paint_row(
+                    ui,
+                    row,
+                    false,
+                    &it,
+                    &hit,
+                    None,
+                    Some(&program),
+                    false,
+                    false,
+                    &[],
+                    true,
+                    None,
+                    false,
+                    false,
+                    column,
+                    1,
+                    false,
+                );
+            });
+            let shown = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(&tag),
+                _ => false,
+            });
+            assert!(shown, "a row {width} wide shows the tag");
+        }
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        a_tag_keeps_its_room,
+        a_tag_keeps_its_room_in_arabic_too,
+        a_tag_keeps_its_room_in_arabic,
+        check_a_tag_keeps_its_room
+    );
 
     /// A row with two lines names its program on the second: the
     /// program's icon at the text column's reading edge, under the title,
@@ -1515,7 +1585,7 @@ mod tests {
             let title = painted.text("summary.pdf");
             let far_end = if hot {
                 // The hover buttons' room.
-                along(painted.row).1 - HOVER_BUTTONS
+                along(painted.row).1 - hover_room(3)
             } else {
                 along(painted.text(&time)).0
             };
@@ -1547,7 +1617,7 @@ mod tests {
         let hovered = painted_row(&long, Some((program, true)), true);
         let resting = at_rest.text("Inventory and Order");
         let name = hovered.text("Inventory and Order");
-        let buttons = along(hovered.row).1 - HOVER_BUTTONS;
+        let buttons = along(hovered.row).1 - hover_room(3);
         assert!(along(resting).1 > buttons, "rtl {rtl}: {resting:?}");
         if rtl {
             assert!(

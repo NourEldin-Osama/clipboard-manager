@@ -4,6 +4,31 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.15.0
+
+- The quick popup starts on what you copied last, below the pinned items,
+  so Enter pastes it at once.
+- The popup shows eight whole rows instead of six, with longer titles.
+  Each row still names the program and the tags.
+- The popup's preview has one clear button, Paste or Copy, with its key.
+  Edit, Pin and Delete are icons beside it.
+- The number of results shows inside the popup's search field, so the
+  list no longer moves while you type.
+- The Grid view has no holes: each row of cards is as tall as its tallest
+  card, and more cards show at once. With a long history, opening it
+  takes much less work from the processor.
+- JSON shows as code, in its colors, and a text that starts with only a
+  bracket gets a title that says what is in it.
+- The buttons on a hovered row start with Copy. Delete is now the last
+  one, apart from the others: mind that Copy was there before.
+- When search by meaning is off, the search field and Settings both say
+  By words. A small typo is still fine.
+- Details and rows cut less: each fact stays whole on its line, and a tag
+  is no longer cut at the end of a row.
+- In Arabic, a code card names the language and its lines in the right
+  order.
+- The day headings change at midnight without a new copy.
+
 ## 0.14.1
 
 - Fixes a crash in 0.14.0: the app closed as soon as a message that

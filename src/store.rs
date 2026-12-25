@@ -198,18 +198,35 @@ impl Item {
             },
             _ => &self.text,
         };
-        let line = src
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("");
-        let mut out: String = line.chars().take(120).collect();
-        if line.chars().nth(120).is_some() {
+        let mut lines = src.lines().map(str::trim).filter(|l| !l.is_empty());
+        let line = lines.next().unwrap_or("");
+        // A first line without a letter or a digit, such as the bracket JSON
+        // starts with, says nothing alone: the next lines follow it.
+        let mut joined = String::new();
+        if !line.chars().any(char::is_alphanumeric) {
+            joined.push_str(line);
+            for next in lines.take(TITLE_LINES) {
+                joined.push(' ');
+                joined.extend(next.chars().take(TITLE_LENGTH));
+                if joined.chars().count() > TITLE_LENGTH {
+                    break;
+                }
+            }
+        }
+        let line = if joined.is_empty() { line } else { &joined };
+        let mut out: String = line.chars().take(TITLE_LENGTH).collect();
+        if line.chars().nth(TITLE_LENGTH).is_some() {
             out.push('…');
         }
         out
     }
 }
+
+/// How many letters of an item's text its title shows at most.
+const TITLE_LENGTH: usize = 120;
+
+/// How many more lines a title takes in when the first one says nothing.
+const TITLE_LINES: usize = 6;
 
 /// The formatted versions of a text copy, as the clipboard had them, so a
 /// paste can give them back unchanged.
@@ -1138,6 +1155,22 @@ mod tests {
         assert_eq!(store.embeddings("m").unwrap().len(), 1);
         drop(store);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_title_goes_on_when_the_first_line_is_only_brackets() {
+        let title = |text: &str| item(1, text).title();
+        assert_eq!(title("\n  Lunch at noon \nBring the plan"), "Lunch at noon");
+        assert_eq!(
+            title("{\n  \"name\": \"Sara\",\n  \"city\": \"Riyadh\"\n}"),
+            "{ \"name\": \"Sara\", \"city\": \"Riyadh\" }"
+        );
+        assert_eq!(title("---"), "---");
+        assert_eq!(title(" \n "), "");
+        // Long lines after the brackets are cut as a long first line is.
+        let long = title(&format!("[\n{}", "كلمة ".repeat(5000)));
+        assert_eq!(long.chars().count(), TITLE_LENGTH + 1);
+        assert!(long.starts_with("[ كلمة") && long.ends_with('…'));
     }
 
     #[test]

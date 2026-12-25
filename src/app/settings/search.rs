@@ -168,6 +168,7 @@ impl App {
         section(ui, &t!("settings-search"), |ui| {
             // What the chosen way does, in a few words; without search by
             // meaning, every way finds the words only.
+            let is_meaning_off = d.search_engine == SearchEngine::Off;
             let line = match (d.search_engine, d.search_mode) {
                 (SearchEngine::Off, _) => t!("settings-search-mode-meaning-off"),
                 (_, SearchMode::Hybrid) => t!("search-mode-smart-help"),
@@ -182,15 +183,26 @@ impl App {
                 &mut d.search_mode,
                 def.search_mode,
                 |ui, mode| {
-                    segmented(
-                        ui,
-                        mode,
-                        &[
-                            (SearchMode::Hybrid, t!("search-mode-smart")),
-                            (SearchMode::Semantic, t!("search-mode-meaning")),
-                            (SearchMode::Keyword, t!("search-mode-words")),
-                        ],
-                    )
+                    // Without search by meaning a small typo is fine, so the
+                    // words are not exact, as the search field says too.
+                    let by_words = if is_meaning_off {
+                        t!("search-mode-words-fuzzy")
+                    } else {
+                        t!("search-mode-words")
+                    };
+                    let modes = [
+                        (SearchMode::Hybrid, t!("search-mode-smart")),
+                        (SearchMode::Semantic, t!("search-mode-meaning")),
+                        (SearchMode::Keyword, by_words),
+                    ];
+                    if is_meaning_off {
+                        // What search does now; the saved choice comes back
+                        // with search by meaning.
+                        let mut in_use = SearchMode::Keyword;
+                        ui.add_enabled_ui(false, |ui| segmented(ui, &mut in_use, &modes));
+                    } else {
+                        segmented(ui, mode, &modes);
+                    }
                 },
             );
         });

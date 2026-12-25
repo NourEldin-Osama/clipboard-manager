@@ -9,7 +9,19 @@ pub(crate) fn looks_like_code(s: &str) -> bool {
         .chars()
         .filter(|c| "{}();=<>[]_/\\".contains(*c))
         .count();
-    looks_like_sql(&sample) || (sample.lines().count() > 1 && symbols * 20 > sample.len().max(1))
+    looks_like_sql(&sample)
+        || looks_like_json(&sample)
+        || (sample.lines().count() > 1 && symbols * 20 > sample.len().max(1))
+}
+
+/// JSON with names: it opens with a bracket, a name in quotes follows, and
+/// a colon after it. Long names and values leave it few symbols.
+fn looks_like_json(sample: &str) -> bool {
+    let Some(inside) = sample.trim_start().strip_prefix(['{', '[']) else {
+        return false;
+    };
+    let inside = inside.trim_start_matches(|c: char| c.is_whitespace() || "[{".contains(c));
+    inside.starts_with('"') && (sample.contains("\":") || sample.contains("\" :"))
 }
 
 /// An SQL statement, often one line: a statement word in capitals first and
@@ -485,20 +497,20 @@ pub(super) fn hover_item_buttons(
     };
     let mut buttons = vec![
         (
-            Icon::Delete,
-            hint(&t!("item-delete"), &keys.delete),
-            Command::Delete(it.id),
-        ),
-        (pin.0, pin.1, Command::Pin(it.id)),
-        (
             quick_way.0,
             quick_way.1.clone(),
             Command::Copy(it.id, quick_way.2),
         ),
+        (pin.0, pin.1, Command::Pin(it.id)),
     ];
     if can_open {
         buttons.push((Icon::Open, t!("item-open-details"), Command::Open(it.id)));
     }
+    buttons.push((
+        Icon::Delete,
+        hint(&t!("item-delete"), &keys.delete),
+        Command::Delete(it.id),
+    ));
     buttons
 }
 
@@ -542,6 +554,37 @@ mod tests {
         assert!(looks_like_code("UPDATE users SET name = 'x' WHERE id = 1"));
         assert!(!looks_like_code("Select the items from the list"));
         assert!(!looks_like_code("SELECT YOUR SEAT"));
+    }
+
+    #[test]
+    fn json_reads_as_code_and_bracketed_words_do_not() {
+        // Long names and values: few symbols for its length.
+        assert!(looks_like_code(
+            "{\n  \"customer_name\": \"International Trading and Contracting\"\n}"
+        ));
+        assert!(looks_like_code(
+            "[\n  {\n    \"description\" : \"Delivery to the main warehouse on Thursday, before noon if possible\"\n  }\n]"
+        ));
+        assert!(!looks_like_code("[Draft] Notes for the meeting: \"today\""));
+        assert!(!looks_like_code("{name}, thank you for your order"));
+        assert!(!looks_like_code("[\"To be or not to be\", he said]"));
+    }
+
+    /// The buttons over a row or a card: copying first, Delete last.
+    #[test]
+    fn delete_is_the_last_hover_button() {
+        let it = Item::new(1, Kind::Text, Origin::Clipboard, "Lunch".into());
+        let keys = crate::config::Config::default().keys;
+        let quick_way = quick_copy_way(&keys, 0);
+        for can_open in [false, true] {
+            let icons: Vec<Icon> = hover_item_buttons(&it, &keys, &quick_way, can_open)
+                .into_iter()
+                .map(|(icon, ..)| icon)
+                .collect();
+            assert!(icons.first() == Some(&quick_way.0), "open {can_open}");
+            assert!(icons.last() == Some(&Icon::Delete), "open {can_open}");
+            assert_eq!(icons.contains(&Icon::Open), can_open);
+        }
     }
 
     #[test]

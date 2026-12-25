@@ -5,10 +5,10 @@
 use super::*;
 
 /// The popup's size, in points (list + live preview pane).
-const POPUP_SIZE: Vec2 = Vec2::new(760.0, 520.0);
+const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
 
 /// Width of the reading-end live preview pane inside the quick popup.
-const POPUP_PREVIEW_WIDTH: f32 = 360.0;
+const POPUP_PREVIEW_WIDTH: f32 = 320.0;
 
 /// Where everything in the popup starts and ends, from its sides: its
 /// bar, its search field, its list, its key hints and its error.
@@ -242,13 +242,11 @@ impl App {
     /// off in Settings are left out.
     fn key_hints(&self, ui: &mut Ui) {
         let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
-        let hints = popup_hints(&self.cfg.keys, can_paste);
-        // While searching, how many results there are, as the window says
-        // beside its filters.
-        if !self.list.query.trim().is_empty() {
-            let text = t!("top-results", count = self.results.len());
-            let weak = ui.visuals().weak_text_color();
-            row(ui, |ui| lbl(ui, &text, size::SMALL, weak));
+        let found_nothing = self.results.is_empty() && !self.searching;
+        let mut hints = popup_hints(&self.cfg.keys, can_paste);
+        if found_nothing {
+            // Nothing to paste or copy: only the key for all the others.
+            hints.drain(..hints.len() - 1);
         }
         paint_key_hints(ui, &hints);
     }
@@ -274,9 +272,10 @@ impl App {
         };
         let dark = ui.visuals().dark_mode;
         let weak = ui.visuals().weak_text_color();
-        // Header: kind / language chip, metadata, and source app.
-        row_wrapped(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(space::TINY);
+        // Header, one line: what it is and the program it came from, then
+        // when at the far end. A long program name is cut.
+        row(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = space::TINY;
             let (chip_icon, chip_text) = if is_code(&it) {
                 let lang = crate::code_colors::language_label(&it.text)
                     .map(String::from)
@@ -286,13 +285,17 @@ impl App {
                 (icons::kind(it.kind), it.kind.label())
             };
             icons::chip(ui, chip_icon, &chip_text, kind_color(it.kind));
-            lbl(ui, &when(it.created), size::SMALL, weak);
-            if let Some(app) = it.app.as_deref() {
-                let program = it.program.as_deref().and_then(|p| self.programs.get(p));
-                let name = crate::app::programs::shown_name(app, program);
-                lbl(ui, details::FACTS_DOT, size::SMALL, weak);
-                lbl(ui, &name, size::SMALL, weak);
-            }
+            far(ui, |ui| {
+                lbl(ui, &when(it.created), size::SMALL, weak);
+                if let Some(app) = it.app.as_deref() {
+                    let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+                    let name = crate::app::programs::shown_name(app, program);
+                    let room = ui.available_width();
+                    ui.with_layout(row_layout(), |ui| {
+                        cut_line(ui, &name, room, size::SMALL, weak, Sense::hover());
+                    });
+                }
+            });
         });
         ui.add_space(space::SMALL);
         let bottom_h_id = ui.scope_id().with("popup-preview-bottom-h");
@@ -306,7 +309,7 @@ impl App {
             .auto_shrink([false, false])
             .max_height(content_h)
             .show(ui, |ui| {
-                self.details_content(ui, &it);
+                self.details_content(ui, &it, true);
                 if !it.tags.is_empty() {
                     ui.add_space(space::SMALL);
                     let chips = grid::tag_chips(ui, &it.tags, ui.available_width(), 0.14);
@@ -315,12 +318,15 @@ impl App {
                         Vec2::new(ui.available_width(), 22.0),
                     );
                     let (_, _) = ui.allocate_exact_size(row_rect.size(), Sense::hover());
+                    // The row starts on the side its first tag is written
+                    // from.
+                    let rtl = bidi::starts_rtl(&it.tags[0], i18n::rtl());
                     grid::paint_chips(
                         &ui.painter_at(row_rect),
                         chips,
                         Pos2::new(row_rect.left(), row_rect.center().y),
                         CARD_CHIP_PADDING,
-                        (i18n::rtl(), row_rect),
+                        (rtl, row_rect),
                     );
                 }
             });
@@ -332,64 +338,43 @@ impl App {
             Stroke::new(1.0, line_color(dark)),
         );
         ui.add_space(space::SMALL);
-        // Bottom quick actions & transform chips.
-        let prev = self.win.previous.load(Ordering::SeqCst);
-        let can_paste = paste::exists(prev);
-        let primary_paste = if can_paste { Paste::Yes } else { Paste::No };
-        let primary_label = if can_paste {
-            t!("popup-key-paste")
-        } else {
-            t!("popup-key-copy")
-        };
+        // The same main button as the full window, with its key and the
+        // other ways to copy, then the quiet ones; Delete last.
+        let mut ways = self.ways_to_copy(&it);
+        if let Some(main) = ways.first_mut().filter(|way| way.paste == Paste::Yes) {
+            // The popup's bar names the program already.
+            main.text = t!("item-paste");
+        }
+        let keys = self.cfg.keys.clone();
         let mut copy_action = None;
         let mut toggle_pin = false;
         let mut start_edit = false;
-        row_wrapped(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(space::TINY);
-            let primary = ui.add(
-                egui::Button::new(txt(&primary_label, size::SMALL, Some(Color32::WHITE)))
-                    .fill(button_fill(accent()))
-                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
-            );
-            if primary.clicked() {
-                copy_action = Some(primary_paste);
-            }
-            if it.formatted {
-                let job = pill_job(
-                    &t!("item-paste-plain"),
-                    size::SMALL,
-                    ui.visuals().text_color(),
-                    None,
-                );
-                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
-                    copy_action = Some(Paste::Plain);
-                }
-            }
-            if matches!(it.kind, Kind::Text | Kind::Link) {
-                let job = pill_job(
-                    &t!("details-edit"),
-                    size::SMALL,
-                    ui.visuals().text_color(),
-                    None,
-                );
-                if icons::pill(ui, Icon::Edit, job, accent(), false).clicked() {
-                    start_edit = true;
-                }
-            }
-            let pin_icon = if it.pinned {
-                Icon::PinFilled
-            } else {
-                Icon::Pin
+        let mut delete = false;
+        let can_edit = matches!(it.kind, Kind::Text | Kind::Link);
+        row_of(ui, details::BUTTON_HEIGHT, |ui| {
+            let gap = space::TINY;
+            ui.spacing_mut().item_spacing.x = gap;
+            let quiet_buttons = if can_edit { 3.0 } else { 2.0 };
+            let quiet_width = quiet_buttons * (details::BUTTON_HEIGHT + gap) - gap;
+            copy_action = details::main_button(ui, &ways, quiet_width);
+            // At the far end, in reading order, as Tab goes through them.
+            ui.add_space((ui.available_width() - quiet_width).max(0.0));
+            let mut quiet = |icon: Icon, tip: &str, shade: Option<Color32>| {
+                let size = Vec2::splat(details::BUTTON_HEIGHT);
+                icon_button_ex(ui, icon, tip, size, 16.0, shade, None).clicked()
             };
-            let pin_label = if it.pinned {
-                t!("details-unpin")
+            start_edit = can_edit && quiet(Icon::Edit, &t!("details-edit"), None);
+            toggle_pin = if it.pinned {
+                let shade = pin_color(accent(), dark);
+                quiet(
+                    Icon::PinFilled,
+                    &hint(&t!("item-unpin"), &keys.pin),
+                    Some(shade),
+                )
             } else {
-                t!("item-pin")
+                quiet(Icon::Pin, &hint(&t!("item-pin"), &keys.pin), None)
             };
-            let pin_job = pill_job(&pin_label, size::SMALL, ui.visuals().text_color(), None);
-            if icons::pill(ui, pin_icon, pin_job, accent(), it.pinned).clicked() {
-                toggle_pin = true;
-            }
+            delete = quiet(Icon::Delete, &hint(&t!("item-delete"), &keys.delete), None);
         });
         self.clip_transform_bar(ui, &it);
         let used = ui.cursor().top() - bottom_start;
@@ -401,6 +386,9 @@ impl App {
         }
         if toggle_pin {
             self.run(Command::Pin(it.id));
+        }
+        if delete {
+            self.run(Command::Delete(it.id));
         }
         if start_edit {
             self.editing_clip = Some((it.id, it.text.to_string()));
@@ -453,7 +441,9 @@ impl App {
             )
             .show(ui, |ui| {
                 let width = ui.available_width();
-                self.search_field(ui, width);
+                let searching = !self.list.query.trim().is_empty();
+                let found = (searching && !self.results.is_empty()).then_some(self.results.len());
+                self.search_field(ui, width, found);
                 self.active_inline_filter_pills(ui);
             });
         egui::Panel::bottom("popup-keys")
@@ -489,30 +479,34 @@ impl App {
                     });
                 });
         }
-        let preview_panel = if i18n::rtl() {
-            egui::Panel::left("popup-preview")
-        } else {
-            egui::Panel::right("popup-preview")
-        };
-        let preview_resp = preview_panel
-            .exact_size(POPUP_PREVIEW_WIDTH)
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .inner_margin(Margin::same(space::MEDIUM as i8))
-                    .fill(preview_fill),
-            )
-            .show(ui, |ui| self.popup_preview(ui));
-        let sep_x = if i18n::rtl() {
-            preview_resp.response.rect.right()
-        } else {
-            preview_resp.response.rect.left()
-        };
-        ui.painter().vline(
-            sep_x,
-            preview_resp.response.rect.y_range(),
-            Stroke::new(1.0, line_color(dark)),
-        );
+        // With nothing found there is nothing to preview: the message takes
+        // the whole width.
+        if !self.results.is_empty() {
+            let preview_panel = if i18n::rtl() {
+                egui::Panel::left("popup-preview")
+            } else {
+                egui::Panel::right("popup-preview")
+            };
+            let preview_resp = preview_panel
+                .exact_size(POPUP_PREVIEW_WIDTH)
+                .show_separator_line(false)
+                .frame(
+                    Frame::new()
+                        .inner_margin(Margin::same(space::MEDIUM as i8))
+                        .fill(preview_fill),
+                )
+                .show(ui, |ui| self.popup_preview(ui));
+            let sep_x = if i18n::rtl() {
+                preview_resp.response.rect.right()
+            } else {
+                preview_resp.response.rect.left()
+            };
+            ui.painter().vline(
+                sep_x,
+                preview_resp.response.rect.y_range(),
+                Stroke::new(1.0, line_color(dark)),
+            );
+        }
         egui::CentralPanel::default()
             .frame(
                 Frame::new()

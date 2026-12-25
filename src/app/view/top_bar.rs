@@ -34,7 +34,7 @@ impl App {
                 let stacked = beside < search_field_least(ui, &label);
                 row(ui, |ui| {
                     if !stacked {
-                        self.search_field(ui, beside);
+                        self.search_field(ui, beside, None);
                     }
                     let used = far(ui, |ui| {
                         // On the button background of the controls beside it.
@@ -75,7 +75,7 @@ impl App {
                 });
                 if stacked {
                     ui.add_space(space::SMALL);
-                    row(ui, |ui| self.search_field(ui, room));
+                    row(ui, |ui| self.search_field(ui, room, None));
                 }
                 self.active_inline_filter_pills(ui);
                 ui.add_space(space::TINY);
@@ -96,7 +96,15 @@ impl App {
         self.show_layout(shown);
     }
 
-    pub(super) fn search_field(&mut self, ui: &mut Ui, width: f32) {
+    /// `found`: how many results the popup's search has, shown quietly in
+    /// the field's end, so nothing under it moves while typing.
+    pub(super) fn search_field(&mut self, ui: &mut Ui, width: f32, found: Option<usize>) {
+        let found = found.map(|count| t!("top-results", count = count));
+        let found_width = found.as_ref().map_or(0.0, |found| {
+            let font = FontId::proportional(size::SMALL);
+            let line = ui.fonts_mut(|f| f.layout_no_wrap(found.clone(), font, Color32::WHITE));
+            line.size().x + ui.spacing().item_spacing.x
+        });
         let focused_before = ui
             .memory(|m| m.focused())
             .is_some_and(|id| id == search_id());
@@ -167,6 +175,7 @@ impl App {
                         .text_color(ui.visuals().text_color())
                         .desired_width(
                             (ui.available_width()
+                                - found_width
                                 - search_buttons_width(
                                     ui,
                                     &effective_mode_label(
@@ -245,6 +254,9 @@ impl App {
                             self.list.query.clear();
                             self.list.query_vec = None;
                             self.dirty = true;
+                        }
+                        if let Some(found) = &found {
+                            lbl(ui, found, size::SMALL, ui.visuals().weak_text_color());
                         }
                     });
                 });
@@ -789,8 +801,8 @@ const MODE_NOTE_MARGIN: Margin = Margin::symmetric(MODE_TEXT_START as i8, MODE_N
 /// The room above and below the note's text.
 const MODE_NOTE_DOWN: f32 = 6.0;
 
-/// Honest mode label: when search by meaning is off, show `Words · Fuzzy`
-/// instead of misleading `Smart`.
+/// Honest mode label: when search by meaning is off, search goes by words,
+/// whatever mode is saved.
 fn effective_mode_label(mode: SearchMode, meaning_off: bool) -> String {
     if meaning_off {
         t!("search-mode-words-fuzzy")

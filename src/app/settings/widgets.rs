@@ -61,7 +61,8 @@ const CHOICE_PADDING: Vec2 = Vec2::new(12.0, 7.0);
 /// Options side by side on a track in reading order, each in its own part
 /// of it. The chosen one fills its part, the track's rounded end included,
 /// with the accent's face and edge, so no gray shows around it. Every part
-/// keeps its size under the pointer, so nothing moves.
+/// keeps its size under the pointer, so nothing moves. While the choice is
+/// switched off, the chosen part still reads in full: it is the one in use.
 pub(super) fn segmented<T: PartialEq + Copy, L: AsRef<str>>(
     ui: &mut Ui,
     value: &mut T,
@@ -110,8 +111,9 @@ pub(super) fn segmented<T: PartialEq + Copy, L: AsRef<str>>(
         });
         let corners = part_corners(whole, part, radius::MEDIUM);
         let v = ui.visuals();
-        let p = ui.painter();
+        let mut p = ui.painter().clone();
         if chosen {
+            p.set_opacity(1.0);
             let edge = Stroke::new(1.0, chosen_edge(accent()));
             let face = chosen_face(accent(), dark);
             p.rect(part, corners, face, edge, egui::StrokeKind::Inside);

@@ -513,7 +513,7 @@ settings-card-height-fit = بقدر محتواها
 settings-pinned-on-top = المثبتة في الأعلى
 settings-pinned-on-top-hint = تظهر العناصر المثبتة أولًا أثناء التصفح، وتحتفظ نتائج البحث بترتيبها
 settings-group-by-day = التجميع حسب اليوم
-settings-group-by-day-hint = في عرض القائمة، إظهار عناوين المثبتة واليوم وأمس… أثناء التصفح (لا أثناء البحث)
+settings-group-by-day-hint = إظهار عناوين المثبتة واليوم وأمس… أثناء التصفح (لا أثناء البحث)
 settings-recording = التسجيل
 settings-how-long = مدة بقاء العناصر
 settings-record = تسجيل سجل الحافظة
@@ -665,7 +665,7 @@ settings-strictness-very-close = قريب جدًا
 settings-strictness-custom = مخصص ({ $value })
 settings-search = البحث
 settings-search-mode = طريقة البحث
-settings-search-mode-meaning-off = البحث بالمعنى متوقف، فيجد البحث الكلمات نفسها فقط
+settings-search-mode-meaning-off = البحث بالمعنى متوقف، فيبحث بالكلمات التي تكتبها، ولا يضر خطأ كتابة صغير
 settings-search-mode-help =
     ذكي: يجد العناصر التي تحتوي كلماتك والعناصر التي تحمل المعنى نفسه في قائمة واحدة.
     بالمعنى: بالمعنى فقط (يحتاج نموذج بحث).
@@ -1168,7 +1168,7 @@ tray-tooltip-paused = مدير الحافظة · التسجيل متوقف
 popup-title = اللصق السريع — مدير الحافظة
 popup-pasting-into = اللصق في { $app }
 popup-ready-to-paste = جاهز للصق
-search-mode-words-fuzzy = كلمات · تقريبي
+search-mode-words-fuzzy = بالكلمات
 details-edit = تعديل
 details-save = حفظ
 details-cancel = إلغاء

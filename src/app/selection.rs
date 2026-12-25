@@ -187,30 +187,13 @@ impl App {
         self.scroll_to_selected = true;
     }
 
-    /// With cards stacked in columns, selects the card below the selected
-    /// one in its column, or above it.
+    /// With cards placed on their own (`Grid::places`), selects the card
+    /// below the selected one, or above it.
     pub(super) fn step_in_column(&mut self, down: bool) {
         let Some(at) = self.selected_place() else {
             return self.move_selection(0);
         };
-        let next = self
-            .grid
-            .places
-            .iter()
-            .filter(|(_, p)| (p.left() - at.left()).abs() < 1.0)
-            .filter(|(_, p)| {
-                if down {
-                    p.top() > at.top()
-                } else {
-                    p.top() < at.top()
-                }
-            })
-            .min_by(|(_, a), (_, b)| {
-                (a.top() - at.top())
-                    .abs()
-                    .total_cmp(&(b.top() - at.top()).abs())
-            })
-            .map(|(id, _)| *id);
+        let next = card_in_next_row(&self.grid.places, at, down);
         // Going on from the end shows the weaker matches below.
         if next.is_none() && down && !self.weaker.is_empty() {
             self.show_weaker();
@@ -221,7 +204,7 @@ impl App {
         }
     }
 
-    /// With cards stacked in columns, selects the card in the column
+    /// With cards placed on their own, selects the card in the column
     /// `columns` away whose middle is nearest the selected one's.
     pub(super) fn step_across(&mut self, columns: i32) {
         let Some(at) = self.selected_place() else {
@@ -244,7 +227,7 @@ impl App {
         }
     }
 
-    /// Where the selected card was drawn, with cards stacked in columns.
+    /// Where the selected card was drawn, with cards placed on their own.
     fn selected_place(&self) -> Option<egui::Rect> {
         let id = self.list.selected?;
         self.grid
@@ -255,9 +238,57 @@ impl App {
     }
 }
 
+/// The card in the row below the one `at`, or above it unless `down`: the
+/// one in its column, or the nearest when that row is shorter, so no row is
+/// passed over.
+fn card_in_next_row(places: &[(u64, egui::Rect)], at: egui::Rect, down: bool) -> Option<u64> {
+    let rows_away = |p: &egui::Rect| {
+        if down {
+            p.top() - at.top()
+        } else {
+            at.top() - p.top()
+        }
+    };
+    let columns_away = |p: &egui::Rect| (p.left() - at.left()).abs();
+    places
+        .iter()
+        .filter(|(_, p)| rows_away(p) > 0.0)
+        .min_by(|(_, a), (_, b)| {
+            rows_away(a)
+                .total_cmp(&rows_away(b))
+                .then(columns_away(a).total_cmp(&columns_away(b)))
+        })
+        .map(|(id, _)| *id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Up and down go to the next row: to the card in the same column, or
+    /// to the last one of a shorter row.
+    #[test]
+    fn up_and_down_pass_over_no_row() {
+        let card = |id: u64, column: f32, top: f32| {
+            let corner = egui::Pos2::new(column * 250.0, top);
+            let size = egui::Vec2::new(240.0, 90.0);
+            (id, egui::Rect::from_min_size(corner, size))
+        };
+        let places = [
+            card(1, 0.0, 0.0),
+            card(2, 1.0, 0.0),
+            card(3, 0.0, 130.0),
+            card(4, 1.0, 130.0),
+            card(5, 2.0, 130.0),
+            card(6, 0.0, 230.0),
+        ];
+        let step = |from: usize, down: bool| card_in_next_row(&places, places[from].1, down);
+        assert_eq!(step(1, true), Some(4));
+        assert_eq!(step(4, false), Some(2), "the row above has two cards");
+        assert_eq!(step(4, true), Some(6), "the last row has one");
+        assert_eq!(step(5, true), None);
+        assert_eq!(step(0, false), None);
+    }
 
     #[test]
     fn copy_together_joins_texts_in_order_and_leaves_pictures_out() {
