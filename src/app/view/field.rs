@@ -158,7 +158,11 @@ impl Options {
 
 impl egui::Widget for Field<'_> {
     fn ui(self, ui: &mut Ui) -> egui::Response {
-        let Field { text, options } = self;
+        let Field { text, mut options } = self;
+        if let Some(hint) = options.hint.as_mut().filter(|_| text.is_empty()) {
+            let on_right = options.align.is_some_and(|align| align.x() == Align::Max);
+            hint.map_texts(|words| hint_beside_caret(ui, words, on_right));
+        }
         // egui's own id for the field, on both paths, so a field keeps its
         // cursor when its text gains or loses its right-to-left letters.
         let id = options.id.unwrap_or_else(|| ui.next_auto_id());
@@ -172,6 +176,34 @@ impl egui::Widget for Field<'_> {
             ui.add(options.edit(text, id))
         }
     }
+}
+
+/// Between the text cursor of an empty field and its hint, so the cursor
+/// doesn't stand on the hint's first letter.
+const HINT_GAP: f32 = 4.0;
+
+/// The hint `words` a little apart from the text cursor, which stands at
+/// their left, or at their right when the field's text starts there.
+fn hint_beside_caret(ui: &Ui, words: egui::WidgetText, on_right: bool) -> egui::WidgetText {
+    let font = egui::FontSelection::Default;
+    let mut job = Arc::unwrap_or_clone(words.into_layout_job(ui.style(), font, Align::Center));
+    // egui colors only its own kind of hint text, and paints any other as
+    // text that was typed.
+    let weak = ui.visuals().weak_text_color();
+    for section in &mut job.sections {
+        if section.format.color == Color32::PLACEHOLDER {
+            section.format.color = weak;
+        }
+    }
+    if on_right {
+        // A gap has a letter after it: here one that takes no room.
+        if let Some(format) = job.sections.last().map(|section| section.format.clone()) {
+            job.append("\u{200B}", HINT_GAP, format);
+        }
+    } else if let Some(first) = job.sections.first_mut() {
+        first.leading_space += HINT_GAP;
+    }
+    job.into()
 }
 
 /// `event` puts right-to-left letters in the field.
@@ -1207,6 +1239,70 @@ mod tests {
 
         fn write(&mut self, text: &str) -> egui::FullOutput {
             self.frame(vec![Event::Text(text.into())], |_| {})
+        }
+    }
+
+    /// The cursor of an empty field stands beside its hint, not on its first
+    /// letter: before it, or after it where the text starts on the right.
+    #[test]
+    fn the_cursor_stands_beside_the_hint() {
+        for (align, hint) in [
+            (Align2::LEFT_CENTER, "Search your clipboard"),
+            (Align2::RIGHT_CENTER, "ابحث في اللي نسخته"),
+        ] {
+            let ctx = window();
+            let id = Id::unique("hint");
+            let mut text = String::new();
+            let mut output = egui::FullOutput::default();
+            for time in [1.0, 2.0] {
+                let input = egui::RawInput {
+                    focused: true,
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 200.0))),
+                    ..Default::default()
+                };
+                output = ctx.run_ui(input, |ui| {
+                    let field = Field::singleline(&mut text)
+                        .id(id)
+                        .hint_text(txt(hint, 16.0, None))
+                        .align(align)
+                        .desired_width(300.0);
+                    ui.add(field).request_focus();
+                });
+                output.textures_delta.clear();
+            }
+            let cursor = cursor_and_text(&output).0.expect("a cursor");
+            // Where the hint's letters are, not the box around them.
+            let letters: Vec<(f32, f32)> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(shape) => Some(shape),
+                    _ => None,
+                })
+                .flat_map(|shape| {
+                    let rows = shape.galley.rows.iter();
+                    rows.flat_map(|row| {
+                        let start = shape.pos.x + row.pos.x;
+                        let glyphs = row.row.glyphs.iter().filter(|g| g.advance_width > 0.0);
+                        glyphs.map(move |g| (start + g.pos.x, start + g.pos.x + g.advance_width))
+                    })
+                })
+                .collect();
+            let left = letters.iter().map(|l| l.0).fold(f32::INFINITY, f32::min);
+            let right = letters
+                .iter()
+                .map(|l| l.1)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let gap = if align.x() == Align::Max {
+                cursor - right
+            } else {
+                left - cursor
+            };
+            assert!(
+                (gap - HINT_GAP).abs() < 1.0,
+                "{hint}: cursor at {cursor}, letters {left}..{right}"
+            );
         }
     }
 
