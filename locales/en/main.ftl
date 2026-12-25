@@ -598,7 +598,7 @@ settings-strictness-very-close = Very close
 settings-strictness-custom = Custom ({ $value })
 settings-search = Search
 settings-search-mode = How search works
-settings-search-mode-meaning-off = Search by meaning is off, so search finds exact words only
+settings-search-mode-meaning-off = Search by meaning is off, so search goes by the words you type; a small typo is fine
 settings-search-mode-help =
     Smart: finds items that contain your words and items that mean the same thing, merged into one list.
     Meaning: only by meaning (needs a search model).
@@ -1044,7 +1044,7 @@ tray-tooltip-paused = Clipboard Manager · Recording paused
 popup-title = Quick paste — Clipboard Manager
 popup-pasting-into = Pasting into { $app }
 popup-ready-to-paste = Ready to paste
-search-mode-words-fuzzy = Words · Fuzzy
+search-mode-words-fuzzy = By words
 details-edit = Edit
 details-save = Save
 details-cancel = Cancel

@@ -801,8 +801,8 @@ const MODE_NOTE_MARGIN: Margin = Margin::symmetric(MODE_TEXT_START as i8, MODE_N
 /// The room above and below the note's text.
 const MODE_NOTE_DOWN: f32 = 6.0;
 
-/// Honest mode label: when search by meaning is off, show `Words · Fuzzy`
-/// instead of misleading `Smart`.
+/// Honest mode label: when search by meaning is off, search goes by words,
+/// whatever mode is saved.
 fn effective_mode_label(mode: SearchMode, meaning_off: bool) -> String {
     if meaning_off {
         t!("search-mode-words-fuzzy")
