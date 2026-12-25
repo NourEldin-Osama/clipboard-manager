@@ -441,7 +441,15 @@ pub(super) fn main_button(
             Color32::WHITE,
         );
         let arrow = tip(arrow, &more);
-        egui::Popup::menu(&arrow).show(|ui| {
+        // Up from the popup's button at its bottom, whatever its height, so
+        // it never covers the keys under it.
+        let is_low = rect.center().y > ui.ctx().content_rect().center().y;
+        let side = if is_low {
+            egui::RectAlign::TOP_START
+        } else {
+            egui::RectAlign::BOTTOM_START
+        };
+        egui::Popup::menu(&arrow).align(side).show(|ui| {
             let ways = others.iter().map(|w| (w.text.as_str(), w.keys.as_str()));
             let names = shapes.iter().map(|s| (s.name.as_str(), s.preview.as_str()));
             ui.set_width(menu_width(ui, ways.chain(names)));
@@ -463,6 +471,19 @@ pub(super) fn main_button(
         });
     }
     chosen
+}
+
+/// A pill that adds something, with a thin outline, so it reads as a button
+/// under the facts.
+fn outlined_pill(ui: &mut Ui, job: egui::text::LayoutJob) -> egui::Response {
+    let pill = icons::pill(ui, Icon::Add, job, accent(), false);
+    ui.painter().rect_stroke(
+        pill.rect,
+        CornerRadius::same(radius::ROUND),
+        Stroke::new(1.0, line_color(ui.visuals().dark_mode)),
+        egui::StrokeKind::Inside,
+    );
+    pill
 }
 
 fn name_field_id(id: u64) -> egui::Id {
@@ -535,6 +556,7 @@ impl App {
         let mut add: Option<String> = None;
         let mut filter: Option<String> = None;
         let mut close_input = false;
+        let mut add_name = false;
         row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
             // The remove button at the pill's end, on the left in Arabic.
@@ -659,21 +681,25 @@ impl App {
                     ui.visuals().weak_text_color(),
                     None,
                 );
-                // A thin outline, so the pill reads as a button under the
-                // facts.
-                let pill = icons::pill(ui, Icon::Add, job, accent(), false);
-                ui.painter().rect_stroke(
-                    pill.rect,
-                    CornerRadius::same(radius::ROUND),
-                    Stroke::new(1.0, line_color(ui.visuals().dark_mode)),
-                    egui::StrokeKind::Inside,
-                );
+                let pill = outlined_pill(ui, job);
                 if tip(pill, &hint(&t!("details-add-tag-tip"), &self.cfg.keys.tag)).clicked() {
                     self.tag_input = Some((it.id, String::new()));
                     self.tag_focus = true;
                 }
             }
+            // The name an item has shows over its content; one without says
+            // here that it can have one.
+            let is_naming = self.name_input.as_ref().is_some_and(|(id, _)| *id == it.id);
+            if it.name.is_none() && !is_naming {
+                let weak = ui.visuals().weak_text_color();
+                let job = pill_job(&t!("details-add-name"), size::SMALL, weak, None);
+                let pill = outlined_pill(ui, job);
+                add_name = tip(pill, &hint(&t!("details-add-name-tip"), "F2")).clicked();
+            }
         });
+        if add_name {
+            self.start_naming(it.id, false);
+        }
         if close_input {
             self.tag_input = None;
         }
@@ -1297,25 +1323,29 @@ impl App {
                 let size = tex.resolution_vec2();
                 let max_h = (ui.available_height() - 140.0).max(220.0);
                 let width = ui.available_width();
-                let scale = (width / size.x).min(max_h / size.y).min(1.0);
+                let room = width - 2.0 * space::SMALL;
+                let scale = (room / size.x).min(max_h / size.y).min(1.0);
                 let shown = size * scale;
                 // In the middle of a quiet field as wide as the pane, so a
                 // narrow or small picture leaves no empty side.
-                let field = Vec2::new(width, shown.y.max(LEAST_PICTURE_FIELD));
+                let height = (shown.y + 2.0 * space::SMALL).max(LEAST_PICTURE_FIELD);
+                let field = Vec2::new(width, height);
                 let (field, _) = ui.allocate_exact_size(field, Sense::hover());
                 let dark = ui.visuals().dark_mode;
                 let corners = CornerRadius::same(radius::MEDIUM);
                 ui.painter()
                     .rect_filled(field, corners, theme::picture_field(dark));
                 let place = Rect::from_center_size(field.center(), shown);
-                // It takes the field's corners only where it reaches them.
-                let fills = field.width() - shown.x < 1.0 && field.height() - shown.y < 1.0;
-                let corners = if fills { corners } else { CornerRadius::ZERO };
+                let corners = CornerRadius::same(radius::SMALL);
                 // Large, so in full, in the dark theme too.
                 egui::Image::new((tex.id(), shown))
                     .tint(theme::picture_tint(dark, 1.0))
                     .corner_radius(corners)
                     .paint_at(ui, place);
+                // The edge of a white picture is hard to see on the field.
+                let edge = Stroke::new(1.0, line_color(dark));
+                let outside = egui::StrokeKind::Outside;
+                ui.painter().rect_stroke(place, corners, edge, outside);
             }
             Preview::Loading => {
                 ui.add_space(space::HUGE);

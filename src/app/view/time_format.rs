@@ -28,14 +28,13 @@ pub(super) fn day_month(dt: &chrono::DateTime<chrono::Local>, year: bool) -> Str
 /// results, other sort orders, the Pinned group) they say "Yesterday", the
 /// header's own word.
 pub(super) fn row_time(ts: i64, dated: bool) -> String {
-    use chrono::Datelike;
     let dt = i18n::local(ts);
     match days_ago(ts) {
         0 => i18n::clock(&dt),
         1 if dated => i18n::clock(&dt),
         1 => t!("group-yesterday"),
         2..=6 => i18n::weekday(&dt),
-        _ => day_month(&dt, dt.year() != i18n::local(now()).year()),
+        _ => day_month(&dt, !is_this_year(&dt)),
     }
 }
 
@@ -63,11 +62,28 @@ pub(crate) fn when(ts: i64) -> String {
             let date = t!(
                 "date-weekday-date",
                 weekday = i18n::weekday(&dt),
-                date = day_month(&dt, true)
+                date = day_month(&dt, !is_this_year(&dt))
             );
             t!("time-date-at", date = date, time = time)
         }
     }
+}
+
+/// `when` for a narrow place: a day of this week by its name alone, and an
+/// older one by its date alone.
+pub(super) fn short_when(ts: i64) -> String {
+    let local = i18n::local(ts);
+    let date = match days_ago(ts) {
+        0 | 1 => return when(ts),
+        2..=6 => i18n::weekday(&local),
+        _ => day_month(&local, !is_this_year(&local)),
+    };
+    t!("time-date-at", date = date, time = i18n::clock(&local))
+}
+
+fn is_this_year(date: &chrono::DateTime<chrono::Local>) -> bool {
+    use chrono::Datelike;
+    date.year() == i18n::local(now()).year()
 }
 
 /// The header an item is listed under while browsing: Pinned, or its day.
@@ -121,5 +137,22 @@ mod tests {
         let clock = i18n::clock(&i18n::local(today));
         assert_eq!(row_time(today, true), clock);
         assert_eq!(row_time(today, false), clock);
+    }
+
+    #[test]
+    fn only_a_date_of_another_year_names_its_year() {
+        use chrono::Datelike;
+        let long_ago = now() - 400 * 24 * 60 * 60;
+        let year = i18n::local(long_ago).year().to_string();
+        assert!(when(long_ago).contains(&year));
+        let day = i18n::local(now() - 3 * 24 * 60 * 60);
+        let this_year = i18n::local(now()).year();
+        let says_year = when(day.timestamp()).contains(&day.year().to_string());
+        assert_eq!(says_year, day.year() != this_year);
+        // The short form keeps the time, and one name for the day.
+        let short = short_when(day.timestamp());
+        assert!(short.contains(&i18n::weekday(&day)) && short.contains(&i18n::clock(&day)));
+        assert!(short.len() < when(day.timestamp()).len());
+        assert!(!short_when(long_ago).contains(&i18n::weekday(&i18n::local(long_ago))));
     }
 }

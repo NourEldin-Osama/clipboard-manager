@@ -145,9 +145,8 @@ impl Action {
     /// The icon the app shows for the same action elsewhere.
     fn icon(&self) -> Icon {
         match self {
-            Action::Copy(paste) => paste.icon(),
+            Action::Copy(paste) | Action::CopyGroup(paste) => paste.icon(),
             Action::CopyImageText => Icon::Text,
-            Action::CopyGroup(_) => Icon::Copy,
             Action::PasteInOrder => Icon::List,
             Action::Pin | Action::PinGroup => Icon::Pin,
             Action::Tag | Action::TagGroup => Icon::Tag,

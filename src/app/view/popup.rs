@@ -365,7 +365,7 @@ impl App {
             };
             icons::chip(ui, chip_icon, &chip_text, kind_color(it.kind));
             far(ui, |ui| {
-                lbl(ui, &when(it.created), size::SMALL, weak);
+                lbl(ui, &short_when(it.created), size::SMALL, weak);
                 if let Some(app) = it.app.as_deref() {
                     let program = it.program.as_deref().and_then(|p| self.programs.get(p));
                     let name = crate::app::programs::shown_name(app, program);
