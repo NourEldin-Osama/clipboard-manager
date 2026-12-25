@@ -181,7 +181,8 @@ pub(super) const FACTS_DOT: &str = "·";
 /// Facts one after another in reading order, a dot between each two. Each
 /// fact is a label of its own, in its own direction, so in Arabic a name
 /// and the number of the next fact don't run together. In a wrapped row a
-/// fact that doesn't fit starts the next line; a dot never starts one.
+/// fact that doesn't fit starts the next line whole, and no dot starts or
+/// ends a line.
 fn facts_line(ui: &mut Ui, facts: &[String], color: Color32) {
     let font = FontId::proportional(size::SMALL);
     let dot_width = ui
@@ -189,8 +190,15 @@ fn facts_line(ui: &mut Ui, facts: &[String], color: Color32) {
         .size()
         .x;
     for (n, fact) in facts.iter().enumerate() {
-        if n > 0 && ui.available_size_before_wrap().x >= dot_width {
-            lbl(ui, FACTS_DOT, size::SMALL, color);
+        if n > 0 {
+            let font = FontId::proportional(size::SMALL);
+            let fact_width = line_galley(ui, fact, font, color).size().x;
+            let needed = dot_width + ui.spacing().item_spacing.x + fact_width;
+            if ui.available_size_before_wrap().x < needed {
+                ui.end_row();
+            } else {
+                lbl(ui, FACTS_DOT, size::SMALL, color);
+            }
         }
         lbl(ui, fact, size::SMALL, color);
     }
@@ -1120,9 +1128,10 @@ impl App {
                 let (c, w, code) = (d.chars, d.words, d.monospace);
                 if code {
                     parts.push(t!("details-code-lines", count = it.text.lines().count()));
+                } else {
+                    parts.push(t!("details-characters", count = c));
+                    parts.push(t!("details-words", count = w));
                 }
-                parts.push(t!("details-characters", count = c));
-                parts.push(t!("details-words", count = w));
             }
             Kind::Image => {
                 parts.push(t!(
@@ -1593,7 +1602,8 @@ mod tests {
     /// in English and from the right in Arabic: on one line, each fact
     /// whole with a dot between each two, so the name and the number never
     /// stand side by side; wrapped onto more lines, still in order, and no
-    /// line starts with a dot.
+    /// line starts with a dot. In a pane wider than the widest fact, each
+    /// fact stays whole on its line, and no line ends with a dot.
     fn check_facts_in_reading_order() {
         let ctx = egui::Context::default();
         add_fonts(&ctx);
@@ -1619,6 +1629,7 @@ mod tests {
         let top = wide[0].1.center().y;
         assert!(wide.iter().all(|(_, r)| (r.center().y - top).abs() <= 1.0));
 
+        let widest = wide.iter().map(|(_, r)| r.width()).fold(0.0, f32::max);
         let mut wrapped_at = 0;
         for width in (120..=400).step_by(4).map(|w| w as f32) {
             let drawn = facts_drawn(&ctx, &facts, width);
@@ -1634,6 +1645,13 @@ mod tests {
                 wrapped_at += 1;
             }
             assert!(!line_starts.contains(&FACTS_DOT), "{width}: {drawn:?}");
+            if width > widest + 1.0 {
+                let whole = drawn.iter().filter(|(text, _)| text != FACTS_DOT);
+                assert_eq!(whole.count(), facts.len(), "{width}: {drawn:?}");
+                let dots = drawn.len() - facts.len();
+                let lines = line_starts.len();
+                assert_eq!(dots, facts.len() - lines, "{width}: {drawn:?}");
+            }
             let read: String = drawn.iter().map(|(text, _)| text.as_str()).collect();
             let mut from = 0;
             for mark in ["5:31", "Microsoft", "44", "8"] {

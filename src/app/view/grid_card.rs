@@ -598,7 +598,9 @@ pub(super) fn paint_card_full(
                 .map(String::from)
                 .unwrap_or_else(|| t!("card-code"));
             let lines_text = t!("details-code-lines", count = it.text.lines().count());
-            let header_label = format!("{lang} · {lines_text}");
+            // The name keeps its own direction, so in Arabic the number of
+            // lines stays beside its word.
+            let header_label = format!("{} · {lines_text}", bidi::isolate(&lang));
             let h_room = (header.width() - size::SMALL - space::TINY).max(20.0);
             let h_g = one_line(
                 ui,
@@ -1005,6 +1007,8 @@ pub(super) fn tag_chips(ui: &Ui, tags: &[String], room: f32, rest_tint: f32) -> 
             weak.gamma_multiply(rest_tint),
         )
     };
+    // Room measured for these very chips can come out a rounding short.
+    let room = room + 0.1;
     let all = chips.len();
     let mut shown = all;
     while shown > 0 {

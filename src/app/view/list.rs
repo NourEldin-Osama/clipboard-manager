@@ -1363,6 +1363,64 @@ mod tests {
         painted
     }
 
+    /// A fact too long for the line is cut before the tag, which shows whole
+    /// however wide the row is, in the popup too.
+    fn check_a_tag_keeps_its_room() {
+        let ctx = window_with_icons();
+        let mut it = Item::new(1, Kind::Text, Origin::Clipboard, "#5865F2".into());
+        it.app = Some("Code.exe".into());
+        it.tags = vec!["design".into()];
+        let hit = Hit {
+            id: 1,
+            closeness: None,
+            weak: false,
+            by_meaning: false,
+        };
+        let program = Program {
+            name: "Visual Studio Code".into(),
+            icon: None,
+        };
+        let tag = t!("tags-chip", tag = "design");
+        for tenths in 3800..4400 {
+            let width = tenths as f32 / 10.0;
+            let row = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(width, 46.0));
+            let output = frame(&ctx, egui::RawInput::default(), |ui| {
+                let column = time_column(ui, std::iter::once((&it, false)));
+                paint_row(
+                    ui,
+                    row,
+                    false,
+                    &it,
+                    &hit,
+                    None,
+                    Some(&program),
+                    false,
+                    false,
+                    &[],
+                    true,
+                    None,
+                    false,
+                    false,
+                    column,
+                    1,
+                    false,
+                );
+            });
+            let shown = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(&tag),
+                _ => false,
+            });
+            assert!(shown, "a row {width} wide shows the tag");
+        }
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        a_tag_keeps_its_room,
+        a_tag_keeps_its_room_in_arabic_too,
+        a_tag_keeps_its_room_in_arabic,
+        check_a_tag_keeps_its_room
+    );
+
     /// A row with two lines names its program on the second: the
     /// program's icon at the text column's reading edge, under the title,
     /// and its name 4 points after it, then a dot and one fact for some

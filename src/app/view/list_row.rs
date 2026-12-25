@@ -652,6 +652,9 @@ impl<'a> SecondLine<'a> {
                 paint_text(&mut x, one_line(ui, fact, terms, font.clone(), weak, room));
             }
         }
+        // A cut text can end a fraction past its room, which would leave the
+        // chips too little of theirs.
+        x = x.min(text_end);
         // Opaque: on a row at rest, its tint over the list's color; on a
         // tinted row, the list's own color, so the chip stands out from the
         // row's tint. The tags' chips take the same.
