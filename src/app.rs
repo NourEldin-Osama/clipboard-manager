@@ -26,7 +26,7 @@ use crate::images::{ImageLoader, Size};
 use crate::library::{Library, Removed};
 use crate::paste;
 use crate::search::{self, Filter, Hit, Searcher};
-use crate::store::{looks_like_link, Item, Kind, Origin, Store};
+use crate::store::{text_kind, Item, Kind, Origin, Store};
 use crate::tray::{Tray, TrayCmd};
 use crate::update::{self, Release};
 use crate::worker::{Event, Job, Worker};
@@ -591,6 +591,8 @@ pub struct App {
     backup_job: Option<BackupJob>,
     /// The window that asks for a backup's password, while it is open.
     backup_dialog: Option<BackupDialog>,
+    /// The window for a text the user writes, and its words so far.
+    new_text: view::NewText,
 }
 
 impl App {
@@ -805,6 +807,7 @@ impl App {
             restored: Vec::new(),
             backup_job: None,
             backup_dialog: None,
+            new_text: Default::default(),
             recording: None,
             scroll_to_recording: false,
             record_problem: None,
@@ -1394,11 +1397,7 @@ impl App {
                         Err(e) => log::warn!("keeping the formatting failed: {e:#}"),
                     }
                 }
-                item.kind = if looks_like_link(&t) {
-                    Kind::Link
-                } else {
-                    Kind::Text
-                };
+                item.kind = text_kind(&t);
                 item.text = t.into();
             }
             Captured::Files(f) => {

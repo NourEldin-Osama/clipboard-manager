@@ -802,6 +802,14 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn text_kind(text: &str) -> Kind {
+    if looks_like_link(text) {
+        Kind::Link
+    } else {
+        Kind::Text
+    }
+}
+
 pub fn looks_like_link(s: &str) -> bool {
     let t = s.trim();
     !t.contains(char::is_whitespace)

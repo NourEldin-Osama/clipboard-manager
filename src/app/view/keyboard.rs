@@ -353,6 +353,10 @@ impl App {
         if self.backup_dialog.is_some() && !in_popup {
             return;
         }
+        // So does the window for a new text.
+        if self.new_text.is_open && !in_popup {
+            return;
+        }
         // The licenses, opened from Settings, take the keys while they are
         // open: Esc closes them, not Settings.
         if self.licenses_open && !in_popup {
@@ -535,6 +539,10 @@ impl App {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F11));
         // F2 names the selected item, as it renames a file in Explorer.
         let rename = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F2));
+        // Ctrl+N writes a new text, as it starts a new note elsewhere.
+        if !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::N)) {
+            self.open_new_text(in_popup);
+        }
         let copy = if paste {
             Some(Paste::Yes)
         } else if paste_plain {

@@ -34,6 +34,7 @@ impl App {
         list.push((t!("settings-shortcut-delete"), k.delete.clone()));
         list.push((t!("settings-shortcut-delete-plain"), "Delete".into()));
         list.push((t!("settings-shortcut-undo-delete"), "Ctrl+Z".into()));
+        list.push((t!("settings-shortcut-new-text"), "Ctrl+N".into()));
         // The popup keeps one item selected at a time.
         if !in_popup {
             list.extend(select_rows());

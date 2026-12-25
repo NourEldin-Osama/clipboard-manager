@@ -32,6 +32,7 @@ mod list_row;
 mod menu;
 mod messages;
 mod motion;
+mod new_text;
 mod note;
 mod popup;
 mod theme;
@@ -62,6 +63,7 @@ pub(crate) use keys_sheet::select_rows;
 pub(crate) use list::ListLayoutCache;
 pub(crate) use messages::{Question, UpdateParts};
 pub(crate) use motion::ease_out;
+pub(in crate::app) use new_text::NewText;
 pub(crate) use theme::{
     accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, changed_setting,
     choice_track, chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill,
@@ -367,6 +369,7 @@ impl eframe::App for App {
         self.whats_new(&ctx);
         self.licenses(&ctx);
         self.backup_dialog(&ctx);
+        self.new_text_window(&ctx);
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let r = ctx.content_rect();
             let p = ctx.layer_painter(egui::LayerId::new(
