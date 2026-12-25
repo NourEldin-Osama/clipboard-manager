@@ -439,9 +439,9 @@ impl App {
             copy_action = details::main_button(ui, &ways, &shapes, quiet_width);
             // At the far end, in reading order, as Tab goes through them.
             ui.add_space((ui.available_width() - quiet_width).max(0.0));
-            let mut quiet = |icon: Icon, tip: &str, shade: Option<Color32>| {
+            let mut quiet = |icon: Icon, tip: &str, color: Option<Color32>| {
                 let size = Vec2::splat(details::BUTTON_HEIGHT);
-                icon_button_ex(ui, icon, tip, size, 16.0, shade, None).clicked()
+                icon_button_ex(ui, icon, tip, size, 16.0, None, color).clicked()
             };
             start_edit = can_edit && quiet(Icon::Edit, &t!("details-edit"), None);
             toggle_pin = if it.pinned {
