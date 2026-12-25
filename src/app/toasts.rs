@@ -44,6 +44,11 @@ impl Toast {
         self.update.is_none() && self.question.is_none() && self.how_long != Duration::MAX
     }
 
+    /// The popup leaves it out: it is about an update of the app.
+    pub(super) fn belongs_to_full_window(&self) -> bool {
+        self.update.is_some() || matches!(self.action, Some((_, Command::ShowWhatsNew)))
+    }
+
     /// It holds the text of a copy that wasn't saved: for Show, or in its
     /// Save anyway.
     fn holds_secret(&self) -> bool {
@@ -396,6 +401,22 @@ mod tests {
             message_time("Pictures can't be copied together"),
             KEY_HINT_FOR
         );
+    }
+
+    /// The popup shows no news of an update, only what the user did in it.
+    #[test]
+    fn news_of_an_update_belongs_to_the_full_window() {
+        let timed = Duration::from_secs(2);
+        let mut update = message(1, Duration::MAX);
+        update.update = Some(view::UpdateParts::default());
+        let mut updated = message(2, timed);
+        updated.action = Some(("What's new".into(), Command::ShowWhatsNew));
+        let mut deleted = message(3, timed);
+        deleted.action = Some(("Undo".into(), Command::UndoDelete(1)));
+        assert!(update.belongs_to_full_window());
+        assert!(updated.belongs_to_full_window());
+        assert!(!deleted.belongs_to_full_window());
+        assert!(!message(4, timed).belongs_to_full_window());
     }
 
     /// A full stack pushes out its oldest timed message, never the

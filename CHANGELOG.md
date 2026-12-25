@@ -34,6 +34,8 @@ the notes here before a push that makes a release.
 - Fixed: editing a text in the full window closed by itself, also when
   the popup opened, and Esc while editing in the popup closed the whole
   popup.
+- Fixed: the message after an update covered Paste in the popup. It now
+  shows in the full window only.
 - Fixed: the cursor stood on the first letter of the search hint.
 - Fixed: in Arabic, some lines that wrap had their words in the wrong
   order, and what came after some words touched their last letter.
