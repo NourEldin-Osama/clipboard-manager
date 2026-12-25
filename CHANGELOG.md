@@ -18,11 +18,12 @@ the notes here before a push that makes a release.
 - The popup opens where you are typing in more programs: browsers and
   programs built on them, Word and Visual Studio. It opens above the line
   when there is no room below it.
-- Shift+Enter on an image pastes the text in it.
+- Shift+Enter on an image with text in it pastes that text.
 - The menu beside Paste gives a text in capital letters, in small
   letters, on one line or as tidy JSON.
 - Get started has two new steps, each one click: start when you sign in
-  to Windows, and open the popup with Win+V.
+  to Windows, and open the popup with Win+V, in place of Windows' own
+  history.
 - With nothing selected, the details pane shows three keys instead of
   eleven. F1 shows them all.
 - A picture in the details stands in the middle of the pane.

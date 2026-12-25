@@ -213,6 +213,8 @@ impl App {
                 id
             }
         };
+        // A search or a filter could leave it out of the list.
+        self.list = ListState::fresh();
         self.list.selected = Some(id);
         self.scroll_to_selected = true;
         self.dirty = true;

@@ -146,7 +146,7 @@ list-none-yet-pinned = No pinned items yet
 ## Main window
 
 top-settings = Settings
-top-add = Add files
+top-add = Add
 top-add-files-tip = Write a new text, or add files or a folder to search (you can also drop them on the window)
 top-new-text = New text…
 top-add-files = Add files…
@@ -330,7 +330,7 @@ checklist-paste = Press { $keys } in another program, then paste an item
 checklist-paste-no-key = Open this window over another program, then paste an item
 checklist-pin = Pin an item, so it stays at the top
 checklist-start-at-sign-in = Start when you sign in to Windows
-checklist-win-v = Open it with Win+V too
+checklist-win-v = Open the popup with Win+V, in place of Windows' own history
 checklist-meaning = Turn on search by meaning (optional)
 checklist-set-up = Set up
 checklist-meaning-found = Turn on search by meaning with { $server } on this PC
@@ -839,7 +839,7 @@ settings-shortcut-window-hint = The window with everything: filters, details and
 settings-shortcut-ignore = Don't record the next copy
 settings-shortcut-ignore-hint = Press before copying something private: the next copy is skipped
 settings-shortcut-order = Paste the next item in order
-settings-shortcut-order-hint = Select several items and press it to start. Then each press pastes the next one. With none waiting, other programs keep these keys
+settings-shortcut-order-hint = Select several items and press it to start; each press after that pastes the next one. When no items wait, other programs can use these keys
 settings-shortcut-win-v = Open the quick popup with Win+V
 settings-shortcut-win-v-hint = In place of Windows' clipboard history
 settings-shortcut-win-v-help = Windows' own Win+V stays off while this is on, also when the app is closed. Windows Explorer reads this when it starts, so the change works after it restarts or the next time you sign in. Turning this off, or uninstalling the app, gives Win+V back to Windows.

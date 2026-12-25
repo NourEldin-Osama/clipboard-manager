@@ -160,7 +160,7 @@ list-none-yet-pinned = لا توجد عناصر مثبتة بعد
 ## Main window
 
 top-settings = الإعدادات
-top-add = إضافة ملفات
+top-add = إضافة
 top-add-files-tip = اكتب نصًا جديدًا، أو أضف ملفات أو مجلدًا للبحث فيه (يمكنك أيضًا إفلاتها على النافذة)
 top-new-text = نص جديد…
 top-add-files = إضافة ملفات…
@@ -369,7 +369,7 @@ checklist-paste = اضغط { $keys } في برنامج آخر، ثم الصق ع
 checklist-paste-no-key = افتح هذه النافذة فوق برنامج آخر، ثم الصق عنصرًا
 checklist-pin = ثبّت عنصرًا ليبقى في الأعلى
 checklist-start-at-sign-in = شغّله تلقائيًا عند تسجيل الدخول إلى ويندوز
-checklist-win-v = افتحه بالاختصار Win+V أيضًا
+checklist-win-v = افتح النافذة السريعة بالاختصار Win+V بدلًا من سجل حافظة ويندوز
 checklist-meaning = فعّل البحث بالمعنى (اختياري)
 checklist-set-up = إعداد
 checklist-meaning-found = فعّل البحث بالمعنى مع { $server } على هذا الجهاز
@@ -912,7 +912,7 @@ settings-shortcut-window-hint = النافذة التي فيها كل شيء: ع
 settings-shortcut-ignore = لا تسجّل النسخة التالية
 settings-shortcut-ignore-hint = اضغطه قبل نسخ شيء خاص، فتُتجاهل النسخة التالية
 settings-shortcut-order = لصق العنصر التالي بالترتيب
-settings-shortcut-order-hint = حدد عدة عناصر واضغطه للبدء، ثم تلصق كل ضغطة العنصر التالي. ما دام لا عنصر ينتظر، تبقى هذه المفاتيح للبرامج الأخرى
+settings-shortcut-order-hint = حدد عدة عناصر ثم اضغط الاختصار للبدء، وبعدها تلصق كل ضغطة العنصر التالي. وعندما لا تنتظر أي عناصر، يبقى الاختصار للبرامج الأخرى
 settings-shortcut-win-v = فتح النافذة السريعة بالاختصار Win+V
 settings-shortcut-win-v-hint = بدلًا من محفوظات الحافظة في ويندوز
 settings-shortcut-win-v-help = يبقى اختصار Win+V الخاص بويندوز معطّلًا ما دام هذا مفعّلًا، حتى والتطبيق مغلق. يقرأ مستكشف ويندوز هذا عند بدئه، لذلك يعمل التغيير بعد إعادة تشغيله أو في المرة التالية التي تسجّل فيها الدخول. إيقاف هذا، أو إزالة التطبيق، يعيد Win+V إلى ويندوز.
