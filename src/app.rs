@@ -181,8 +181,19 @@ pub(super) enum ClipTransform {
 pub(super) enum Paste {
     No,
     Yes,
-    /// Pastes text without its formatting.
+    /// Pastes text without its formatting, and a picture as the text in it.
     Plain,
+}
+
+impl Paste {
+    /// The icon of this way to put an item back, in every menu.
+    fn icon(self) -> icons::Icon {
+        match self {
+            Paste::Yes => icons::Icon::Clipboard,
+            Paste::Plain => icons::Icon::Text,
+            Paste::No => icons::Icon::Copy,
+        }
+    }
 }
 
 /// One way to put an item back, as a button or menu entry shows it.
@@ -221,6 +232,23 @@ const GLIDE_FOR: Duration = Duration::from_millis(400);
 const GLIDE_TIME: f32 = 0.2;
 /// The key that undoes the newest delete, named on its message's Undo.
 const UNDO_KEYS: &str = "Ctrl+Z";
+/// The text read in a picture, if there is any.
+fn image_text(it: &Item) -> Option<&Arc<str>> {
+    let read = it.ocr.as_ref().filter(|_| it.kind == Kind::Image)?;
+    (!read.trim().is_empty()).then_some(read)
+}
+
+/// `it` as `paste` puts it back: as plain text, a picture with text in it
+/// goes as that text.
+fn as_put_back(mut it: Item, paste: Paste) -> Item {
+    let read = image_text(&it).filter(|_| paste == Paste::Plain).cloned();
+    if let Some(text) = read {
+        it.kind = Kind::Text;
+        it.text = text;
+    }
+    it
+}
+
 /// The text the app copies or pastes for `it`, when the Advanced settings
 /// change it: without its Markdown marks (text items), without the spaces
 /// and blank lines around it (text and links). None when it stays as it is,
@@ -1229,14 +1257,19 @@ impl App {
 
     /// The ways to put an item back, the main one first: paste into the
     /// program the window opened over, or only copy when there is none.
-    /// Without formatting to leave out, there is no plain-text way.
+    /// The plain-text way is there for text with formatting to leave out and
+    /// for a picture with text in it.
     fn ways_to_copy(&mut self, it: &Item) -> Vec<CopyWay> {
         let keys = self.cfg.keys.clone();
         let way = |text: String, keys: String, paste: Paste| CopyWay { text, keys, paste };
+        let has_image_text = image_text(it).is_some();
         let window = self.win.previous.load(Ordering::SeqCst);
         if !paste::exists(window) {
             let mut ways = vec![way(t!("item-copy"), keys.copy_only, Paste::No)];
-            if it.formatted {
+            if has_image_text {
+                let text = t!("item-copy-image-text");
+                ways.push(way(text, keys.paste_plain, Paste::Plain));
+            } else if it.formatted {
                 ways.push(way(t!("item-copy-plain"), keys.paste_plain, Paste::Plain));
             }
             return ways;
@@ -1246,7 +1279,10 @@ impl App {
             None => t!("item-paste"),
         };
         let mut ways = vec![way(paste, keys.paste, Paste::Yes)];
-        if it.formatted {
+        if has_image_text {
+            let text = t!("item-paste-image-text");
+            ways.push(way(text, keys.paste_plain, Paste::Plain));
+        } else if it.formatted {
             ways.push(way(t!("item-paste-plain"), keys.paste_plain, Paste::Plain));
         }
         ways.push(way(t!("item-copy-only"), keys.copy_only, Paste::No));
@@ -1819,9 +1855,10 @@ impl App {
     /// Puts the item on the clipboard in the background; `finish` reports it
     /// and pastes it.
     fn copy(&mut self, id: u64, paste: Paste) {
-        let Some(mut item) = self.library.get(id).cloned() else {
+        let Some(item) = self.library.get(id).cloned() else {
             return;
         };
+        let mut item = as_put_back(item, paste);
         // Cleaned as the user asked; its formatted versions would bring the
         // old text back, so then it goes as plain text.
         let cleaned = copied_text(&self.cfg, &item);
@@ -2252,6 +2289,30 @@ mod tests {
             seen,
             [(0, 500), (100, 500), (100, 550), (540, 550), (0, 0), (0, 3)]
         );
+    }
+
+    /// As plain text, a picture goes as the text read in it. Without text
+    /// it stays a picture, and so does every other way to put it back.
+    #[test]
+    fn a_picture_goes_as_its_text_when_plain() {
+        let picture = |read: Option<&str>| {
+            let mut item = Item::new(1, Kind::Image, Origin::Clipboard, "".into());
+            item.ocr = read.map(Into::into);
+            item
+        };
+        let with_text = picture(Some("Orders per month"));
+        let sent = as_put_back(with_text.clone(), Paste::Plain);
+        assert_eq!((sent.kind, &*sent.text), (Kind::Text, "Orders per month"));
+        for paste in [Paste::Yes, Paste::No] {
+            let sent = as_put_back(with_text.clone(), paste);
+            assert_eq!(sent.kind, Kind::Image);
+        }
+        for read in [None, Some(" \n")] {
+            let sent = as_put_back(picture(read), Paste::Plain);
+            assert_eq!(sent.kind, Kind::Image, "nothing was read: {read:?}");
+        }
+        let text = Item::new(2, Kind::Text, Origin::Clipboard, "Hello".into());
+        assert_eq!(&*as_put_back(text, Paste::Plain).text, "Hello");
     }
 
     #[test]

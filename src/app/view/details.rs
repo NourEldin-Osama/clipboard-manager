@@ -431,7 +431,8 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
             );
             ui.set_width(width);
             for way in others {
-                if menu_entry(ui, &way.text, &way.keys, None, None).clicked() {
+                let icon = MenuIcon::Glyph(way.paste.icon());
+                if menu_entry(ui, &way.text, &way.keys, None, Some(icon)).clicked() {
                     chosen = Some(way.paste);
                 }
             }

@@ -144,9 +144,9 @@ impl Action {
     /// The icon the app shows for the same action elsewhere.
     fn icon(&self) -> Icon {
         match self {
-            Action::Copy(Paste::Yes) => Icon::Clipboard,
-            Action::Copy(Paste::Plain) | Action::CopyImageText => Icon::Text,
-            Action::Copy(Paste::No) | Action::CopyGroup(_) => Icon::Copy,
+            Action::Copy(paste) => paste.icon(),
+            Action::CopyImageText => Icon::Text,
+            Action::CopyGroup(_) => Icon::Copy,
             Action::Pin | Action::PinGroup => Icon::Pin,
             Action::Tag | Action::TagGroup => Icon::Tag,
             Action::Details => Icon::Open,
@@ -245,7 +245,9 @@ impl App {
             #[cfg(windows)]
             own.push(entry(t!("item-open-in-photos"), "", Action::OpenInPhotos));
             own.push(entry(t!("details-save-image"), "", Action::SaveImage));
-            if it.ocr.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+            // Without a program to paste into, the first entries copy it.
+            let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
+            if can_paste && image_text(it).is_some() {
                 own.push(entry(t!("item-copy-image-text"), "", Action::CopyImageText));
             }
         }
