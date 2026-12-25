@@ -233,23 +233,18 @@ mod tests {
     }
 
     /// Ctrl+1 to 9 reads in order in every place that shows it: the
-    /// popup's hints, this sheet, the empty details pane and Settings,
-    /// Shortcuts.
+    /// popup's hints, this sheet and Settings, Shortcuts.
     fn check_quick_paste_everywhere() {
         let keys = t!("quick-paste-keys");
         let hints = [(keys.clone(), t!("popup-key-quick"))];
         let what = t!("settings-shortcut-quick-paste");
-        let pane_what = t!("details-key-quick");
-        let places: [(&str, Draw); 4] = [
+        let places: [(&str, Draw); 3] = [
             ("popup", &|ui| {
                 super::super::popup::paint_key_hints(ui, &hints)
             }),
             ("sheet", &|ui| {
                 let column = keys_column_width(ui, std::iter::once(keys.as_str()));
                 key_row(ui, &what, &keys, column)
-            }),
-            ("empty pane", &|ui| {
-                super::super::details::key_hint_row(ui, &keys, &pane_what, Color32::GRAY)
             }),
             ("settings", &|ui| shortcut::fixed(ui, &keys)),
         ];

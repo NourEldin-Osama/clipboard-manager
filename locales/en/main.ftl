@@ -394,17 +394,16 @@ details-image-missing = The image file is missing.
 details-text-in-image = Text in image
 details-copy-text = Copy text
 details-select-an-item = Select an item to see it here
-details-key-move = move
+details-keys-to-start =
+    { $count ->
+        [one] One key is enough to start
+        [3] Three keys are enough to start
+       *[other] { $count } keys are enough to start
+    }
+details-key-open = open the popup in any program
+details-key-open-window = open this window in any program
 details-key-paste = paste
-details-key-paste-plain = paste as plain text
-details-key-copy-only = copy
-details-key-quick = paste one of the first nine
-details-key-menu = menu
 details-key-all = all shortcuts
-details-key-pin = pin
-details-key-tag = tag
-details-key-delete = delete
-details-key-clear = clear / hide
 shortcut-needs-modifier-global = Add Ctrl, Alt, Shift or Win
 shortcut-needs-modifier = Add Ctrl, Alt or Shift
 shortcut-press-keys = Press keys…

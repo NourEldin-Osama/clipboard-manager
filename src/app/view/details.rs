@@ -1420,49 +1420,74 @@ impl App {
             .show(ui, |ui| self.empty_details_keys(ui));
     }
 
-    /// The empty pane's content: what to do, and the main keys.
+    /// The empty pane's content: what to do, and the few keys that are
+    /// enough to start with. F1, the last of them, shows all the others.
     fn empty_details_keys(&self, ui: &mut Ui) {
         ui.add_space(space::EMPTY_PAGE);
         ui.vertical_centered(|ui| {
             let weak = ui.visuals().weak_text_color();
-            lbl(ui, &t!("details-select-an-item"), size::BODY, weak);
-            ui.add_space(space::LARGE);
-            let k = &self.cfg.keys;
-            let quick = t!("quick-paste-keys");
+            let open = if self.cfg.popup_hotkey.trim().is_empty() {
+                t!("details-key-open-window")
+            } else {
+                t!("details-key-open")
+            };
             let rows = [
-                ("Up+Down", t!("details-key-move")),
-                (k.paste.as_str(), t!("details-key-paste")),
-                (k.paste_plain.as_str(), t!("details-key-paste-plain")),
-                (k.copy_only.as_str(), t!("details-key-copy-only")),
-                (quick.as_str(), t!("details-key-quick")),
-                ("Shift+F10", t!("details-key-menu")),
+                (self.opening_keys().unwrap_or_default(), open),
+                (self.cfg.keys.paste.trim(), t!("details-key-paste")),
                 ("F1", t!("details-key-all")),
-                (k.pin.as_str(), t!("details-key-pin")),
-                (k.tag.as_str(), t!("details-key-tag")),
-                (k.delete.as_str(), t!("details-key-delete")),
-                ("Escape", t!("details-key-clear")),
             ];
-            for (keys, what) in rows.into_iter().filter(|(k, _)| !k.trim().is_empty()) {
-                key_hint_row(ui, keys, &what, weak);
-            }
+            let rows: Vec<_> = rows.iter().filter(|(keys, _)| !keys.is_empty()).collect();
+            let title = if self.library.items().is_empty() {
+                t!("details-keys-to-start", count = rows.len())
+            } else {
+                t!("details-select-an-item")
+            };
+            lbl(ui, &title, size::BODY, weak);
+            ui.add_space(space::LARGE);
+            key_hint_rows(ui, &rows, weak);
         });
     }
 }
 
-/// One key of the empty pane: its caps and what it does hug a shared
-/// centre line, the caps from the reading start's side.
-pub(super) fn key_hint_row(ui: &mut Ui, keys: &str, what: &str, color: Color32) {
-    row(ui, |ui| {
-        let half = ui.available_width() / 2.0;
-        // Only the first frame after starting can be this narrow.
-        let width = (half - 8.0).max(0.0);
-        let (first, _) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::hover());
-        let mut caps = ui.new_child(egui::UiBuilder::new().max_rect(first).layout(far_layout()));
-        shortcut::keycaps(&mut caps, keys, false);
-        ui.add_space(space::SMALL);
-        lbl(ui, what, size::SMALL, color);
-    });
+/// The keys of the empty pane and what each does, as two columns in the
+/// middle of the pane. In a narrow pane what a key does takes more lines.
+fn key_hint_rows(ui: &mut Ui, rows: &[&(&str, String)], color: Color32) {
+    let font = FontId::proportional(size::SMALL);
+    let widest = |widths: &mut dyn Iterator<Item = f32>| widths.fold(0.0, f32::max);
+    let keys_width = widest(
+        &mut rows
+            .iter()
+            .map(|(keys, _)| shortcut::keycaps_width(ui, keys)),
+    );
+    let text_width = widest(&mut rows.iter().map(|(_, what)| {
+        let line = bidi::job(what, font.clone(), color);
+        ui.fonts_mut(|f| f.layout_job(line)).size().x.ceil()
+    }));
+    let gap = space::MEDIUM;
+    let pane = ui.available_width();
+    let margin = ((pane - keys_width - gap - text_width) / 2.0).max(space::LARGE);
+    // Only the first frame after starting can be too narrow for any text.
+    let text_width = (pane - 2.0 * margin - keys_width - gap).max(1.0);
+    ui.spacing_mut().item_spacing.y = space::TINY;
+    for (keys, what) in rows {
+        row_of(ui, KEY_HINT_ROW, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(margin);
+            let size = Vec2::new(keys_width, KEY_HINT_ROW);
+            ui.allocate_ui_with_layout(size, far_layout(), |ui| {
+                ui.set_min_size(size);
+                shortcut::keycaps(ui, keys, false);
+            });
+            ui.add_space(gap);
+            ui.allocate_ui(Vec2::new(text_width, KEY_HINT_ROW), |ui| {
+                bidi::paragraph(ui, what, font.clone(), color);
+            });
+        });
+    }
 }
+
+/// How tall a row of the empty pane's keys is.
+const KEY_HINT_ROW: f32 = 28.0;
 
 #[cfg(test)]
 mod tests {

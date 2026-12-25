@@ -443,17 +443,19 @@ details-image-missing = ملف الصورة مفقود.
 details-text-in-image = النص في الصورة
 details-copy-text = نسخ النص
 details-select-an-item = اختر عنصرًا لعرضه هنا
-details-key-move = تنقّل
+details-keys-to-start =
+    { $count ->
+        [one] اختصار واحد يكفي للبدء
+        [two] اختصاران يكفيان للبدء
+        [3] ثلاثة اختصارات تكفي للبدء
+        [few] { $count } اختصارات تكفي للبدء
+        [many] { $count } اختصارًا يكفي للبدء
+       *[other] { $count } اختصار يكفي للبدء
+    }
+details-key-open = فتح النافذة السريعة في أي برنامج
+details-key-open-window = فتح هذه النافذة في أي برنامج
 details-key-paste = لصق
-details-key-paste-plain = لصق كنص عادي
-details-key-copy-only = نسخ
-details-key-quick = لصق أحد العناصر التسعة الأولى
-details-key-menu = القائمة
 details-key-all = كل الاختصارات
-details-key-pin = تثبيت
-details-key-tag = وسم
-details-key-delete = حذف
-details-key-clear = مسح / إخفاء
 shortcut-needs-modifier-global = أضف Ctrl أو Alt أو Shift أو Win
 shortcut-needs-modifier = أضف Ctrl أو Alt أو Shift
 shortcut-press-keys = اضغط المفاتيح…
