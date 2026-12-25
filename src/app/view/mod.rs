@@ -34,6 +34,7 @@ mod messages;
 mod motion;
 mod new_text;
 mod note;
+mod order_window;
 mod popup;
 mod theme;
 mod time_format;
@@ -308,6 +309,8 @@ impl eframe::App for App {
         self.notice_outside_show(frame);
         self.popup_logic(ctx);
         self.window_logic(ctx);
+        self.paste_order_logic(ctx);
+        self.order_window_logic(ctx);
         self.note_logic(ctx);
         self.handle_events(ctx);
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
@@ -342,6 +345,7 @@ impl eframe::App for App {
         // Before the main window, so the popup's search field takes the
         // keyboard when it opens.
         self.popup_window(&ctx);
+        self.order_window(&ctx);
         self.note_window(&ctx);
         // Hidden or minimised, the main window draws nothing; the popup may
         // be open meanwhile.

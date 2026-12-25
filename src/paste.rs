@@ -181,13 +181,45 @@ fn modifier_held() -> bool {
         .any(|key| unsafe { GetAsyncKeyState(key.into()) } < 0)
 }
 
+/// Called while a shortcut's keys are still down. The program in front saw
+/// only its Alt go down: let go, that alone opens the program's menu, and
+/// the paste would land there. A key that means nothing, pressed before
+/// Alt comes up, keeps the menu shut.
+#[cfg(windows)]
+pub fn keep_menu_closed() {
+    /// A key code Windows leaves unassigned.
+    const NO_KEY: u16 = 0xE8;
+    if !modifier_held() {
+        return;
+    }
+    if let Err(e) = press(&[(NO_KEY, false), (NO_KEY, true)]) {
+        log::warn!("keeping the program's menu shut failed: {e:#}");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn keep_menu_closed() {}
+
 #[cfg(windows)]
 fn press_ctrl_v() -> anyhow::Result<()> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_V};
+    press(&[
+        (VK_CONTROL, false),
+        (VK_V, false),
+        (VK_V, true),
+        (VK_CONTROL, true),
+    ])
+}
+
+/// Presses keys in the program in front: each key code, and whether it
+/// comes up.
+#[cfg(windows)]
+fn press(keys: &[(u16, bool)]) -> anyhow::Result<()> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_V,
+        MAPVK_VK_TO_VSC,
     };
-    let key = |key: VIRTUAL_KEY, up: bool| INPUT {
+    let input = |&(key, up): &(u16, bool)| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
@@ -199,12 +231,7 @@ fn press_ctrl_v() -> anyhow::Result<()> {
             },
         },
     };
-    let presses = [
-        key(VK_CONTROL, false),
-        key(VK_V, false),
-        key(VK_V, true),
-        key(VK_CONTROL, true),
-    ];
+    let presses: Vec<INPUT> = keys.iter().map(input).collect();
     // SAFETY: `presses` holds `presses.len()` INPUT values of the size given.
     let sent = unsafe {
         SendInput(

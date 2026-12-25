@@ -2,6 +2,7 @@
 //! the history change, showing only the newest answer, and folding the weaker
 //! matches (D74).
 
+use super::selection::Marks;
 use super::*;
 
 pub(super) const QUERY_DEBOUNCE: Duration = Duration::from_millis(180);
@@ -69,7 +70,7 @@ pub(super) struct ListState {
     /// Items selected together with the selected one, in the full window:
     /// Ctrl+click, Shift+click, Shift+arrows or Ctrl+A. Fewer than two
     /// shown means one item is selected (see `App::group`).
-    pub(super) marked: HashSet<u64>,
+    pub(super) marked: Marks,
     /// Where a Shift range starts.
     pub(super) anchor: Option<u64>,
     /// The words the results on show were searched for.
@@ -91,7 +92,7 @@ impl ListState {
             weaker_link: WeakerLink::default(),
             selected: None,
             auto_selected: None,
-            marked: HashSet::new(),
+            marked: Marks::default(),
             anchor: None,
             shown_words: String::new(),
         }

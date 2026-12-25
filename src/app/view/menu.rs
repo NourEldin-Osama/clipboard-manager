@@ -27,6 +27,7 @@ enum Action {
     Delete,
     /// The same for every item selected together.
     CopyGroup(Paste),
+    PasteInOrder,
     PinGroup,
     TagGroup,
     DeleteGroup,
@@ -147,6 +148,7 @@ impl Action {
             Action::Copy(paste) => paste.icon(),
             Action::CopyImageText => Icon::Text,
             Action::CopyGroup(_) => Icon::Copy,
+            Action::PasteInOrder => Icon::List,
             Action::Pin | Action::PinGroup => Icon::Pin,
             Action::Tag | Action::TagGroup => Icon::Tag,
             Action::Details => Icon::Open,
@@ -285,6 +287,9 @@ impl App {
         } else {
             unavailable_paste(text, &k.paste, action)
         }];
+        let text = t!("item-paste-order", count = n);
+        let keys = &self.cfg.paste_order_hotkey;
+        main.push(entry(text, keys, Action::PasteInOrder));
         let text = t!("item-copy-group", count = n);
         main.push(entry(text, &k.copy_only, Action::CopyGroup(Paste::No)));
         let all_pinned = group
@@ -450,6 +455,7 @@ impl App {
             }
             Action::Delete => self.run(Command::Delete(it.id)),
             Action::CopyGroup(paste) => self.run(Command::CopyTogether(self.group(), paste)),
+            Action::PasteInOrder => self.run(Command::PasteInOrder(self.group_as_selected())),
             Action::PinGroup => self.run(Command::PinGroup(self.group())),
             Action::TagGroup => self.group_tag = Some(String::new()),
             Action::DeleteGroup => self.run(Command::DeleteGroup(self.group())),

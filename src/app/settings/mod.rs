@@ -127,7 +127,8 @@ impl App {
         let backend_changed = d.search_backend() != self.cfg.search_backend();
         let keys_changed = d.popup_hotkey != self.cfg.popup_hotkey
             || d.window_hotkey != self.cfg.window_hotkey
-            || d.ignore_next_hotkey != self.cfg.ignore_next_hotkey;
+            || d.ignore_next_hotkey != self.cfg.ignore_next_hotkey
+            || d.paste_order_hotkey != self.cfg.paste_order_hotkey;
         let reader = d.text_reader();
         if reader != self.cfg.text_reader() {
             self.worker.send(Job::SetTextReader(reader.clone()));
@@ -311,6 +312,7 @@ impl App {
         live.popup_hotkey = self.cfg.popup_hotkey.clone();
         live.window_hotkey = self.cfg.window_hotkey.clone();
         live.ignore_next_hotkey = self.cfg.ignore_next_hotkey.clone();
+        live.paste_order_hotkey = self.cfg.paste_order_hotkey.clone();
         if live != self.cfg {
             self.apply_settings(live, &ctx, false);
             // A setting the system refused (start at sign-in, Win+V) snaps
@@ -323,6 +325,7 @@ impl App {
             c.popup_hotkey = d.popup_hotkey.clone();
             c.window_hotkey = d.window_hotkey.clone();
             c.ignore_next_hotkey = d.ignore_next_hotkey.clone();
+            c.paste_order_hotkey = d.paste_order_hotkey.clone();
             self.apply_settings(c, &ctx, false);
         }
         // App::logic turns the global shortcuts back on in the next frame.

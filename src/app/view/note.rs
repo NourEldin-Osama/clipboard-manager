@@ -15,14 +15,16 @@ fn note_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("note")
 }
 
-/// Whether the note's window exists (it may be hidden).
-fn note_made(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.raw.viewports.contains_key(&note_id()))
+/// Whether this window exists (it may be hidden).
+pub(super) fn is_made(ctx: &egui::Context, window: egui::ViewportId) -> bool {
+    ctx.input(|i| i.raw.viewports.contains_key(&window))
 }
 
-fn note_builder() -> egui::ViewportBuilder {
+/// A small window over the other programs that leaves them the keyboard.
+/// `title` tells it apart from the app's others; nothing shows it.
+pub(super) fn quiet_builder(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
-        .with_title(t!("note-title"))
+        .with_title(title)
         .with_decorations(false)
         .with_resizable(false)
         .with_taskbar(false)
@@ -36,7 +38,7 @@ impl App {
     /// the hidden main window keeps drawing, so it can be made. Runs from
     /// `logic`, which runs in every frame.
     pub(super) fn note_logic(&mut self, ctx: &egui::Context) {
-        if self.messages.list.iter().any(|t| t.on_screen) && !note_made(ctx) {
+        if self.messages.list.iter().any(|t| t.on_screen) && !is_made(ctx, note_id()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
@@ -69,8 +71,10 @@ impl App {
             self.note.window_handle = None;
             return;
         }
-        if !note_made(ctx) {
-            ctx.show_viewport_deferred(note_id(), note_builder().with_visible(false), |_, _| {});
+        let title = t!("note-title");
+        if !is_made(ctx, note_id()) {
+            let hidden = quiet_builder(&title).with_visible(false);
+            ctx.show_viewport_deferred(note_id(), hidden, |_, _| {});
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
             return;
@@ -78,9 +82,11 @@ impl App {
         let size = Vec2::new(WIDTH, self.note.height);
         // Placed once, where the pointer is, so it doesn't follow the mouse.
         if self.note.at.is_none() {
-            self.note.at = note_corner(ctx, size);
+            self.note.at = corner(ctx, size, self.room_for_order());
         }
-        let mut builder = note_builder().with_inner_size(size).with_visible(true);
+        let mut builder = quiet_builder(&title)
+            .with_inner_size(size)
+            .with_visible(true);
         if let Some(at) = self.note.at {
             builder = builder.with_position(at);
         }
@@ -89,7 +95,7 @@ impl App {
         // of its own flags changes, which drops the note's: it is checked in
         // every frame.
         if self.note.window_handle.is_none() {
-            self.note.window_handle = find_own_window(&t!("note-title"));
+            self.note.window_handle = find_own_window(&title);
         }
         if let Some(handle) = self.note.window_handle {
             if !keep_quiet(handle) {
@@ -164,20 +170,22 @@ impl App {
     }
 }
 
-/// The note's top-left corner in points: at the bottom right of the screen
-/// with the mouse pointer, or bottom left in Arabic, above the taskbar.
-fn note_corner(ctx: &egui::Context, size: Vec2) -> Option<Pos2> {
+/// The top-left corner in points of a window `size` big at the bottom right
+/// of the screen with the mouse pointer, or bottom left in Arabic: above the
+/// taskbar, and `lifted` over another window there.
+pub(super) fn corner(ctx: &egui::Context, size: Vec2, lifted: f32) -> Option<Pos2> {
     let pointer = crate::screen::pointer()?;
     let zoom = ctx.zoom_factor();
     let pixels = size * pointer.scale * zoom;
     let edge = EDGE * pointer.scale * zoom;
+    let lifted = lifted * pointer.scale * zoom;
     let area = pointer.work_area;
     let x = if i18n::rtl() {
         area.left() + edge
     } else {
         area.right() - edge - pixels.x
     };
-    let corner = Pos2::new(x, area.bottom() - edge - pixels.y);
+    let corner = Pos2::new(x, area.bottom() - edge - lifted - pixels.y);
     Some((corner.to_vec2() / (pointer.scale * zoom)).to_pos2())
 }
 
@@ -272,11 +280,11 @@ pub(super) fn find_own_window(title: &str) -> Option<isize> {
     Some(search.found as isize)
 }
 
-/// Makes the note's window one that a click doesn't bring to the front, so
+/// Makes a window of the app one that a click doesn't bring to the front, so
 /// the keyboard stays with the program you were in, and keeps it off the
 /// taskbar and Alt+Tab. False when the window is gone.
 #[cfg(windows)]
-fn keep_quiet(handle: isize) -> bool {
+pub(super) fn keep_quiet(handle: isize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, IsWindow, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW,
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -299,11 +307,11 @@ fn keep_quiet(handle: isize) -> bool {
 }
 
 #[cfg(not(windows))]
-fn find_own_window(_title: &str) -> Option<isize> {
+pub(super) fn find_own_window(_title: &str) -> Option<isize> {
     None
 }
 
 #[cfg(not(windows))]
-fn keep_quiet(_handle: isize) -> bool {
+pub(super) fn keep_quiet(_handle: isize) -> bool {
     true
 }

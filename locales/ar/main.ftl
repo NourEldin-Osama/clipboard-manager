@@ -254,6 +254,13 @@ item-unpin = إلغاء التثبيت
 item-copy = نسخ
 item-give-name = تسمية…
 item-rename = تغيير الاسم…
+order-window-title = Clipboard Manager: اللصق بالترتيب
+order-title = لصق بالترتيب
+order-count = { $place } من { $total }
+order-close = إيقاف اللصق بالترتيب
+order-next = يلصق العنصر التالي
+order-click = انقر عنصرًا للصقه
+order-pasted = { $name }، تم لصقه
 new-text-title = نص جديد
 new-text-close = إغلاق
 new-text-text = النص
@@ -281,6 +288,14 @@ item-paste-group =
         [few] لصق { $count } عناصر معًا
         [many] لصق { $count } عنصرًا معًا
        *[other] لصق { $count } عنصر معًا
+    }
+item-paste-order =
+    { $count ->
+        [one] لصق عنصر واحد بالترتيب
+        [two] لصق عنصرين بالترتيب
+        [few] لصق { $count } عناصر بالترتيب
+        [many] لصق { $count } عنصرًا بالترتيب
+       *[other] لصق { $count } عنصر بالترتيب
     }
 item-copy-group =
     { $count ->
@@ -334,6 +349,7 @@ group-pin = تثبيت
 group-unpin = إلغاء التثبيت
 group-paste = لصق معًا
 group-tag = إضافة وسم
+group-order = لصق بالترتيب
 group-copy = نسخ معًا
 group-delete = حذف
 group-clear = إلغاء التحديد
@@ -888,6 +904,8 @@ settings-shortcut-window = فتح النافذة الكاملة
 settings-shortcut-window-hint = النافذة التي فيها كل شيء: عوامل التصفية والتفاصيل والإعدادات
 settings-shortcut-ignore = لا تسجّل النسخة التالية
 settings-shortcut-ignore-hint = اضغطه قبل نسخ شيء خاص، فتُتجاهل النسخة التالية
+settings-shortcut-order = لصق العنصر التالي بالترتيب
+settings-shortcut-order-hint = حدد عدة عناصر واضغطه للبدء، ثم تلصق كل ضغطة العنصر التالي. ما دام لا عنصر ينتظر، تبقى هذه المفاتيح للبرامج الأخرى
 settings-shortcut-win-v = فتح النافذة السريعة بالاختصار Win+V
 settings-shortcut-win-v-hint = بدلًا من محفوظات الحافظة في ويندوز
 settings-shortcut-win-v-help = يبقى اختصار Win+V الخاص بويندوز معطّلًا ما دام هذا مفعّلًا، حتى والتطبيق مغلق. يقرأ مستكشف ويندوز هذا عند بدئه، لذلك يعمل التغيير بعد إعادة تشغيله أو في المرة التالية التي تسجّل فيها الدخول. إيقاف هذا، أو إزالة التطبيق، يعيد Win+V إلى ويندوز.

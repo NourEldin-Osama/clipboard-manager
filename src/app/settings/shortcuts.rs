@@ -35,7 +35,7 @@ impl App {
         def: &Config,
         apply_keys: &mut bool,
     ) {
-        let globals: [(ShortcutField, String, String, KeyField); 3] = [
+        let globals: [(ShortcutField, String, String, KeyField); 4] = [
             (
                 ShortcutField::Popup,
                 t!("settings-shortcut-popup"),
@@ -53,6 +53,12 @@ impl App {
                 t!("settings-shortcut-ignore"),
                 t!("settings-shortcut-ignore-hint"),
                 |c| &mut c.ignore_next_hotkey,
+            ),
+            (
+                ShortcutField::PasteOrder,
+                t!("settings-shortcut-order"),
+                t!("settings-shortcut-order-hint"),
+                |c| &mut c.paste_order_hotkey,
             ),
         ];
         let current: Vec<(ShortcutField, String)> = globals

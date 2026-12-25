@@ -132,6 +132,8 @@ pub(super) enum Command {
     DeleteGroup(Vec<u64>),
     /// Puts the items' texts on the clipboard together, and maybe pastes them.
     CopyTogether(Vec<u64>, Paste),
+    /// Lets these items wait, to be pasted one after another.
+    PasteInOrder(Vec<u64>),
     /// Opens what is new in this version over the full window.
     ShowWhatsNew,
     /// Starts the clipboard watcher again after it stopped on crashes.
@@ -208,6 +210,7 @@ enum ShortcutField {
     Popup,
     Window,
     IgnoreNext,
+    PasteOrder,
     Paste,
     PastePlain,
     CopyOnly,
@@ -421,6 +424,8 @@ pub struct App {
     /// The message whose Show is held down: its copy's whole text shows.
     toast_showing: Option<u64>,
     note: NoteState,
+    /// The items waiting to be pasted in order.
+    order: Option<PasteOrder>,
     /// Alt+C was pressed and its copy hasn't come yet.
     skip_next_armed: bool,
     /// Until when rows and cards glide to their new places: after a delete
@@ -683,6 +688,7 @@ impl App {
                 window_handle: None,
                 app_icon: None,
             },
+            order: None,
             skip_next_armed: false,
             glide_until: None,
             undo_history: UndoHistory::default(),
@@ -1030,6 +1036,7 @@ impl App {
             Command::PinGroup(ids) => self.pin_group(&ids),
             Command::DeleteGroup(ids) => self.delete_group(&ids),
             Command::CopyTogether(ids, paste) => self.copy_together(&ids, paste),
+            Command::PasteInOrder(ids) => self.start_paste_order(ids),
             Command::Copy(id, paste) => {
                 self.list.selected = Some(id);
                 let k = &self.cfg.keys;
@@ -1576,6 +1583,7 @@ impl App {
                 toast.on_screen = on_screen;
             }
             Done::Copied { result: Err(e), .. } => self.copy_failed(e),
+            Done::CopiedInOrder { id, outcome } => self.finish_in_order(id, outcome),
             Done::TextCopied(Ok(())) => self.toast(t!("toast-copied-text")),
             Done::CopiedTogether {
                 count,
@@ -1849,10 +1857,22 @@ impl App {
     /// Puts the item on the clipboard in the background; `finish` reports it
     /// and pastes it.
     fn copy(&mut self, id: u64, paste: Paste) {
-        let Some(item) = self.library.get(id).cloned() else {
-            return;
-        };
-        let mut item = as_put_back(item, paste);
+        if let Some(write) = self.write_item(id, paste) {
+            self.background.run(move || {
+                let result = write();
+                Done::Copied { id, paste, result }
+            });
+        }
+    }
+
+    /// The work that puts an item on the clipboard, for the background
+    /// thread; `None` when the item is gone.
+    fn write_item(
+        &self,
+        id: u64,
+        paste: Paste,
+    ) -> Option<impl FnOnce() -> Result<(), CopyError> + Send + 'static> {
+        let mut item = as_put_back(self.library.get(id)?.clone(), paste);
         // Cleaned as the user asked; its formatted versions would bring the
         // old text back, so then it goes as plain text.
         let cleaned = copied_text(&self.cfg, &item);
@@ -1862,7 +1882,7 @@ impl App {
         }
         let flags = self.flags.clone();
         let store = self.library.store().clone();
-        self.background.run(move || {
+        Some(move || {
             let formats = if item.formatted && paste != Paste::Plain && !plain {
                 store.formats(id).unwrap_or_else(|e| {
                     log::warn!("reading the formatting failed: {e:#}");
@@ -1871,11 +1891,10 @@ impl App {
             } else {
                 None
             };
-            let result = write_clipboard(&flags, || {
+            write_clipboard(&flags, || {
                 clipboard::copy_item(&item, &store.images, formats.as_ref())
-            });
-            Done::Copied { id, paste, result }
-        });
+            })
+        })
     }
 
     /// Persists inline edits made to a text or link item.
@@ -2207,6 +2226,7 @@ mod backup;
 pub(crate) mod bidi;
 mod hotkeys;
 mod icons;
+mod paste_order;
 #[cfg(windows)]
 mod photos;
 mod programs;
@@ -2225,6 +2245,7 @@ mod window;
 use background::{Background, CopyError, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
 use hotkeys::*;
+use paste_order::PasteOrder;
 #[cfg(test)]
 pub(crate) fn test_register_icons(ctx: &egui::Context) {
     icons::register(ctx);

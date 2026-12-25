@@ -660,6 +660,11 @@ impl App {
             if tag {
                 self.group_tag = Some(String::new());
             }
+            // No other program has the keyboard now, so the shortcut that
+            // pastes them in order starts it too.
+            if !typing && shortcut::pressed_each(ctx, [&self.cfg.paste_order_hotkey])[0] {
+                self.run_by_key(Command::PasteInOrder(self.group_as_selected()));
+            }
         } else if let Some(id) = self.list.selected {
             if let Some(paste) = copy {
                 self.run_by_key(Command::Copy(id, paste));

@@ -56,6 +56,7 @@ impl App {
         everywhere.extend([
             (t!("settings-shortcut-window"), c.window_hotkey.clone()),
             (t!("settings-shortcut-ignore"), c.ignore_next_hotkey.clone()),
+            (t!("settings-shortcut-order"), c.paste_order_hotkey.clone()),
         ]);
         [
             (t!("settings-shortcuts-local"), list),

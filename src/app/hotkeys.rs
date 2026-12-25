@@ -2,6 +2,7 @@
 //! quick popup with its Explorer restart (D109).
 
 use std::sync::atomic::AtomicU64;
+use std::sync::Mutex;
 
 use global_hotkey::hotkey::Code;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -63,6 +64,17 @@ pub(super) struct HotkeyIds {
     ignore: AtomicU64,
     /// Win+V, which opens the popup too (D109).
     win_v: AtomicU64,
+    /// Pastes the next item in order, while items wait.
+    order: AtomicU64,
+    /// The program in front at each press of `order`, the oldest first,
+    /// until the window takes them.
+    order_presses: Mutex<Vec<paste::Window>>,
+}
+
+impl HotkeyIds {
+    pub(super) fn take_order_presses(&self) -> Vec<paste::Window> {
+        std::mem::take(&mut *self.order_presses.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 const NO_HOTKEY: u64 = u64::MAX;
@@ -134,13 +146,25 @@ impl App {
         let popup = parse(&self.cfg.popup_hotkey);
         let window = parse(&self.cfg.window_hotkey);
         let ignore = parse(&self.cfg.ignore_next_hotkey);
-        let win_v = self.register_win_v(&manager, &[popup, window, ignore]);
+        let order = parse(&self.cfg.paste_order_hotkey);
+        let win_v = self.register_win_v(&manager, &[popup, window, ignore, order]);
         let id = |h: Option<HotKey>| h.map_or(NO_HOTKEY, |h| u64::from(h.id()));
         let ids = &self.hotkey.ids;
         ids.popup.store(id(popup), Ordering::SeqCst);
         ids.window.store(id(window), Ordering::SeqCst);
         ids.ignore.store(id(ignore), Ordering::SeqCst);
         ids.win_v.store(id(win_v), Ordering::SeqCst);
+        ids.order.store(id(order), Ordering::SeqCst);
+        // Registered above only to learn whether another program has it: it
+        // stays the other programs' while no items wait.
+        match &mut self.order {
+            Some(waiting) => waiting.has_key = order.is_some(),
+            None => {
+                if let Some(Err(e)) = order.map(|key| manager.unregister(key)) {
+                    log::warn!("letting go of the paste in order shortcut failed: {e}");
+                }
+            }
+        }
         let (c, flags, focused, win, ids) = (
             ctx.clone(),
             self.flags.clone(),
@@ -172,10 +196,34 @@ impl App {
             } else if pressed == ids.ignore.load(Ordering::SeqCst) {
                 flags.ignore_next.store(true, Ordering::SeqCst);
                 flags.skip_asked.store(true, Ordering::SeqCst);
+            } else if pressed == ids.order.load(Ordering::SeqCst) {
+                paste::keep_menu_closed();
+                let mut presses = ids.order_presses.lock().unwrap_or_else(|e| e.into_inner());
+                presses.push(paste::window_in_front());
             }
             c.request_repaint();
         }));
         self.hotkey.hotkeys = Some(Hotkeys { manager });
+    }
+
+    /// Takes the shortcut that pastes in order from the other programs, or
+    /// gives it back to them. Returns whether that worked.
+    pub(super) fn hold_order_key(&self, hold: bool) -> bool {
+        let Some(hotkeys) = &self.hotkey.hotkeys else {
+            return false;
+        };
+        let Ok(key) = HotKey::from_str(self.cfg.paste_order_hotkey.trim()) else {
+            return false;
+        };
+        let done = if hold {
+            hotkeys.manager.register(key)
+        } else {
+            hotkeys.manager.unregister(key)
+        };
+        if let Err(e) = &done {
+            log::warn!("the paste in order shortcut (held: {hold}): {e}");
+        }
+        done.is_ok()
     }
 
     /// Registers Win+V for the popup while the setting is on (D109). While

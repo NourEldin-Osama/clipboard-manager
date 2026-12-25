@@ -12,6 +12,48 @@ fn texts_together<'a>(items: impl Iterator<Item = &'a Item>) -> (usize, String, 
     (texts.len(), texts.join("\n"), pictures.len())
 }
 
+/// Items selected together, each with its turn: when it was selected.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Marks(HashMap<u64, usize>);
+
+impl FromIterator<u64> for Marks {
+    fn from_iter<T: IntoIterator<Item = u64>>(ids: T) -> Self {
+        let turns = ids.into_iter().enumerate();
+        Self(turns.map(|(turn, id)| (id, turn)).collect())
+    }
+}
+
+impl Marks {
+    pub(super) fn contains(&self, id: &u64) -> bool {
+        self.0.contains_key(id)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Selects one more item, after the others, or lets go of it.
+    fn toggle(&mut self, id: u64) {
+        if self.0.remove(&id).is_none() {
+            let last = self.0.values().max();
+            let turn = last.map_or(0, |last| last + 1);
+            self.0.insert(id, turn);
+        }
+    }
+
+    fn turn(&self, id: u64) -> Option<usize> {
+        self.0.get(&id).copied()
+    }
+}
+
 impl App {
     /// The items selected together, in list order; empty while only one
     /// item is selected.
@@ -27,6 +69,14 @@ impl App {
         group
     }
 
+    /// The items of `group` in the order they were selected in, as they are
+    /// pasted one after another.
+    pub(crate) fn group_as_selected(&self) -> Vec<u64> {
+        let mut group = self.group();
+        group.sort_by_key(|id| self.list.marked.turn(*id));
+        group
+    }
+
     /// Back to one item selected.
     pub(super) fn clear_marks(&mut self) {
         self.list.marked.clear();
@@ -35,22 +85,24 @@ impl App {
 
     pub(super) fn toggle_mark(&mut self, id: u64) {
         if self.list.marked.is_empty() {
-            self.list.marked.extend(self.list.selected);
+            self.list.marked = self.list.selected.into_iter().collect();
         }
-        if !self.list.marked.remove(&id) {
-            self.list.marked.insert(id);
-        }
+        self.list.marked.toggle(id);
         self.list.selected = Some(id);
         self.list.anchor = Some(id);
     }
 
-    /// Selects every item from where the range starts to `id`, in list order.
+    /// Selects every item from where the range starts to `id`, in that order.
     pub(super) fn mark_range(&mut self, id: u64) {
         let from = self.list.anchor.or(self.list.selected).unwrap_or(id);
         let place = |x: u64| self.results.iter().position(|h| h.id == x);
         if let (Some(a), Some(b)) = (place(from), place(id)) {
-            let range = &self.results[a.min(b)..=a.max(b)];
-            self.list.marked = range.iter().map(|h| h.id).collect();
+            let range = self.results[a.min(b)..=a.max(b)].iter().map(|h| h.id);
+            self.list.marked = if a <= b {
+                range.collect()
+            } else {
+                range.rev().collect()
+            };
         }
         self.list.anchor = Some(from);
         self.list.selected = Some(id);
@@ -288,6 +340,20 @@ mod tests {
         assert_eq!(step(4, true), Some(6), "the last row has one");
         assert_eq!(step(5, true), None);
         assert_eq!(step(0, false), None);
+    }
+
+    #[test]
+    fn marks_keep_the_order_they_were_made_in() {
+        let mut marks: Marks = [5, 3].into_iter().collect();
+        marks.toggle(9);
+        marks.toggle(3);
+        marks.toggle(1);
+        marks.toggle(3);
+        let mut ids = vec![1, 3, 5, 9];
+        ids.sort_by_key(|id| marks.turn(*id));
+        assert_eq!(ids, [5, 9, 1, 3]);
+        assert_eq!(marks.len(), 4);
+        assert!(!marks.contains(&2));
     }
 
     #[test]

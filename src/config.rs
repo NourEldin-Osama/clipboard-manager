@@ -630,6 +630,9 @@ pub struct Config {
     /// Opens the full window.
     pub window_hotkey: String,
     pub ignore_next_hotkey: String,
+    /// Pastes the next of the items waiting to be pasted in order. The app
+    /// holds it only while items wait.
+    pub paste_order_hotkey: String,
     /// Win+V opens the quick popup too, in place of Windows' clipboard
     /// history (D109, `win_v.rs`).
     pub win_v: bool,
@@ -729,6 +732,7 @@ impl Default for Config {
             popup_hotkey: "Alt+V".into(),
             window_hotkey: "Alt+Shift+V".into(),
             ignore_next_hotkey: "Alt+C".into(),
+            paste_order_hotkey: "Alt+B".into(),
             win_v: false,
             minimize_after_copy: true,
             skip_secrets: true,

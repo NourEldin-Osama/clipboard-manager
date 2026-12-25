@@ -235,6 +235,17 @@ item-unpin = Unpin
 item-copy = Copy
 item-give-name = Name…
 item-rename = Rename…
+# The small window over other programs with the items to paste one after
+# another. The key's name comes before order-next, as in "Alt+B pastes the
+# next one".
+order-window-title = Clipboard Manager: paste in order
+order-title = Paste in order
+order-count = { $place } of { $total }
+order-close = Stop pasting in order
+order-next = pastes the next one
+order-click = Click an item to paste it
+# Said by screen readers for an item that was pasted.
+order-pasted = { $name }, pasted
 new-text-title = New text
 new-text-close = Close
 new-text-text = Text
@@ -259,6 +270,11 @@ item-paste-group =
     { $count ->
         [one] Paste 1 item
        *[other] Paste { $count } items together
+    }
+item-paste-order =
+    { $count ->
+        [one] Paste 1 item in order
+       *[other] Paste { $count } items in order
     }
 item-copy-group =
     { $count ->
@@ -294,6 +310,7 @@ group-pin = Pin
 group-unpin = Unpin
 group-paste = Paste together
 group-tag = Add a tag
+group-order = Paste in order
 group-copy = Copy together
 group-delete = Delete
 group-clear = Clear the selection
@@ -817,6 +834,8 @@ settings-shortcut-window = Open the full window
 settings-shortcut-window-hint = The window with everything: filters, details and settings
 settings-shortcut-ignore = Don't record the next copy
 settings-shortcut-ignore-hint = Press before copying something private: the next copy is skipped
+settings-shortcut-order = Paste the next item in order
+settings-shortcut-order-hint = Select several items and press it to start. Then each press pastes the next one. With none waiting, other programs keep these keys
 settings-shortcut-win-v = Open the quick popup with Win+V
 settings-shortcut-win-v-hint = In place of Windows' clipboard history
 settings-shortcut-win-v-help = Windows' own Win+V stays off while this is on, also when the app is closed. Windows Explorer reads this when it starts, so the change works after it restarts or the next time you sign in. Turning this off, or uninstalling the app, gives Win+V back to Windows.

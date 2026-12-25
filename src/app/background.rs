@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
+use super::paste_order::InOrder;
 use super::Paste;
 use crate::backup::{Problem, Restored, Step};
 use crate::i18n::log_error;
@@ -90,6 +91,11 @@ pub(super) enum Done {
         pictures: usize,
         paste: Paste,
         result: Result<(), CopyError>,
+    },
+    /// An item of the paste in order was pasted, or why it wasn't.
+    CopiedInOrder {
+        id: u64,
+        outcome: Result<InOrder, CopyError>,
     },
     /// Files read by an import, not saved yet.
     Imported(Vec<Item>),
