@@ -6,8 +6,8 @@ the notes here before a push that makes a release.
 
 ## 0.16.0
 
-- Name any item with F2, and find it by that name. A named item stays,
-  like a pinned one.
+- Name any item with F2 or with Add a name in its details, and find it by
+  that name. A named item stays, like a pinned one.
 - Paste several items one by one: select them, press Alt+B, then each
   Alt+B pastes the next one. A small window shows what comes next, and
   the shortcut can be changed in Settings, Shortcuts and pasting.
@@ -22,18 +22,20 @@ the notes here before a push that makes a release.
 - The menu beside Paste gives a text in capital letters, in small
   letters, on one line or as tidy JSON.
 - Get started has two new steps, each one click: start when you sign in
-  to Windows, and open the popup with Win+V, in place of Windows' own
-  history.
+  to Windows, and make Win+V open the app, not Windows' own history. In
+  a narrow window the steps have the whole window.
 - With nothing selected, the details pane shows three keys instead of
   eleven. F1 shows them all.
 - A picture in the details stands in the middle of the pane.
+- A date of this year leaves the year out.
 - In the Grid view, a short text is larger when its card has room, and a
   link's card says its site once.
-- Fixed: editing a text in the full window closed by itself, and Esc
-  while editing in the popup closed the whole popup.
+- Fixed: editing a text in the full window closed by itself, also when
+  the popup opened, and Esc while editing in the popup closed the whole
+  popup.
 - Fixed: the cursor stood on the first letter of the search hint.
 - Fixed: in Arabic, some lines that wrap had their words in the wrong
-  order.
+  order, and what came after some words touched their last letter.
 
 ## 0.15.0
 
