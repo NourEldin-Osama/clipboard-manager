@@ -763,6 +763,73 @@ mod tests {
         }
     }
 
+    /// The texts `it` is drawn with on a card `height` tall, from the top,
+    /// each with the size of its letters.
+    fn card_texts(it: &Item, height: f32) -> Vec<(String, f32)> {
+        let ctx = crate::test_ui::window();
+        let output = crate::test_ui::frame(&ctx, egui::RawInput::default(), |ui| {
+            let card = Rect::from_min_size(Pos2::ZERO, Vec2::new(240.0, height));
+            paint_card(
+                ui,
+                card,
+                false,
+                it,
+                None,
+                None,
+                None,
+                false,
+                &[],
+                None,
+                false,
+            );
+        });
+        let texts = output.shapes.iter().filter_map(|clipped| {
+            let egui::Shape::Text(text) = &clipped.shape else {
+                return None;
+            };
+            let letters = text.galley.job.sections.first()?.format.font_id.size;
+            Some((text.pos.y, text.galley.text().to_string(), letters))
+        });
+        let mut texts: Vec<_> = texts.collect();
+        texts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let texts = texts.into_iter().map(|(_, text, letters)| (text, letters));
+        texts.collect()
+    }
+
+    /// A short text is drawn larger on a card with room for all of it, and
+    /// in its usual size on a card only as tall as it needs. A word too
+    /// wide for the card isn't broken to be larger.
+    #[test]
+    fn a_short_text_uses_the_room_of_its_card() {
+        let text = |text: &str| Item::new(1, Kind::Text, Origin::Clipboard, text.into());
+        let letters = |it: &Item, height: f32| card_texts(it, height)[0].1;
+        let short = text("Can you send me the updated budget before noon?");
+        assert_eq!(letters(&short, 210.0), size::TITLE);
+        assert_eq!(letters(&short, 104.0), size::LARGE);
+        let address = text("a.rather.long.name@orders.example.com");
+        assert_eq!(letters(&address, 210.0), size::LARGE);
+        let mut named = short.clone();
+        named.name = Some("Reminder".into());
+        let body = &card_texts(&named, 210.0)[1];
+        assert_eq!(body.1, size::BODY, "{body:?}");
+    }
+
+    /// A link's card says its site once, with the rest of the address
+    /// under it, and nothing under a site's first page.
+    #[test]
+    fn a_link_card_says_its_site_once() {
+        let shown = |address: &str| {
+            let it = Item::new(1, Kind::Link, Origin::Clipboard, address.into());
+            let texts = card_texts(&it, 210.0).into_iter();
+            texts.map(|(text, _)| text).collect::<Vec<String>>()
+        };
+        let page = shown("https://www.rust-lang.org/learn");
+        assert_eq!(page[..2], ["rust-lang.org", "/learn"]);
+        let first_page = shown("https://www.rust-lang.org/");
+        assert_eq!(first_page[0], "rust-lang.org");
+        assert_eq!(first_page.len(), page.len() - 1, "{first_page:?}");
+    }
+
     /// A weaker match's card shows no bars, and its program's name takes
     /// their room, as on the card of a match without a meaning score. A
     /// strong match's card shows its bars.
