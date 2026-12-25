@@ -167,14 +167,6 @@ pub(super) enum Command {
     Rename(u64, String),
 }
 
-/// One-shot text transformations offered from the popup preview, details pane,
-/// and item context menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ClipTransform {
-    Trim,
-    StripMarkdown,
-}
-
 /// Whether putting an item back on the clipboard also pastes it into the
 /// program the window opened over. Without such a program it only copies.
 #[derive(Clone, Copy, PartialEq)]
@@ -496,6 +488,8 @@ pub struct App {
     /// The window's size at start was looked at.
     start_size_checked: bool,
     detail: Option<DetailText>,
+    /// The other shapes of the text the details show, and that text.
+    shapes: Option<(Arc<str>, Vec<TextShape>)>,
     research_pending: bool,
     last_search: Instant,
     hotkey: HotkeyState,
@@ -736,6 +730,7 @@ impl App {
             window_state: cc.storage.and_then(|s| s.get_string(WINDOW_KEY)),
             start_size_checked: false,
             detail: None,
+            shapes: None,
             research_pending: false,
             last_search: Instant::now(),
             hotkey: HotkeyState {
@@ -1884,31 +1879,6 @@ impl App {
         });
     }
 
-    /// Copies or pastes a transformed version of a text item (Trim or Strip Markdown).
-    fn copy_transformed(&mut self, id: u64, paste: Paste, transform: ClipTransform) {
-        let Some(mut item) = self.library.get(id).cloned() else {
-            return;
-        };
-        let transformed = match transform {
-            ClipTransform::Trim => item.text.trim().to_string(),
-            ClipTransform::StripMarkdown => {
-                crate::markdown::plain(&item.text, &self.cfg.markdown_marks)
-            }
-        };
-        if transformed.is_empty() {
-            return;
-        }
-        item.text = transformed.into();
-        item.formatted = false;
-        let flags = self.flags.clone();
-        let store = self.library.store().clone();
-        self.background.run(move || {
-            let result =
-                write_clipboard(&flags, || clipboard::copy_item(&item, &store.images, None));
-            Done::Copied { id, paste, result }
-        });
-    }
-
     /// Persists inline edits made to a text or link item.
     fn edit_item_text(&mut self, id: u64, text: String) {
         match self.library.update_text(id, text) {
@@ -2246,6 +2216,7 @@ mod selection;
 mod server_lists;
 mod settings;
 mod shortcut;
+mod text_shapes;
 mod toasts;
 mod undo;
 mod updating;
@@ -2262,6 +2233,7 @@ pub(crate) fn test_register_icons(ctx: &egui::Context) {
 use results::*;
 use server_lists::*;
 use settings::{PendingSend, ServerEditor, SettingsPage};
+use text_shapes::{ClipTransform, TextShape};
 use toasts::*;
 use undo::UndoHistory;
 use updating::*;

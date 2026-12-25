@@ -374,6 +374,18 @@ details-open-in-photos = فتح في تطبيق الصور
 details-show-in-folder = إظهار في المجلد
 details-open-in-browser = فتح في المتصفح
 details-more-ways = طرق أخرى للصق أو النسخ
+item-shape-upper = أحرف كبيرة
+item-shape-lower = أحرف صغيرة
+item-shape-one-line = في سطر واحد
+item-shape-json = ترتيب JSON
+item-shape-lines =
+    { $count ->
+        [one] سطر واحد
+        [two] سطران
+        [few] { $count } أسطر
+        [many] { $count } سطرًا
+       *[other] { $count } سطر
+    }
 details-code-lines =
     { $count ->
         [one] سطر برمجي واحد

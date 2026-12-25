@@ -334,6 +334,17 @@ details-open-in-photos = Open in Photos
 details-show-in-folder = Show in folder
 details-open-in-browser = Open in browser
 details-more-ways = More ways to paste or copy
+# Other shapes of a text, in the menu beside Paste. Each name is written in
+# the shape it gives, where the language has capital letters.
+item-shape-upper = UPPER CASE
+item-shape-lower = lower case
+item-shape-one-line = On one line
+item-shape-json = Tidy JSON
+item-shape-lines =
+    { $count ->
+        [one] 1 line
+       *[other] { $count } lines
+    }
 details-code-lines =
     { $count ->
         [one] 1 line of code

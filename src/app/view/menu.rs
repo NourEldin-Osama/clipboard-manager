@@ -158,7 +158,7 @@ impl Action {
             Action::OpenInPhotos => Icon::Image,
             Action::SaveImage => Icon::Save,
             Action::Name | Action::Edit => Icon::Edit,
-            Action::Transform(_) => Icon::Text,
+            Action::Transform(transform) => transform.icon(),
             Action::CopyColorOther(_) => Icon::Copy,
             Action::IgnoreApp(_) => Icon::EyeOff,
             Action::Delete | Action::DeleteGroup => Icon::Delete,
@@ -430,14 +430,7 @@ impl App {
                     self.details_open = true;
                 }
             }
-            Action::Transform(transform) => {
-                let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
-                    Paste::Yes
-                } else {
-                    Paste::No
-                };
-                self.run(Command::CopyTransformed(it.id, paste, transform));
-            }
+            Action::Transform(transform) => self.put_back_as(it.id, transform),
             Action::CopyColorOther(value) => self.run(Command::CopyText(value)),
             Action::OpenLink => ctx.open_url(egui::OpenUrl::new_tab(it.text.trim())),
             Action::ShowInFolder(place) => self.show_in_folder(&place),

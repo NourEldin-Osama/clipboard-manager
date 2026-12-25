@@ -424,6 +424,7 @@ impl App {
             // The popup's bar names the program already.
             main.text = t!("item-paste");
         }
+        let shapes = self.text_shapes(&it);
         let keys = self.cfg.keys.clone();
         let mut copy_action = None;
         let mut toggle_pin = false;
@@ -435,7 +436,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = gap;
             let quiet_buttons = if can_edit { 3.0 } else { 2.0 };
             let quiet_width = quiet_buttons * (details::BUTTON_HEIGHT + gap) - gap;
-            copy_action = details::main_button(ui, &ways, quiet_width);
+            copy_action = details::main_button(ui, &ways, &shapes, quiet_width);
             // At the far end, in reading order, as Tab goes through them.
             ui.add_space((ui.available_width() - quiet_width).max(0.0));
             let mut quiet = |icon: Icon, tip: &str, shade: Option<Color32>| {
@@ -460,8 +461,8 @@ impl App {
         if (used - bottom_h).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(bottom_h_id, used));
         }
-        if let Some(paste) = copy_action {
-            self.run(Command::Copy(it.id, paste));
+        if let Some(picked) = copy_action {
+            self.put_back(it.id, picked);
         }
         if toggle_pin {
             self.run(Command::Pin(it.id));

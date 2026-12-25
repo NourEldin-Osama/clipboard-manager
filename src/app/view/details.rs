@@ -299,14 +299,28 @@ pub(super) const BUTTON_HEIGHT: f32 = 34.0;
 /// The main button's word is cut no shorter than this.
 const LEAST_LABEL: f32 = 60.0;
 
+/// What was picked on the main button or in the menu beside it.
+#[derive(Clone, Copy)]
+pub(super) enum PutBack {
+    AsItIs(Paste),
+    Shaped(ClipTransform),
+}
+
 /// The details' main button: the main way to put the item back, with its
-/// key, and an arrow to the other ways when there are any. It leaves
-/// `reserved` of the row's width to the buttons after it: a long program
-/// name is cut short when the row has no room for it.
-pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
+/// key, and an arrow to the other ways and the text's other `shapes` when
+/// there are any. It leaves `reserved` of the row's width to the buttons
+/// after it: a long program name is cut short when the row has no room for
+/// it.
+pub(super) fn main_button(
+    ui: &mut Ui,
+    ways: &[CopyWay],
+    shapes: &[TextShape],
+    reserved: f32,
+) -> Option<PutBack> {
     let (main, others) = ways.split_first()?;
     let height = BUTTON_HEIGHT;
-    let arrow_w = if others.is_empty() { 0.0 } else { 30.0 };
+    let has_menu = !others.is_empty() || !shapes.is_empty();
+    let arrow_w = if has_menu { 30.0 } else { 0.0 };
     let key_color = theme::button_keys();
     let keys = ui.fonts_mut(|f| {
         f.layout_no_wrap(
@@ -352,10 +366,10 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
             se: radius::MEDIUM,
         },
     );
-    let (main_round, arrow_round) = match (others.is_empty(), i18n::rtl()) {
-        (true, _) => (CornerRadius::same(radius::MEDIUM), CornerRadius::ZERO),
-        (false, false) => (start, end),
-        (false, true) => (end, start),
+    let (main_round, arrow_round) = match (has_menu, i18n::rtl()) {
+        (false, _) => (CornerRadius::same(radius::MEDIUM), CornerRadius::ZERO),
+        (true, false) => (start, end),
+        (true, true) => (end, start),
     };
     let p = ui.painter();
     p.rect_filled(
@@ -393,8 +407,8 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
     }
     let mut chosen = tip(resp, &hint(&main.text, &main.keys))
         .clicked()
-        .then_some(main.paste);
-    if !others.is_empty() {
+        .then_some(PutBack::AsItIs(main.paste));
+    if has_menu {
         let more = t!("details-more-ways");
         let arrow = ui.interact(
             arrow_rect,
@@ -425,15 +439,22 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
         );
         let arrow = tip(arrow, &more);
         egui::Popup::menu(&arrow).show(|ui| {
-            let width = menu_width(
-                ui,
-                others.iter().map(|w| (w.text.as_str(), w.keys.as_str())),
-            );
-            ui.set_width(width);
+            let ways = others.iter().map(|w| (w.text.as_str(), w.keys.as_str()));
+            let names = shapes.iter().map(|s| (s.name.as_str(), s.preview.as_str()));
+            ui.set_width(menu_width(ui, ways.chain(names)));
             for way in others {
                 let icon = MenuIcon::Glyph(way.paste.icon());
                 if menu_entry(ui, &way.text, &way.keys, None, Some(icon)).clicked() {
-                    chosen = Some(way.paste);
+                    chosen = Some(PutBack::AsItIs(way.paste));
+                }
+            }
+            if !others.is_empty() && !shapes.is_empty() {
+                divider(ui);
+            }
+            for shape in shapes {
+                let icon = MenuIcon::Glyph(shape.transform.icon());
+                if menu_entry(ui, &shape.name, &shape.preview, None, Some(icon)).clicked() {
+                    chosen = Some(PutBack::Shaped(shape.transform));
                 }
             }
         });
@@ -1049,6 +1070,24 @@ impl App {
         }
     }
 
+    pub(super) fn put_back(&mut self, id: u64, picked: PutBack) {
+        match picked {
+            PutBack::AsItIs(paste) => self.run(Command::Copy(id, paste)),
+            PutBack::Shaped(transform) => self.put_back_as(id, transform),
+        }
+    }
+
+    /// Pastes an item's text in another shape, or copies it when there is no
+    /// program to paste into.
+    pub(super) fn put_back_as(&mut self, id: u64, transform: ClipTransform) {
+        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+            Paste::Yes
+        } else {
+            Paste::No
+        };
+        self.run(Command::CopyTransformed(id, paste, transform));
+    }
+
     /// Quick one-click transform chips (`Strip Markdown`, `Trim spaces`)
     /// when applicable to `it`. Color conversion lives beside the swatch in
     /// `details_content`.
@@ -1059,11 +1098,6 @@ impl App {
         if !can_strip_md && !can_trim {
             return;
         }
-        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
-            Paste::Yes
-        } else {
-            Paste::No
-        };
         let mut transform = None;
         row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
@@ -1091,7 +1125,7 @@ impl App {
             }
         });
         if let Some(tr) = transform {
-            self.run(Command::CopyTransformed(it.id, paste, tr));
+            self.put_back_as(it.id, tr);
         }
     }
 
@@ -1108,8 +1142,9 @@ impl App {
                 .ctx()
                 .data(|d| d.get_temp::<f32>(rest_id))
                 .unwrap_or_default();
-            if let Some(paste) = main_button(ui, &ways, reserved) {
-                self.run(Command::Copy(it.id, paste));
+            let shapes = self.text_shapes(it);
+            if let Some(picked) = main_button(ui, &ways, &shapes, reserved) {
+                self.put_back(it.id, picked);
             }
             let rest = ui.scope(|ui| {
                 // A pinned item's pin button says what a click does, with
