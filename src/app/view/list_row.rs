@@ -516,7 +516,8 @@ pub(super) const LEAST_FACT: f32 = 24.0;
 /// A two-line row's second line: the program the item came from with its
 /// icon, one fact about the item, the meaning chip and its tags.
 pub(super) struct SecondLine<'a> {
-    /// The program's name, and its own icon when it has one.
+    /// The program's name, empty for its icon alone, and its own icon when
+    /// it has one.
     program: Option<(String, Option<&'a TextureHandle>)>,
     pub(super) fact: Option<String>,
     /// Smart search found it by its meaning alone.
@@ -562,10 +563,18 @@ impl<'a> SecondLine<'a> {
         if fact.is_none() {
             fact = row_fact(it);
         }
+        // The popup's rows are narrow: what a named item holds takes the
+        // place of its program's name, beside that program's icon.
+        let icon_alone = in_popup && content_under_name(it).is_some();
         let line = Self {
             program: it.app.as_deref().map(|app| {
                 let icon = program.and_then(|p| p.icon.as_ref());
-                (crate::app::programs::shown_name(app, program), icon)
+                let name = if icon_alone {
+                    String::new()
+                } else {
+                    crate::app::programs::shown_name(app, program)
+                };
+                (name, icon)
             }),
             fact,
             by_meaning,
@@ -639,7 +648,11 @@ impl<'a> SecondLine<'a> {
             paint_text(&mut x, one_line(ui, name, &[], font.clone(), weak, room));
         }
         if let Some(fact) = &self.fact {
-            let dot = self.program.is_some().then(|| {
+            let is_after_name = self
+                .program
+                .as_ref()
+                .is_some_and(|(name, _)| !name.is_empty());
+            let dot = is_after_name.then(|| {
                 ui.fonts_mut(|f| f.layout_no_wrap(details::FACTS_DOT.into(), font.clone(), weak))
             });
             let before = dot
