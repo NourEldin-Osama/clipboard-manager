@@ -215,31 +215,32 @@ fn drawn_card_text(
     size: Vec2,
     colored: Option<&Colored>,
 ) -> (Vec<(Arc<egui::Galley>, bool)>, Color32) {
-    if is_short_text(it) {
-        let large = FontId::proportional(size::TITLE);
-        let color = ui.visuals().strong_text_color();
-        // A word wider than the card would break in the middle.
-        let longest = it.text.split_whitespace().max_by_key(|word| word.len());
-        let word_width = longest.map_or(0.0, |word| {
-            let word = word.to_string();
-            ui.fonts_mut(|f| f.layout_no_wrap(word, large.clone(), color))
-                .size()
-                .x
-        });
-        if word_width <= size.x {
-            let (lines, color) = card_text_in(ui, it, terms, size, colored, size::TITLE);
-            let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
-            let all = Vec2::new(size.x, f32::INFINITY);
-            let (all_lines, _) = card_text_in(ui, it, terms, all, colored, size::TITLE);
-            let rows = |lines: &[(Arc<egui::Galley>, bool)]| -> usize {
-                lines.iter().map(|(g, _)| g.rows.len()).sum()
-            };
-            if height <= size.y + 0.5 && rows(&lines) == rows(&all_lines) {
-                return (lines, color);
-            }
+    if is_short_text(it) && words_fit(ui, &it.text, size.x) {
+        // Laid out once, with every line, as this runs in every frame.
+        let whole = Vec2::new(size.x, f32::INFINITY);
+        let (lines, color) = card_text_in(ui, it, terms, whole, colored, size::TITLE);
+        let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
+        if height <= size.y + 0.5 {
+            return (lines, color);
         }
     }
     card_text(ui, it, terms, size, colored)
+}
+
+/// Whether each word of `text` is narrower than `width` in the size of a
+/// title, so none breaks in the middle.
+fn words_fit(ui: &Ui, text: &str, width: f32) -> bool {
+    let longest = text.split_whitespace().max_by_key(|word| word.len());
+    let Some(word) = longest else {
+        return true;
+    };
+    // No letter is wider than its size, so most words need no measuring.
+    if word.chars().count() as f32 * size::TITLE <= width {
+        return true;
+    }
+    let font = FontId::proportional(size::TITLE);
+    let line = ui.fonts_mut(|f| f.layout_no_wrap(word.to_string(), font, Color32::WHITE));
+    line.size().x <= width
 }
 
 /// Whether a card shows `it` as a short text, larger than other texts. A
