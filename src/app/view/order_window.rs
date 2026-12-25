@@ -164,11 +164,19 @@ impl App {
             });
         row_of(ui, FOOTER, |ui| {
             let weak = v.weak_text_color();
-            if order.has_key {
+            if order.waits_for_paste() {
+                let amber = text_shade(AMBER, v.dark_mode);
+                lbl(ui, &t!("toast-paste-failed"), size::SMALL, amber);
+            } else if order.is_done() {
+                lbl(ui, &t!("order-done"), size::SMALL, weak);
+            } else if order.has_key {
                 shortcut::keycaps(ui, &keys, false);
                 lbl(ui, &t!("order-next"), size::SMALL, weak);
-            } else {
+            } else if keys.trim().is_empty() {
                 lbl(ui, &t!("order-click"), size::SMALL, weak);
+            } else {
+                let taken = t!("order-key-taken", keys = keys.trim());
+                lbl(ui, &taken, size::SMALL, weak);
             }
         });
         match asked {
@@ -240,10 +248,15 @@ fn order_row(ui: &mut Ui, order: &PasteOrder, place: usize, name: &str) -> egui:
         flip(rect, Rect::from_min_size(Pos2::new(x, y), size))
     };
     let number_middle = rect.left() + NUMBER_ROOM / 2.0;
+    let is_only_copied = order.is_only_copied(place);
     if is_pasted {
-        let green = text_shade(GREEN, v.dark_mode);
-        let check = at(number_middle - CHECK / 2.0, Vec2::splat(CHECK));
-        icons::paint(&p, check, Icon::Check, green);
+        let (icon, color) = if is_only_copied {
+            (Icon::Copy, AMBER)
+        } else {
+            (Icon::Check, GREEN)
+        };
+        let mark = at(number_middle - CHECK / 2.0, Vec2::splat(CHECK));
+        icons::paint(&p, mark, icon, text_shade(color, v.dark_mode));
     } else {
         paint_text(
             ui,
@@ -260,7 +273,9 @@ fn order_row(ui: &mut Ui, order: &PasteOrder, place: usize, name: &str) -> egui:
     let line = one_line(ui, name, &[], font, color, room);
     let text = at(rect.left() + NUMBER_ROOM, line.size());
     p.galley(text.min, line, color);
-    let spoken = if is_pasted {
+    let spoken = if is_pasted && is_only_copied {
+        t!("order-only-copied", name = name)
+    } else if is_pasted {
         t!("order-pasted", name = name)
     } else {
         name.to_string()

@@ -6,8 +6,10 @@
 
 use super::*;
 
-/// How long the window stays once everything is pasted.
+/// How long the window stays once everything is pasted, and when the last
+/// item still needs the user's own Ctrl+V.
 const DONE_FOR: Duration = Duration::from_millis(1800);
+const COPIED_FOR: Duration = Duration::from_secs(8);
 
 /// The program gets this long to read an item off the clipboard before the
 /// next one takes its place there.
@@ -21,8 +23,11 @@ pub(super) struct PasteOrder {
     /// The shortcut is the app's while the items wait. Without it, a click
     /// on an item still pastes it.
     pub(super) has_key: bool,
-    /// When the window goes, once every item is pasted.
-    closes_at: Option<Instant>,
+    /// Items that were copied but couldn't be pasted into the program: the
+    /// window says so, and how to paste them.
+    only_copied: Vec<u64>,
+    /// Since when every item is pasted; the window goes a little later.
+    done_at: Option<Instant>,
     /// Where the window is, in points, from when it appeared.
     pub(super) at: Option<egui::Pos2>,
     /// The user put the window there themselves.
@@ -39,7 +44,8 @@ impl PasteOrder {
             ids,
             next: 0,
             has_key: false,
-            closes_at: None,
+            only_copied: Vec::new(),
+            done_at: None,
             at: None,
             is_moved: false,
             grip: None,
@@ -51,7 +57,19 @@ impl PasteOrder {
     fn take(&mut self, place: usize) -> Option<u64> {
         let id = *self.ids.get(place)?;
         self.next = place + 1;
+        self.only_copied.retain(|other| *other != id);
         Some(id)
+    }
+
+    /// The item at `place` was copied, and waits for the user's own Ctrl+V.
+    pub(super) fn is_only_copied(&self, place: usize) -> bool {
+        let id = self.ids.get(place);
+        id.is_some_and(|id| self.only_copied.contains(id))
+    }
+
+    /// The item before the next one is on the clipboard but not pasted.
+    pub(super) fn waits_for_paste(&self) -> bool {
+        self.next > 0 && self.is_only_copied(self.next - 1)
     }
 
     /// Every item is pasted.
@@ -93,6 +111,16 @@ impl App {
         self.win.hide();
     }
 
+    /// The shortcut was pressed in the app itself while items wait: the ones
+    /// selected in the full window now take their place.
+    fn start_paste_order_again(&mut self) {
+        let is_in_list = self.focused.load(Ordering::SeqCst) && self.settings.draft.is_none();
+        let ids = self.group_as_selected();
+        if is_in_list && !ids.is_empty() {
+            self.start_paste_order(ids);
+        }
+    }
+
     /// The items stop waiting: the window goes, and the shortcut is the
     /// other programs' again.
     pub(super) fn end_paste_order(&mut self) {
@@ -110,8 +138,9 @@ impl App {
     /// all pasted. Runs in every frame, also while the window is hidden.
     pub(super) fn paste_order_logic(&mut self, ctx: &egui::Context) {
         for target in self.hotkey.ids.take_order_presses() {
-            let next = self.order.as_ref().map(|order| order.next);
-            if let Some(next) = next.filter(|_| target != paste::NO_WINDOW) {
+            if target == paste::NO_WINDOW {
+                self.start_paste_order_again();
+            } else if let Some(next) = self.order.as_ref().map(|order| order.next) {
                 self.paste_from_order(next, target);
             }
         }
@@ -125,11 +154,17 @@ impl App {
             return;
         }
         if !order.is_done() {
-            order.closes_at = None;
+            order.done_at = None;
             return;
         }
         let now = Instant::now();
-        let closes_at = *order.closes_at.get_or_insert(now + DONE_FOR);
+        let stays_for = if order.waits_for_paste() {
+            COPIED_FOR
+        } else {
+            DONE_FOR
+        };
+        let shown_since = *order.done_at.get_or_insert(now);
+        let closes_at = shown_since + stays_for;
         if now >= closes_at {
             self.end_paste_order();
         } else {
@@ -165,8 +200,8 @@ impl App {
         });
     }
 
-    /// An item of the order was pasted, or only copied; then the message
-    /// says so, on the screen while notes are on.
+    /// An item of the order was pasted, or only copied; then the window says
+    /// so, and a message says why, on the screen while notes are on.
     pub(super) fn finish_in_order(&mut self, id: u64, outcome: Result<InOrder, CopyError>) {
         let outcome = match outcome {
             Ok(outcome) => outcome,
@@ -188,6 +223,9 @@ impl App {
             InOrder::OutOfReach => t!("toast-copied-admin"),
             InOrder::Failed => t!("toast-paste-failed"),
         };
+        if let Some(order) = &mut self.order {
+            order.only_copied.push(id);
+        }
         let on_screen = self.note_wanted();
         self.toast_with(text, Duration::from_secs(8)).on_screen = on_screen;
     }
@@ -209,6 +247,21 @@ mod tests {
         // A click goes back to one, and on from there.
         assert_eq!(order.take(0), Some(7));
         assert_eq!(order.take(order.next), Some(8));
+    }
+
+    /// An item that couldn't be pasted says so until it is asked for again.
+    #[test]
+    fn an_item_only_copied_waits_for_the_users_paste() {
+        let mut order = PasteOrder::new(vec![7, 8]);
+        order.take(0);
+        assert!(!order.waits_for_paste());
+        order.only_copied.push(7);
+        assert!(order.waits_for_paste());
+        assert!(order.is_only_copied(0) && !order.is_only_copied(1));
+        order.take(1);
+        assert!(!order.waits_for_paste(), "the one after it was pasted");
+        order.take(0);
+        assert!(!order.is_only_copied(0), "it is tried again");
     }
 
     #[test]

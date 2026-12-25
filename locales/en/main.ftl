@@ -244,8 +244,11 @@ order-count = { $place } of { $total }
 order-close = Stop pasting in order
 order-next = pastes the next one
 order-click = Click an item to paste it
-# Said by screen readers for an item that was pasted.
+order-key-taken = Another program uses { $keys }. Click an item
+order-done = All pasted
+# Said by screen readers for an item that was pasted, or couldn't be.
 order-pasted = { $name }, pasted
+order-only-copied = { $name }, copied but not pasted
 new-text-title = New text
 new-text-close = Close
 new-text-text = Text
