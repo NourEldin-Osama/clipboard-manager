@@ -101,6 +101,7 @@ impl App {
             .map(|id| self.library.get(*id).map(row_title).unwrap_or_default())
             .collect();
         let keys = self.cfg.paste_order_hotkey.clone();
+        let is_key_used_twice = self.is_order_key_used_twice();
         let mut asked = None;
         let v = ui.visuals().clone();
         let fill = if v.dark_mode {
@@ -147,10 +148,16 @@ impl App {
             });
         });
         let height = names.len().min(MOST_ROWS) as f32 * ROW;
+        let scroll_bar_room = if names.len() > MOST_ROWS {
+            space::MEDIUM
+        } else {
+            0.0
+        };
         egui::ScrollArea::vertical()
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - scroll_bar_room);
                 for (place, name) in names.iter().enumerate() {
                     let row = order_row(ui, order, place, name);
                     if place == order.next {
@@ -172,7 +179,7 @@ impl App {
             } else if order.has_key {
                 shortcut::keycaps(ui, &keys, false);
                 lbl(ui, &t!("order-next"), size::SMALL, weak);
-            } else if keys.trim().is_empty() {
+            } else if keys.trim().is_empty() || is_key_used_twice {
                 lbl(ui, &t!("order-click"), size::SMALL, weak);
             } else {
                 let taken = t!("order-key-taken", keys = keys.trim());

@@ -97,6 +97,7 @@ fn win_v_error(e: &anyhow::Error) -> String {
 
 impl App {
     pub(super) fn register_hotkeys(&mut self, ctx: &egui::Context) {
+        let is_order_key_used_twice = self.is_order_key_used_twice();
         self.hotkey.hotkeys = None;
         self.hotkey.paused = false;
         self.hotkey.error = None;
@@ -146,7 +147,11 @@ impl App {
         let popup = parse(&self.cfg.popup_hotkey);
         let window = parse(&self.cfg.window_hotkey);
         let ignore = parse(&self.cfg.ignore_next_hotkey);
-        let order = parse(&self.cfg.paste_order_hotkey);
+        let order = if is_order_key_used_twice {
+            None
+        } else {
+            parse(&self.cfg.paste_order_hotkey)
+        };
         let win_v = self.register_win_v(&manager, &[popup, window, ignore, order]);
         let id = |h: Option<HotKey>| h.map_or(NO_HOTKEY, |h| u64::from(h.id()));
         let ids = &self.hotkey.ids;
@@ -212,6 +217,9 @@ impl App {
         let Some(hotkeys) = &self.hotkey.hotkeys else {
             return false;
         };
+        if self.is_order_key_used_twice() {
+            return false;
+        }
         let Ok(key) = HotKey::from_str(self.cfg.paste_order_hotkey.trim()) else {
             return false;
         };
@@ -220,10 +228,28 @@ impl App {
         } else {
             hotkeys.manager.unregister(key)
         };
-        if let Err(e) = &done {
-            log::warn!("the paste in order shortcut (held: {hold}): {e}");
+        match &done {
+            // Another program may have had it when the app started.
+            Ok(()) => {
+                let id = u64::from(key.id());
+                self.hotkey.ids.order.store(id, Ordering::SeqCst);
+            }
+            Err(e) => log::warn!("the paste in order shortcut (held: {hold}): {e}"),
         }
         done.is_ok()
+    }
+
+    /// The shortcut that pastes in order has the keys of another shortcut
+    /// of the app's, which keeps them. Settings says so beside both.
+    pub(super) fn is_order_key_used_twice(&self) -> bool {
+        let key = |keys: &str| HotKey::from_str(keys.trim()).ok().map(|key| key.id());
+        let order = key(&self.cfg.paste_order_hotkey);
+        let others = [
+            &self.cfg.popup_hotkey,
+            &self.cfg.window_hotkey,
+            &self.cfg.ignore_next_hotkey,
+        ];
+        order.is_some() && others.into_iter().any(|keys| key(keys) == order)
     }
 
     /// Registers Win+V for the popup while the setting is on (D109). While
