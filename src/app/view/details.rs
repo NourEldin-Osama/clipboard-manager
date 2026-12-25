@@ -1738,7 +1738,11 @@ mod tests {
             // line empty.
             for row in &text.galley.rows {
                 if !row.row.glyphs.is_empty() {
-                    let rect = row.rect_without_leading_space();
+                    // From the leftmost mark, which may not be the first.
+                    let mut rect = row.rect_without_leading_space();
+                    let marks = row.row.glyphs.iter().map(|glyph| glyph.pos.x);
+                    let leftmost = marks.fold(f32::INFINITY, f32::min);
+                    rect.min.x = row.pos.x + leftmost;
                     drawn.push((row.row.text(), rect.translate(text.pos.to_vec2())));
                 }
             }
@@ -1787,6 +1791,19 @@ mod tests {
         }
         let top = wide[0].1.center().y;
         assert!(wide.iter().all(|(_, r)| (r.center().y - top).abs() <= 1.0));
+
+        // A last letter whose dot is drawn apart keeps its room too.
+        let facts_ending_in_dots = [
+            t!("details-characters", count = 7),
+            t!("details-words", count = 1),
+            t!("details-has-text"),
+        ];
+        let drawn = facts_drawn(&ctx, &facts_ending_in_dots, 800.0);
+        for pair in drawn.windows(2) {
+            let (before, after) = (pair[0].1, pair[1].1);
+            let gap = (after.left() - before.right()).max(before.left() - after.right());
+            assert!(gap >= space::SMALL - 1.5, "{gap} between {pair:?}");
+        }
 
         let widest = wide.iter().map(|(_, r)| r.width()).fold(0.0, f32::max);
         let mut wrapped_at = 0;
