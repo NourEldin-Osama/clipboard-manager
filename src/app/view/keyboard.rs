@@ -578,6 +578,14 @@ impl App {
             }
             self.step_or_extend(shift, |app| app.move_selection(delta));
         }
+        // In the popup's rows the arrows across have nothing to move to:
+        // they go through the kinds, unless they move the cursor in a query.
+        if in_popup && self.list.query.is_empty() && (left || right) {
+            let plain = ctx.input(|i| i.modifiers.is_none());
+            if plain && left != right {
+                self.step_kind(right != i18n::rtl());
+            }
+        }
         if grid {
             // Cards fill from the reading start, so in Arabic the next card is
             // to the left.

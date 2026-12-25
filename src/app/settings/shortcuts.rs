@@ -255,6 +255,10 @@ impl App {
         let built_in = [
             (t!("settings-shortcut-move"), "Up+Down".to_string()),
             (t!("settings-shortcut-move-grid"), "Left+Right".to_string()),
+            (
+                t!("settings-shortcut-popup-kinds"),
+                "Left+Right".to_string(),
+            ),
             (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
             (t!("settings-shortcut-delete-plain"), "Delete".to_string()),
             (t!("settings-shortcut-undo-delete"), "Ctrl+Z".to_string()),

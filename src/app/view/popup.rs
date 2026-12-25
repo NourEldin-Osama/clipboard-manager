@@ -10,9 +10,27 @@ const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
 /// Width of the reading-end live preview pane inside the quick popup.
 const POPUP_PREVIEW_WIDTH: f32 = 320.0;
 
+/// A button in the popup's bar: how big it is, and its icon.
+const BAR_BUTTON: f32 = 30.0;
+const BAR_ICON: f32 = 15.0;
+
 /// Where everything in the popup starts and ends, from its sides: its
 /// bar, its search field, its list, its key hints and its error.
 const POPUP_EDGE: i8 = space::MEDIUM as i8;
+
+/// Between two kinds in the popup's bar.
+const KINDS_GAP: f32 = 2.0;
+
+/// The kind after `chosen` in `kinds`, or before it; the row goes around.
+fn kind_beside(kinds: &[Filter], chosen: Filter, forward: bool) -> Filter {
+    let count = kinds.len();
+    let at = kinds.iter().position(|&kind| kind == chosen).unwrap_or(0);
+    let step = if forward { 1 } else { count.saturating_sub(1) };
+    kinds
+        .get((at + step) % count.max(1))
+        .copied()
+        .unwrap_or(chosen)
+}
 
 fn popup_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("popup")
@@ -177,40 +195,92 @@ impl App {
             ui.painter()
                 .rect_filled(handle, CornerRadius::same(radius::ROUND), weak);
         }
+        let kinds = self.popup_kinds();
         row(ui, |ui| {
-            let small = Vec2::splat(30.0);
-            if icon_button_ex(
-                ui,
-                Icon::Settings,
-                &t!("top-settings"),
-                small,
-                15.0,
-                None,
-                None,
-            )
-            .clicked()
-            {
+            let button = |ui: &mut Ui, icon: Icon, tip: &str| {
+                let side = Vec2::splat(BAR_BUTTON);
+                icon_button_ex(ui, icon, tip, side, BAR_ICON, None, None).clicked()
+            };
+            if button(ui, Icon::Settings, &t!("top-settings")) {
                 self.open_settings(SettingsPage::General);
             }
             let tip = hint(&t!("popup-open-window"), &self.cfg.window_hotkey);
-            if icon_button_ex(ui, Icon::Open, &tip, small, 15.0, None, None).clicked() {
+            if button(ui, Icon::Open, &tip) {
                 self.win.continue_in_full();
             }
+            // The kinds and Close at the far end, added in reading order, as
+            // Tab goes through them.
+            let gap = ui.spacing().item_spacing.x;
+            let kinds_width = kinds.len() as f32 * (BAR_BUTTON + KINDS_GAP);
+            let far_width = kinds_width + space::MEDIUM + BAR_BUTTON;
             if has_target {
                 ui.add_space(space::TINY);
-                self.paint_target_badge(ui, prev);
+                let room = ui.available_width() - gap - far_width;
+                self.paint_target_badge(ui, prev, room);
             }
-            far(ui, |ui| {
-                let tip = hint(&t!("popup-close"), "Escape");
-                if icon_button_ex(ui, Icon::Close, &tip, small, 15.0, None, None).clicked() {
-                    self.win.hide();
-                }
-            });
+            ui.add_space((ui.available_width() - far_width).max(0.0));
+            ui.spacing_mut().item_spacing.x = 0.0;
+            self.kind_buttons(ui, &kinds);
+            ui.add_space(space::MEDIUM);
+            if button(ui, Icon::Close, &hint(&t!("popup-close"), "Escape")) {
+                self.win.hide();
+            }
         });
     }
 
-    /// Shows the prominent `[Icon] Pasting into <App>` pill.
-    pub(super) fn paint_target_badge(&mut self, ui: &mut Ui, window: paste::Window) {
+    /// The kinds the popup's bar offers, as the full window's chips do: All,
+    /// the kinds the history has, and the one chosen.
+    fn popup_kinds(&self) -> Vec<Filter> {
+        let chosen = self.list.filter;
+        Filter::ALL
+            .into_iter()
+            .filter(|&kind| {
+                let any = || self.library.items().iter().any(|it| kind.accepts(it));
+                kind == Filter::All || kind == chosen || any()
+            })
+            .collect()
+    }
+
+    /// A button for each of `kinds`, the chosen one tinted; a click lists
+    /// that kind alone.
+    fn kind_buttons(&mut self, ui: &mut Ui, kinds: &[Filter]) {
+        let dark = ui.visuals().dark_mode;
+        for &kind in kinds {
+            let is_chosen = kind == self.list.filter;
+            let fill = is_chosen.then(|| chip_fill(accent(), dark));
+            let shade = is_chosen.then(|| text_shade(accent(), dark));
+            let side = Vec2::splat(BAR_BUTTON);
+            let icon = filter_icon(kind);
+            let button = icon_button_ex(ui, icon, &kind.label(), side, BAR_ICON, fill, shade);
+            ui.ctx().accesskit_node_builder(button.id, |node| {
+                node.set_toggled(egui::accesskit::Toggled::from(is_chosen));
+            });
+            if button.clicked() {
+                self.show_kind(kind);
+            }
+            ui.add_space(KINDS_GAP);
+        }
+    }
+
+    /// Lists one kind alone in the popup, or all, from its newest item.
+    fn show_kind(&mut self, kind: Filter) {
+        if kind != self.list.filter {
+            self.list.filter = kind;
+            self.list.selected = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The next kind in the popup's bar, or the one before; past the last
+    /// comes the first again.
+    pub(super) fn step_kind(&mut self, forward: bool) {
+        let kinds = self.popup_kinds();
+        self.show_kind(kind_beside(&kinds, self.list.filter, forward));
+    }
+
+    /// Shows the prominent `[Icon] Pasting into <App>` pill, at most `room`
+    /// wide: a longer text is cut.
+    pub(super) fn paint_target_badge(&mut self, ui: &mut Ui, window: paste::Window, room: f32) {
         let target = self.paste_target(window);
         let (label, app_icon) = match target {
             Some((name, icon)) => (t!("popup-pasting-into", app = bidi::isolate(&name)), icon),
@@ -238,7 +308,10 @@ impl App {
                             icons::glyph(ui, Icon::Clipboard, size::SMALL, shade);
                         }
                     }
-                    lbl(ui, &label, size::SMALL, shade);
+                    let icon_width = size::BODY + ICON_GAP;
+                    let text_room = room - 2.0 * pill_room::SMALL.x - icon_width;
+                    let hover = Sense::hover();
+                    cut_line(ui, &label, text_room.max(0.0), size::SMALL, shade, hover);
                 });
             });
     }
@@ -665,6 +738,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(first(&no_copy, false).1, t!("popup-key-quick"));
+    }
+
+    /// The arrows go through the kinds the history has, and around.
+    #[test]
+    fn the_kinds_go_around() {
+        let kinds = [Filter::All, Filter::Links, Filter::Pinned];
+        let next = |chosen| kind_beside(&kinds, chosen, true);
+        let before = |chosen| kind_beside(&kinds, chosen, false);
+        assert_eq!(next(Filter::All), Filter::Links);
+        assert_eq!(next(Filter::Pinned), Filter::All);
+        assert_eq!(before(Filter::All), Filter::Pinned);
+        assert_eq!(before(Filter::Links), Filter::All);
+        let only_all = [Filter::All];
+        assert_eq!(kind_beside(&only_all, Filter::All, true), Filter::All);
+        assert_eq!(kind_beside(&only_all, Filter::All, false), Filter::All);
     }
 
     #[test]

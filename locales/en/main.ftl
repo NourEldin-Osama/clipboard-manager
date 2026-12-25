@@ -825,6 +825,7 @@ settings-shortcut-used-twice = Used twice
 settings-shortcut-built-in-clash = A built-in key
 settings-shortcut-move = Move through the list
 settings-shortcut-move-grid = Move between cards in the grid
+settings-shortcut-popup-kinds = Show one kind in the popup, while the search is empty
 settings-shortcut-quick-paste = Paste one of the first nine items
 settings-shortcut-undo-delete = Bring back what was just deleted
 settings-shortcut-select-one-more = Select one more item, or unselect it

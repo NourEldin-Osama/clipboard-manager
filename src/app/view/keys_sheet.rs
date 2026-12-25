@@ -14,9 +14,11 @@ impl App {
         let k = &c.keys;
         let mut list: Vec<KeyRow> = vec![(t!("settings-shortcut-move"), "Up+Down".into())];
         // The popup has neither the grid, nor tags, nor views.
-        if !in_popup {
-            list.push((t!("settings-shortcut-move-grid"), "Left+Right".into()));
-        }
+        list.push(if in_popup {
+            (t!("settings-shortcut-popup-kinds"), "Left+Right".into())
+        } else {
+            (t!("settings-shortcut-move-grid"), "Left+Right".into())
+        });
         list.extend([
             (t!("settings-shortcut-paste"), k.paste.clone()),
             (t!("settings-shortcut-paste-plain"), k.paste_plain.clone()),

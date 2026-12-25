@@ -203,7 +203,7 @@ impl App {
                     }
                     let prev = self.win.previous.load(Ordering::SeqCst);
                     if paste::exists(prev) {
-                        self.paint_target_badge(ui, prev);
+                        self.paint_target_badge(ui, prev, f32::INFINITY);
                     }
                     if self.queue > 0 {
                         let total = self.queue_total.max(self.queue);
