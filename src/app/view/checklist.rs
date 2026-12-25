@@ -179,6 +179,10 @@ impl App {
         }
         if cfg != self.cfg {
             self.apply_settings(cfg, ui.ctx(), false);
+            // Win+V may ask to restart Explorer, in the full window.
+            if clicked == Some(StepLink::WinV) && self.win.is_popup_open() {
+                self.win.show_full();
+            }
         }
         if close {
             self.close_checklist();

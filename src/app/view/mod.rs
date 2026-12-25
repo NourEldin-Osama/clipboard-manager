@@ -135,6 +135,10 @@ fn anchor_among(
     first
 }
 
+/// The least width that shows the first steps with the details pane beside
+/// them, before anything is copied.
+const FIRST_STEPS_AND_PANE: f32 = 800.0;
+
 impl App {
     /// Everything below the top bar: list, grid or list + details, per the view mode.
     fn main_area(&mut self, ui: &mut Ui) {
@@ -142,7 +146,11 @@ impl App {
         // The details at the reading end: always in Detail view, and while
         // open over the grid or the list, with a Back button there. The list
         // or the grid takes the rest.
-        if self.pane_shown() {
+        // With nothing copied yet, a narrow window leaves the room to the
+        // first steps: the pane would only show keys the steps name too.
+        let is_too_narrow = ui.available_width() < FIRST_STEPS_AND_PANE;
+        let steps_alone = self.library.items().is_empty() && is_too_narrow;
+        if self.pane_shown() && !steps_alone {
             let closeable = self.cfg.view != ViewMode::Detail;
             details::details_panel(ui, |ui| self.details(ui, closeable));
         }

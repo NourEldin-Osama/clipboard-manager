@@ -773,7 +773,16 @@ impl App {
         self.item_menu(ui, in_popup);
     }
 
+    /// What the list says while it has nothing to show. A short window
+    /// scrolls it rather than cutting it off.
     pub(super) fn empty_list(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("empty-list")
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.empty_list_content(ui));
+    }
+
+    fn empty_list_content(&mut self, ui: &mut Ui) {
         ui.add_space(space::EMPTY_PAGE);
         ui.vertical_centered(|ui| {
             let weak = ui.visuals().weak_text_color();
@@ -792,9 +801,11 @@ impl App {
                 } else {
                     ui.add_space(space::MEDIUM);
                     ui.scope(|ui| {
-                        ui.set_max_width(ui.available_width().min(460.0));
+                        let room = ui.available_width() - 2.0 * space::SMALL;
+                        ui.set_max_width(room.min(460.0));
                         self.checklist(ui);
                     });
+                    ui.add_space(space::LARGE);
                 }
             } else if !self.list.query.trim().is_empty() {
                 icons::glyph(ui, Icon::Search, EMPTY_ICON, weak);
