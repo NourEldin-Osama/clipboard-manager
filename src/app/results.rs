@@ -329,6 +329,7 @@ impl App {
     pub(super) fn show_weaker(&mut self) {
         self.list.weaker_link.choose(self.list.query.trim(), true);
         self.results.append(&mut self.weaker);
+        self.results_gen = self.results_gen.wrapping_add(1);
     }
 
     /// Folds the weaker matches back under their link, while the search
@@ -340,6 +341,7 @@ impl App {
             .into_iter()
             .partition(|h| !h.weak);
         (self.results, self.weaker) = (strong, weak);
+        self.results_gen = self.results_gen.wrapping_add(1);
         let hidden = self
             .list
             .selected

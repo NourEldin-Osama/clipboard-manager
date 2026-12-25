@@ -20,11 +20,16 @@ pub(super) const OCR_STRIP_H: f32 = 24.0;
 /// How tall a card is when cards are as tall as their content (D69): its
 /// content as `paint_card` lays it out in a card `card_w` wide, with the
 /// tags row when it has tags and the footer. A picture's card is at least
-/// as tall as a card with one line of text; no card is taller than 1.6
-/// times the height cards have when they are all the same (`same`), and
-/// longer text is cut there.
-pub(super) fn fitted_height(ui: &Ui, it: &Item, by_meaning: bool, card_w: f32, same: f32) -> f32 {
-    let probe = Rect::from_min_size(Pos2::ZERO, Vec2::new(card_w, same * 1.6));
+/// as tall as a card with one line of text; no card is taller than
+/// `tallest`, and longer text is cut there.
+pub(super) fn fitted_height(
+    ui: &Ui,
+    it: &Item,
+    by_meaning: bool,
+    card_w: f32,
+    tallest: f32,
+) -> f32 {
+    let probe = Rect::from_min_size(Pos2::ZERO, Vec2::new(card_w, tallest));
     let most = card_body(probe, rows_below(it, by_meaning));
     let around = probe.height() - most.height();
     let body = if it.kind == Kind::Image {
@@ -490,7 +495,7 @@ pub(super) fn paint_card_full(
                 Vec2::new(body.width(), row_h.min(26.0)),
             );
             let other_raw = color_other_way(&it.text, color);
-            let copy_label = t!("popup-key-copy");
+            let copy_label = t!("item-copy");
             let copy_font = FontId::proportional(size::SMALL);
             let copy_g =
                 ui.fonts_mut(|f| f.layout_no_wrap(copy_label.clone(), copy_font, v.text_color()));

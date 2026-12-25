@@ -471,9 +471,10 @@ pub enum Density {
 /// How tall the grid's cards are (D69).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CardHeight {
-    /// All the same height, in rows: the default.
+    /// All the same height.
     Same,
-    /// As tall as their content, stacked in columns.
+    /// As tall as their content, each row as tall as its tallest card: the
+    /// default.
     Fit,
 }
 
