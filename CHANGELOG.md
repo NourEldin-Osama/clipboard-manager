@@ -4,6 +4,36 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.16.0
+
+- Name any item with F2, and find it by that name. A named item stays,
+  like a pinned one.
+- Paste several items one by one: select them, press Alt+B, then each
+  Alt+B pastes the next one. A small window shows what comes next, and
+  the shortcut can be changed in Settings, Shortcuts and pasting.
+- Write a new text in the app with Ctrl+N, for words you use often. It
+  is saved pinned.
+- The popup has a row of icons to show only text, links, images, files or
+  pinned items. The left and right arrows go through them.
+- The popup opens where you are typing in more programs: browsers and
+  programs built on them, Word and Visual Studio. It opens above the line
+  when there is no room below it.
+- Shift+Enter on an image pastes the text in it.
+- The menu beside Paste gives a text in capital letters, in small
+  letters, on one line or as tidy JSON.
+- Get started has two new steps, each one click: start when you sign in
+  to Windows, and open the popup with Win+V.
+- With nothing selected, the details pane shows three keys instead of
+  eleven. F1 shows them all.
+- A picture in the details stands in the middle of the pane.
+- In the Grid view, a short text is larger when its card has room, and a
+  link's card says its site once.
+- Fixed: editing a text in the full window closed by itself, and Esc
+  while editing in the popup closed the whole popup.
+- Fixed: the cursor stood on the first letter of the search hint.
+- Fixed: in Arabic, some lines that wrap had their words in the wrong
+  order.
+
 ## 0.15.0
 
 - The quick popup starts on what you copied last, below the pinned items,
