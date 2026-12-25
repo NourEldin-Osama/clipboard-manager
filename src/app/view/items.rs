@@ -229,6 +229,9 @@ pub(super) fn subtitle(it: &Item) -> String {
 }
 
 pub(super) fn subtitle_detail(it: &Item) -> String {
+    if let Some(content) = content_under_name(it) {
+        return content;
+    }
     match it.kind {
         Kind::Link => domain(&it.text).to_string(),
         Kind::Text => {
@@ -331,11 +334,26 @@ pub(super) fn kwic_snippet(
     Some((format!("{prefix}{core}{suffix}"), line_no))
 }
 
-/// The one fact a list row's second line gives after the program: a
-/// picture's size, a color written the other usual way, the folder of a
-/// file or a path, how many files, or the file a text came from. None for
-/// a link, whose title is its address, and for plain text.
+/// What a named item holds, for the line under its name. None for an item
+/// without a name, and where the usual fact says more: a picture's size,
+/// how many files there are.
+pub(super) fn content_under_name(it: &Item) -> Option<String> {
+    it.name.as_ref()?;
+    let several_files = it.kind == Kind::Files && it.text.lines().count() > 1;
+    if it.kind == Kind::Image || several_files {
+        return None;
+    }
+    Some(content_title(it)).filter(|title| !title.is_empty())
+}
+
+/// The one fact a list row's second line gives after the program: what a
+/// named item holds, a picture's size, a color written the other usual way,
+/// the folder of a file or a path, how many files, or the file a text came
+/// from. None for a link, whose title is its address, and for plain text.
 pub(super) fn row_fact(it: &Item) -> Option<String> {
+    if let Some(content) = content_under_name(it) {
+        return Some(content);
+    }
     let folder = |path: &std::path::Path| {
         path.parent()
             .map(|p| p.display().to_string())
@@ -390,7 +408,17 @@ pub(super) fn item_name(it: &Item, program: Option<&Program>) -> String {
     parts.join(", ")
 }
 
+/// An item's title in a row: the name the user gave it, or its content's.
 pub(super) fn row_title(it: &Item) -> String {
+    match &it.name {
+        Some(name) => name.clone(),
+        None => content_title(it),
+    }
+}
+
+/// An item's content as one line: a link without its https:// and www., a
+/// file's name, or a text's first line.
+pub(super) fn content_title(it: &Item) -> String {
     match it.kind {
         Kind::Link => {
             let t = it.text.trim();
@@ -409,9 +437,9 @@ pub(super) fn row_title(it: &Item) -> String {
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string()),
-            None => it.title(),
+            None => it.content_title(),
         },
-        Kind::Image => it.title(),
+        Kind::Image => it.content_title(),
     }
 }
 
@@ -677,6 +705,32 @@ mod tests {
         let link = item(Kind::Link, "https://rust-lang.org/learn");
         assert_eq!(row_fact(&link), None);
         assert_eq!(row_fact(&item(Kind::Text, "Lunch\nat noon")), None);
+    }
+
+    /// A named item shows its name, then what it holds; a picture and
+    /// several files keep the fact that says more than their content does.
+    #[test]
+    fn a_name_takes_the_title_and_the_content_goes_under_it() {
+        let named = |kind: Kind, text: &str| {
+            let mut it = Item::new(1, kind, Origin::Clipboard, text.into());
+            it.name = Some("Company IBAN".into());
+            it
+        };
+        let text = named(Kind::Text, "SA44 2000 0001 2345\nAl Noor");
+        assert_eq!(row_title(&text), "Company IBAN");
+        assert_eq!(row_fact(&text).as_deref(), Some("SA44 2000 0001 2345"));
+        let spoken = item_name(&text, None);
+        assert!(
+            spoken.contains("Company IBAN, SA44 2000 0001 2345"),
+            "{spoken}"
+        );
+        let link = named(Kind::Link, "https://www.rust-lang.org/learn");
+        assert_eq!(row_fact(&link).as_deref(), Some("rust-lang.org/learn"));
+        let mut picture = named(Kind::Image, "");
+        (picture.width, picture.height) = (480, 320);
+        assert_eq!(row_fact(&picture).as_deref(), Some("480 × 320"));
+        let files = named(Kind::Files, "C:/a.pdf\nC:/b.pdf");
+        assert_eq!(row_fact(&files), Some(t!("item-files-count", count = 2)));
     }
 
     #[test]

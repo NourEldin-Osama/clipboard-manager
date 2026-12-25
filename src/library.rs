@@ -15,6 +15,9 @@ use crate::store::{now, Item, Kind, Origin, Store};
 /// Longest tag kept, in characters.
 const MAX_TAG_CHARS: usize = 40;
 
+/// Longest name of an item kept, in characters.
+const MAX_NAME_CHARS: usize = 120;
+
 /// Gives out item ids on any thread: the window takes them for new copies,
 /// and a restore for the items it adds.
 #[derive(Clone)]
@@ -243,6 +246,25 @@ impl Library {
         let pinned = it.pinned;
         self.store.update(id, |stored| stored.pinned = pinned)?;
         Ok(())
+    }
+
+    /// Names an item, on one line, or takes its name off when `name` is
+    /// empty. Returns whether that changed anything.
+    pub fn set_name(&mut self, id: u64, name: &str) -> Result<bool> {
+        let words: Vec<&str> = name.split_whitespace().collect();
+        let name: String = words.join(" ").chars().take(MAX_NAME_CHARS).collect();
+        let name = (!name.is_empty()).then_some(name);
+        if self.get(id).is_none_or(|it| it.name == name) {
+            return Ok(false);
+        }
+        let Some(it) = self.get_mut(id) else {
+            return Ok(false);
+        };
+        it.name = name.clone();
+        let lower = lowered(it);
+        self.lower.insert(id, lower);
+        self.store.update(id, |stored| stored.name = name)?;
+        Ok(true)
     }
 
     /// Replaces the text of a text or link item, updating its hash, link/text
@@ -569,7 +591,7 @@ fn lowered(item: &Item) -> Arc<str> {
 }
 
 /// What the history limit and Clear history may delete: copied items the
-/// user did not pin or tag. Imported files stay too.
+/// user did not pin, tag or name. Imported files stay too.
 fn is_clearable(item: &Item) -> bool {
     item.origin == Origin::Clipboard && !item.is_kept()
 }
@@ -608,6 +630,35 @@ mod tests {
         assert_eq!(it.tags, ["work", "Taxes"]);
         assert_eq!(it.uses, 1);
         assert!(lib.lower[&a].contains("#taxes"), "tags are searchable");
+        drop(lib);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A name is saved, found by search on its own words beside the
+    /// content's, and keeps its item; an empty one takes it off again.
+    #[test]
+    fn a_name_is_saved_searched_and_keeps_its_item() {
+        let (dir, mut lib) = open("name");
+        let a = add(&mut lib, "SA44 2000 0001 2345", 1);
+        let b = add(&mut lib, "other", 2);
+        assert!(lib.set_name(a, "  Company\n IBAN ").unwrap());
+        assert!(!lib.set_name(a, "Company IBAN").unwrap(), "the same name");
+        assert!(lib.lower[&a].contains("company iban"));
+        assert!(lib.lower[&a].contains("sa44 2000"));
+        let duplicate = lib.get(a).unwrap().hash;
+        assert!(lib.touch_duplicate(duplicate, None).unwrap());
+        assert_eq!(lib.clearable(), [b], "a named item stays");
+        let store = lib.store.clone();
+        drop(lib);
+        let mut lib = Library::open(store).unwrap();
+        assert_eq!(lib.get(a).unwrap().name.as_deref(), Some("Company IBAN"));
+        assert!(lib.set_name(a, " ").unwrap());
+        assert_eq!(lib.store.get(a).unwrap().unwrap().name, None);
+        assert!(!lib.lower[&a].contains("company"));
+        assert_eq!(lib.clearable().len(), 2);
+        assert!(lib.set_name(b, &"x".repeat(500)).unwrap());
+        let kept = lib.get(b).unwrap().name.as_ref().unwrap().len();
+        assert_eq!(kept, MAX_NAME_CHARS);
         drop(lib);
         std::fs::remove_dir_all(dir).ok();
     }

@@ -10,6 +10,7 @@ use super::*;
 enum Action {
     Copy(Paste),
     Pin,
+    Name,
     Tag,
     Details,
     OpenLink,
@@ -156,7 +157,7 @@ impl Action {
             #[cfg(windows)]
             Action::OpenInPhotos => Icon::Image,
             Action::SaveImage => Icon::Save,
-            Action::Edit => Icon::Edit,
+            Action::Name | Action::Edit => Icon::Edit,
             Action::Transform(_) => Icon::Text,
             Action::CopyColorOther(_) => Icon::Copy,
             Action::IgnoreApp(_) => Icon::EyeOff,
@@ -187,6 +188,12 @@ impl App {
             t!("item-pin")
         };
         main.push(entry(pin, &k.pin, Action::Pin));
+        let name = if it.name.is_some() {
+            t!("item-rename")
+        } else {
+            t!("item-give-name")
+        };
+        main.push(entry(name, "F2", Action::Name));
         // The popup has no details pane.
         if !in_popup {
             main.push(entry(t!("details-add-tag-tip"), &k.tag, Action::Tag));
@@ -375,7 +382,7 @@ impl App {
             // away from it. Tagging takes it for its own field, and a
             // question asked from the keyboard for its button.
             let keeps_keyboard = match &chosen {
-                Some((Action::Tag | Action::Edit, _)) => true,
+                Some((Action::Name | Action::Tag | Action::Edit, _)) => true,
                 Some((Action::IgnoreApp(_), by_key)) => *by_key,
                 _ => false,
             };
@@ -410,6 +417,7 @@ impl App {
         match action {
             Action::Copy(paste) => self.run(Command::Copy(it.id, paste)),
             Action::Pin => self.run(Command::Pin(it.id)),
+            Action::Name => self.start_naming(it.id, in_popup),
             Action::Tag => self.start_tagging(it.id),
             Action::Details => self.run(Command::Open(it.id)),
             Action::Edit => {

@@ -258,6 +258,7 @@ impl App {
             (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
             (t!("settings-shortcut-delete-plain"), "Delete".to_string()),
             (t!("settings-shortcut-undo-delete"), "Ctrl+Z".to_string()),
+            (t!("settings-shortcut-name"), "F2".to_string()),
         ]
         .into_iter()
         .chain(crate::app::view::select_rows())
@@ -295,7 +296,7 @@ fn same_global_keys(a: &str, b: &str) -> bool {
 
 /// The keys built into the window, which can't be changed: a shortcut on
 /// one of them would never work.
-const BUILT_IN_KEYS: [&str; 14] = [
+const BUILT_IN_KEYS: [&str; 15] = [
     "Up",
     "Down",
     "Left",
@@ -309,6 +310,7 @@ const BUILT_IN_KEYS: [&str; 14] = [
     "Shift+F10",
     "F11",
     "F1",
+    "F2",
     "Escape",
 ];
 

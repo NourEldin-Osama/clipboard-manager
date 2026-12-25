@@ -251,6 +251,11 @@ item-delete = حذف
 item-pin = تثبيت
 item-unpin = إلغاء التثبيت
 item-copy = نسخ
+item-give-name = تسمية…
+item-rename = تغيير الاسم…
+item-name = الاسم
+item-name-hint = اسم تجده به
+item-name-keys = يحفظ Enter الاسم، ويلغي Esc. الاسم الفارغ يزيله.
 item-open-details = فتح التفاصيل
 item-paste-into = لصق في { $app }
 item-paste = لصق
@@ -577,11 +582,11 @@ settings-hide-window = إخفاء النافذة
 settings-hide-window-hint = بعد نسخ عنصر، تختفي النافذة لتلصقه بنفسك. وعندما يلصق التطبيق عنك، تختفي النافذة دائمًا.
 settings-keep-up-to = الاحتفاظ بما يصل إلى
 settings-keep-up-to-hint = عند تجاوز العدد يُحذف الأقدم
-settings-keep-up-to-help = لا تُحذف أبدًا العناصر المثبتة والموسومة والملفات التي أضفتها.
+settings-keep-up-to-help = لا تُحذف أبدًا العناصر المثبتة والموسومة والمسماة والملفات التي أضفتها.
 settings-history-items = { $size } عنصر
 settings-delete-older = حذف العناصر الأقدم من
 settings-delete-older-hint = تحذف العناصر الأقدم من المدة التي تختارها
-settings-delete-older-help = متوقف ما لم تختر مدة. تُحذف العناصر الأقدم عند مغادرة الإعدادات، ثم كل ساعة. لا تُحذف أبدًا العناصر المثبتة والموسومة والملفات التي أضفتها.
+settings-delete-older-help = متوقف ما لم تختر مدة. تُحذف العناصر الأقدم عند مغادرة الإعدادات، ثم كل ساعة. لا تُحذف أبدًا العناصر المثبتة والموسومة والمسماة والملفات التي أضفتها.
 settings-age-off = متوقف
 settings-age-day = يوم واحد
 settings-age-week = أسبوع واحد
@@ -645,7 +650,7 @@ settings-stored-counts =
        *[other] { $pinned } عنصر مثبت
     }
 settings-clear-history = مسح سجل الحافظة
-settings-clear-history-hint = يحذف العناصر المنسوخة، وتبقى العناصر المثبتة والموسومة والملفات التي أضفتها
+settings-clear-history-hint = يحذف العناصر المنسوخة، وتبقى العناصر المثبتة والموسومة والمسماة والملفات التي أضفتها
 settings-delete-items =
     { $count ->
         [one] حذف عنصر واحد
@@ -880,6 +885,7 @@ settings-shortcut-paste-help = وفي غير ذلك، ومع البرامج ال
 settings-shortcut-paste-plain = لصق العنصر المحدد نصًا عاديًا دون تنسيق
 settings-shortcut-copy-only = نسخ العنصر المحدد دون لصقه
 settings-shortcut-pin = تثبيت أو إلغاء التثبيت
+settings-shortcut-name = تسمية العنصر المحدد
 settings-shortcut-delete = حذف
 settings-shortcut-delete-plain = حذف، والبحث فارغ
 settings-shortcut-tag = إضافة وسم

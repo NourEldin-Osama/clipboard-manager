@@ -440,6 +440,24 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
     chosen
 }
 
+fn name_field_id(id: u64) -> egui::Id {
+    egui::Id::unique(("item-name", id))
+}
+
+/// An item's name as the title over its content, on the side it is written
+/// from.
+fn name_heading(ui: &mut Ui, name: &str, color: Color32) {
+    let font = semibold(size::LARGE);
+    if bidi::has_rtl(name) {
+        bidi::content(ui, name, font, color);
+        return;
+    }
+    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        let text = RichText::new(name).font(font).color(color);
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
 impl App {
     /// Opens the tag field of an item in the details pane.
     pub(super) fn start_tagging(&mut self, id: u64) {
@@ -673,6 +691,7 @@ impl App {
     /// The copied content, as its kind shows it. Reused by the quick popup's
     /// live preview pane, `in_popup`.
     pub(super) fn details_content(&mut self, ui: &mut Ui, it: &Item, in_popup: bool) {
+        self.name_line(ui, it);
         if self
             .editing_clip
             .as_ref()
@@ -900,6 +919,74 @@ impl App {
             if self.details_scroll_key.as_ref() != Some(&key) {
                 self.details_scroll_key = Some(key);
                 ui.scroll_to_rect(hit_rect, Some(egui::Align::Center));
+            }
+        }
+    }
+
+    /// Opens the field that names an item over its content, in the popup's
+    /// preview or the details pane.
+    pub(super) fn start_naming(&mut self, id: u64, in_popup: bool) {
+        let Some(it) = self.library.get(id) else {
+            return;
+        };
+        let name = it.name.clone().unwrap_or_default();
+        self.list.selected = Some(id);
+        self.tag_input = None;
+        self.editing_clip = None;
+        self.name_input = Some((id, name));
+        self.name_focus = true;
+        if !in_popup {
+            self.details_open = true;
+        }
+    }
+
+    /// An item's name over its content, or the field that gives it one.
+    fn name_line(&mut self, ui: &mut Ui, it: &Item) {
+        let naming = self.name_input.as_ref().is_some_and(|(id, _)| *id == it.id);
+        if !naming {
+            if let Some(name) = &it.name {
+                let color = ui.visuals().strong_text_color();
+                name_heading(ui, name, color);
+                ui.add_space(space::SMALL);
+            }
+            return;
+        }
+        let field_id = name_field_id(it.id);
+        // Read Enter while the field still has focus, as the tag field does.
+        let enter = ui.memory(|m| m.has_focus(field_id)) && ui.input(|i| i.key_pressed(Key::Enter));
+        let Some((_, name)) = self.name_input.as_mut() else {
+            return;
+        };
+        let field = ui.add(
+            Field::singleline(name)
+                .id(field_id)
+                .hint_text(txt(&t!("item-name-hint"), size::BODY, None))
+                .desired_width(ui.available_width())
+                .font(FontId::proportional(size::BODY)),
+        );
+        set_name(&field, &t!("item-name"));
+        if self.name_focus && field.has_focus() {
+            // The name it has is selected whole, so typing replaces it. Only
+            // now: egui drops the selection of a field without the keyboard.
+            self.name_focus = false;
+            let whole = egui::text::CCursorRange::select_all_str(name.as_str());
+            let mut state =
+                egui::text_edit::TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
+            state.cursor.set_char_range(Some(whole));
+            state.store(ui.ctx(), field_id);
+        } else if self.name_focus {
+            field.request_focus();
+        }
+        let weak = ui.visuals().weak_text_color();
+        ui.add_space(space::TINY);
+        lbl(ui, &t!("item-name-keys"), size::SMALL, weak);
+        ui.add_space(space::SMALL);
+        // Clicking away keeps what was typed, as with tags.
+        if enter || field.lost_focus() {
+            let name = self.name_input.take().map(|(_, name)| name);
+            self.run(Command::Rename(it.id, name.unwrap_or_default()));
+            if enter {
+                self.focus_search.store(true, Ordering::SeqCst);
             }
         }
     }

@@ -439,12 +439,20 @@ impl App {
         {
             self.tag_input = None;
         }
+        if self
+            .name_input
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) != self.list.selected || !editor_shown)
+        {
+            self.name_input = None;
+        }
         // Typing in a field other than search (a tag or inline edit, say) isn't a command.
         // The tag and edit fields count even before egui has moved focus to them.
         let focused = ctx.memory(|m| m.focused()).filter(|&id| id != search_id());
         let typing = self.tag_input.is_some()
             || self.group_tag.is_some()
             || self.editing_clip.is_some()
+            || self.name_input.is_some()
             || focused.is_some();
         // A button or chip that has the keyboard takes Enter and Space, but
         // not the arrows: they move through the items, and the keyboard goes
@@ -452,6 +460,7 @@ impl App {
         let on_button = self.tag_input.is_none()
             && self.group_tag.is_none()
             && self.editing_clip.is_none()
+            && self.name_input.is_none()
             && focused.is_some_and(|id| TextEditState::load(ctx, id).is_none());
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         let (down, up, left, right) = if typing && !on_button {
@@ -524,6 +533,8 @@ impl App {
         let full_screen = !in_popup
             && !typing
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F11));
+        // F2 names the selected item, as it renames a file in Explorer.
+        let rename = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F2));
         let copy = if paste {
             Some(Paste::Yes)
         } else if paste_plain {
@@ -536,7 +547,7 @@ impl App {
         if view && !in_popup {
             self.set_view(self.cfg.view.next());
         }
-        if copy.is_some() || del || pin || tag || details || full_screen {
+        if copy.is_some() || del || pin || tag || details || full_screen || rename {
             // These act on the selected item: let it follow what was just typed.
             self.finish_search();
         }
@@ -646,6 +657,9 @@ impl App {
             if tag && !in_popup {
                 self.start_tagging(id);
             }
+            if rename {
+                self.start_naming(id, in_popup);
+            }
             // The popup has no details; the key does nothing there.
             if details && !in_popup {
                 self.run_by_key(Command::Open(id));
@@ -658,7 +672,7 @@ impl App {
             // A question waiting for its answer closes first, with no.
             if super::messages::close_question(&mut self.messages.list, in_popup) {
                 self.focus_search.store(true, Ordering::SeqCst);
-            } else if self.editing_clip.take().is_some() {
+            } else if self.editing_clip.take().is_some() || self.name_input.take().is_some() {
                 // Only the edit ends; the window and the details stay.
                 self.focus_search.store(true, Ordering::SeqCst);
             } else if self.group_tag.is_some() {

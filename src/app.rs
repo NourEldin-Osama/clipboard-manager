@@ -163,6 +163,8 @@ pub(super) enum Command {
     CopyTransformed(u64, Paste, ClipTransform),
     /// Saves inline edits to a text or link item.
     EditText(u64, String),
+    /// Names an item; an empty name takes its name off.
+    Rename(u64, String),
 }
 
 /// One-shot text transformations offered from the popup preview, details pane,
@@ -478,6 +480,10 @@ pub struct App {
     editing_clip: Option<(u64, String)>,
     /// Moves focus into the inline clip editor on its first frame.
     edit_focus: bool,
+    /// The name being typed for an item, over its content.
+    name_input: Option<(u64, String)>,
+    /// Give the name field focus on its next frame (it was just opened).
+    name_focus: bool,
     /// Last `(item_id, parsed_query)` scrolled to in the details/preview pane.
     details_scroll_key: Option<(u64, String)>,
     /// The full window's search, filters and selection, set aside while
@@ -738,6 +744,8 @@ impl App {
             },
             editing_clip: None,
             edit_focus: false,
+            name_input: None,
+            name_focus: false,
             details_scroll_key: None,
             main_list: None,
             details_open: false,
@@ -1100,6 +1108,7 @@ impl App {
             Command::CopyTransformed(id, paste, transform) => {
                 self.copy_transformed(id, paste, transform);
             }
+            Command::Rename(id, name) => self.rename(id, &name),
             Command::EditText(id, text) => {
                 self.edit_item_text(id, text);
             }
@@ -1881,6 +1890,19 @@ impl App {
             Ok(false) => {
                 self.editing_clip = None;
             }
+            Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
+        }
+    }
+
+    fn rename(&mut self, id: u64, name: &str) {
+        match self.library.set_name(id, name) {
+            Ok(true) => {
+                // Its card is taller or shorter by the name's line.
+                self.grid.heights.forget_item(id);
+                self.results_gen = self.results_gen.wrapping_add(1);
+                self.dirty = true;
+            }
+            Ok(false) => {}
             Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
         }
     }

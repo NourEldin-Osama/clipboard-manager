@@ -23,6 +23,7 @@ impl App {
             (t!("settings-shortcut-copy-only"), k.copy_only.clone()),
             (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
             (t!("settings-shortcut-pin"), k.pin.clone()),
+            (t!("settings-shortcut-name"), "F2".into()),
         ]);
         if !in_popup {
             list.push((t!("settings-shortcut-tag"), k.tag.clone()));

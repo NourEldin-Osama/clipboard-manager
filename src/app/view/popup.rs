@@ -62,6 +62,10 @@ impl App {
                 // An edit left open goes with the popup. Only as it closes:
                 // this runs in every frame, and the full window edits too.
                 self.editing_clip = None;
+                // A name typed is kept, as clicking away from its field does.
+                if let Some((id, name)) = self.name_input.take() {
+                    self.run(Command::Rename(id, name));
+                }
             }
             // Closed: the full window gets its own back, unless it goes on
             // with the popup's (`WindowCtl::continue_in_full`).

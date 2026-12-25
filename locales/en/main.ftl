@@ -232,6 +232,11 @@ item-delete = Delete
 item-pin = Pin
 item-unpin = Unpin
 item-copy = Copy
+item-give-name = Name…
+item-rename = Rename…
+item-name = Name
+item-name-hint = A name to find it by
+item-name-keys = Enter saves, Esc cancels. An empty name removes it.
 item-open-details = Open details
 item-paste-into = Paste into { $app }
 item-paste = Paste
@@ -528,11 +533,11 @@ settings-hide-window = Hide the window
 settings-hide-window-hint = After you copy an item, the window hides so you can paste it yourself. When the app pastes for you, the window always hides.
 settings-keep-up-to = Keep up to
 settings-keep-up-to-hint = When there are more, the oldest are deleted
-settings-keep-up-to-help = Pinned and tagged items, and files you added, are never deleted.
+settings-keep-up-to-help = Pinned, tagged and named items, and files you added, are never deleted.
 settings-history-items = { $size } items
 settings-delete-older = Delete items older than
 settings-delete-older-hint = Deletes items older than the time you choose
-settings-delete-older-help = Off unless you choose a time. Older items are deleted when you leave Settings, then every hour. Pinned and tagged items, and files you added, are never deleted.
+settings-delete-older-help = Off unless you choose a time. Older items are deleted when you leave Settings, then every hour. Pinned, tagged and named items, and files you added, are never deleted.
 settings-age-off = Off
 settings-age-day = 1 day
 settings-age-week = 1 week
@@ -581,7 +586,7 @@ settings-stored-counts =
        *[other] { $images } images
     } · { $pinned } pinned
 settings-clear-history = Clear clipboard history
-settings-clear-history-hint = Deletes copied items; pinned and tagged items, and files you added, stay
+settings-clear-history-hint = Deletes copied items; pinned, tagged and named items, and files you added, stay
 settings-delete-items =
     { $count ->
         [one] Delete 1 item
@@ -810,6 +815,7 @@ settings-shortcut-paste-help = Otherwise, and for programs that run as administr
 settings-shortcut-paste-plain = Paste the selected item as plain text, without formatting
 settings-shortcut-copy-only = Copy the selected item without pasting it
 settings-shortcut-pin = Pin or unpin
+settings-shortcut-name = Name the selected item
 settings-shortcut-delete = Delete
 settings-shortcut-delete-plain = Delete, while the search is empty
 settings-shortcut-tag = Add a tag

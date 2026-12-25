@@ -30,7 +30,7 @@ pub(super) fn fitted_height(
     tallest: f32,
 ) -> f32 {
     let probe = Rect::from_min_size(Pos2::ZERO, Vec2::new(card_w, tallest));
-    let most = card_body(probe, rows_below(it, by_meaning));
+    let most = below_name(ui, it, card_body(probe, rows_below(it, by_meaning)));
     let around = probe.height() - most.height();
     let body = if it.kind == Kind::Image {
         let picture = if it.width > 0 && it.height > 0 {
@@ -101,6 +101,16 @@ pub(super) fn card_body(rect: Rect, rows: usize) -> Rect {
             rect.bottom() - CARD_FOOTER - rows - BELOW_CONTENT,
         ),
     )
+}
+
+/// The part of a card's `body` its content gets: all of it, or what the
+/// line of the item's name leaves.
+fn below_name(ui: &Ui, it: &Item, body: Rect) -> Rect {
+    if it.name.is_none() {
+        return body;
+    }
+    let name_height = line_height(ui, &semibold(size::BODY)) + space::TINY;
+    body.with_min_y((body.top() + name_height).min(body.bottom()))
 }
 
 /// The rows a card of `it` has between its content and its footer: its
@@ -189,7 +199,7 @@ pub(super) fn card_text(
             .collect::<Vec<_>>()
             .join("\n"),
         // As rows show it: without https:// and www., letters decoded.
-        Kind::Link => row_title(it),
+        Kind::Link => content_title(it),
         Kind::Text => text_card_excerpt(&it.text, terms),
         _ => it
             .text
@@ -206,8 +216,10 @@ pub(super) fn card_text(
     } else {
         text
     };
-    // Short text shows larger, so the card is used.
-    let short = !code && text.chars().count() <= 60 && text.lines().count() <= 2;
+    // Short text shows larger, so the card is used; under a name it is the
+    // second thing to read.
+    let short =
+        !code && it.name.is_none() && text.chars().count() <= 60 && text.lines().count() <= 2;
     // Code a step smaller than text, not two, so it reads as easily.
     let font = if code {
         FontId::monospace(size::CONTROL)
@@ -374,7 +386,20 @@ pub(super) fn paint_card_full(
             (i18n::rtl(), rect),
         )
     });
-    let body = card_body(rect, rows_below(it, by_meaning));
+    let whole_body = card_body(rect, rows_below(it, by_meaning));
+    if let Some(name) = &it.name {
+        let color = v.strong_text_color();
+        let font = semibold(size::BODY);
+        let line = one_line(ui, name, terms, font, color, whole_body.width());
+        let x = if reads_rtl(name) {
+            whole_body.right() - line.size().x
+        } else {
+            whole_body.left()
+        };
+        ui.painter_at(whole_body)
+            .galley(Pos2::new(x, whole_body.top()), line, color);
+    }
+    let body = below_name(ui, it, whole_body);
     let bp = ui.painter_at(body);
     let color = (it.kind == Kind::Text)
         .then(|| color_in(&it.text))

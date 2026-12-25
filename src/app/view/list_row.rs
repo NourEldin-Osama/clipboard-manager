@@ -411,6 +411,10 @@ pub(super) fn shown_title(it: &Item, compact: bool) -> String {
     let title = row_title(it);
     if title.is_empty() {
         t!("item-empty")
+    } else if compact && it.name.is_some() {
+        // One line has no room for what it holds under its name.
+        let content = subtitle_detail(it);
+        format!("{} · {}", bidi::isolate(&title), bidi::isolate(&content))
     } else if compact && it.kind == Kind::Image {
         // One line has no room for the size under the title: it follows it.
         format!("{title} · {}", subtitle(it))
@@ -552,7 +556,7 @@ impl<'a> SecondLine<'a> {
                 });
             }
         }
-        if fact.is_none() && in_popup && it.kind == Kind::Text {
+        if fact.is_none() && in_popup && it.kind == Kind::Text && it.name.is_none() {
             fact = second_non_empty_line(&it.text);
         }
         if fact.is_none() {
