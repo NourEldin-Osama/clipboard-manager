@@ -1,5 +1,5 @@
-//! The quick popup: a small window at the mouse pointer with the search field
-//! and the list. It is a window of its own, made each time it opens and
+//! The quick popup: a small window where the user writes, else at the mouse
+//! pointer, with the search field and the list. It is a window of its own, made each time it opens and
 //! closed with it; the full window stays where it is.
 
 use super::*;
@@ -675,14 +675,14 @@ pub(super) fn paint_key_hints(ui: &mut Ui, hints: &[(String, String)]) {
     }
 }
 
-/// Where the popup goes: anchored near the active text caret (falling back to
-/// the mouse pointer), inside the work area of its screen, in points.
+/// Where the popup goes: by the text caret, else at the mouse pointer,
+/// inside the work area of its screen, in points.
 fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
     let pointer = crate::screen::caret_or_pointer()?;
     let zoom = ctx.zoom_factor();
     let work_size = pointer.work_area.size();
     let size = (POPUP_SIZE * pointer.scale * zoom).min(work_size);
-    let corner = crate::screen::popup_corner(pointer.at, pointer.work_area, size, i18n::rtl());
+    let corner = crate::screen::popup_corner(&pointer, size, i18n::rtl());
     // The popup's window turns points into pixels with the scale of the
     // screen it is on before it moves: where it is now, or for a new window
     // most likely the pointer's (it may differ with screens of mixed scales).
