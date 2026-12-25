@@ -328,6 +328,8 @@ struct ListLayoutKey {
     pinned_first: bool,
     link_first_weak: Option<usize>,
     link_count: usize,
+    /// The day headers go by today's date.
+    today: chrono::NaiveDate,
 }
 
 #[derive(Default)]
@@ -382,6 +384,7 @@ impl App {
             pinned_first,
             link_first_weak: link.and_then(|l| l.first_weak),
             link_count: link.map_or(0, |l| l.count),
+            today: i18n::local(crate::store::now()).date_naive(),
         };
         if self.list_layout_cache.key.as_ref() != Some(&layout_key) {
             let mut lines: Vec<Line> = Vec::with_capacity(self.results.len() + 8);
