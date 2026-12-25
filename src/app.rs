@@ -1158,17 +1158,19 @@ impl App {
         }
     }
 
-    fn add_item(&mut self, item: Item) {
+    /// Whether it was saved; an error is shown when it wasn't.
+    fn add_item(&mut self, item: Item) -> bool {
         let (id, kind) = (item.id, item.kind);
         // Saved before the jobs go out: the worker reads the item from the disk.
         if let Err(e) = self.library.add(item) {
             self.set_error(log_error!("error-saving-item", error = e.to_string()));
-            return;
+            return false;
         }
         for job in self.indexing_jobs(id, kind) {
             self.worker.send(job);
         }
         self.dirty = true;
+        true
     }
 
     /// What the worker does for a new item: read the text in an image, and

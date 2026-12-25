@@ -1115,12 +1115,20 @@ pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) 
 /// plain ones beside it.
 pub(crate) const ACTION_HEIGHT: f32 = 32.0;
 
+/// The main button of a window. Turned off it loses the accent's color, so
+/// it doesn't look ready to click.
 pub(crate) fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding.x = 16.0;
+        let (fill, color) = if ui.is_enabled() {
+            (button_fill(accent()), Color32::WHITE)
+        } else {
+            let v = ui.visuals();
+            (v.widgets.inactive.weak_bg_fill, v.text_color())
+        };
         let r = ui.add(
-            egui::Button::new(txt(text, size::BODY, Some(Color32::WHITE)))
-                .fill(button_fill(accent()))
+            egui::Button::new(txt(text, size::BODY, Some(color)))
+                .fill(fill)
                 .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
         );
         react(ui, &r);

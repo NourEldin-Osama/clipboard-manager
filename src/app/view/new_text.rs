@@ -44,6 +44,23 @@ enum Answer {
     Save,
 }
 
+/// The box of one of the window's fields: an edge of its own, as the dark
+/// theme's field is as dark as the window, and the accent's edge while the
+/// field `id` has the keyboard.
+fn field_box(ui: &Ui, id: egui::Id) -> Frame {
+    let v = ui.visuals();
+    let edge = if ui.memory(|m| m.has_focus(id)) {
+        v.selection.stroke
+    } else {
+        Stroke::new(1.0, line_color(v.dark_mode))
+    };
+    Frame::new()
+        .fill(theme::search_fill(v.dark_mode))
+        .stroke(edge)
+        .corner_radius(CornerRadius::same(radius::MEDIUM))
+        .inner_margin(Margin::symmetric(space::SMALL as i8, space::TINY as i8))
+}
+
 fn name_field() -> egui::Id {
     egui::Id::unique("new-text-name")
 }
@@ -78,14 +95,19 @@ impl NewText {
         row(ui, |ui| {
             lbl(ui, &t!("item-name"), size::CONTROL, strong);
         });
-        let name = ui.add(
-            Field::singleline(&mut self.name)
-                .id(name_field())
-                .hint_text(txt(&t!("item-name-hint"), size::BODY, None))
-                .align(start_anchor(Align::Center))
-                .desired_width(ui.available_width())
-                .font(FontId::proportional(size::BODY)),
-        );
+        let name = field_box(ui, name_field())
+            .show(ui, |ui| {
+                ui.add(
+                    Field::singleline(&mut self.name)
+                        .id(name_field())
+                        .frame(Frame::NONE)
+                        .hint_text(txt(&t!("item-name-hint"), size::BODY, None))
+                        .align(start_anchor(Align::Center))
+                        .desired_width(ui.available_width())
+                        .font(FontId::proportional(size::BODY)),
+                )
+            })
+            .inner;
         set_name(&name, &t!("item-name"));
         // Enter goes on from the name to the text.
         let goes_on = name.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -96,18 +118,22 @@ impl NewText {
         let font = FontId::proportional(size::BODY);
         let row_height = ui.fonts_mut(|f| f.row_height(&font));
         let rows_that_fit = ((text_height - space::MEDIUM) / row_height).floor() as usize;
-        egui::ScrollArea::vertical()
-            .max_height(text_height)
-            .show(ui, |ui| {
-                let text = ui.add(
-                    Field::multiline(&mut self.text)
-                        .id(text_field())
-                        .desired_width(ui.available_width())
-                        .desired_rows(TEXT_ROWS.min(rows_that_fit))
-                        .font(font),
-                );
-                set_name(&text, &t!("new-text-text"));
-            });
+        // The box stays still around a long text, which scrolls inside it.
+        field_box(ui, text_field()).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(text_height)
+                .show(ui, |ui| {
+                    let text = ui.add(
+                        Field::multiline(&mut self.text)
+                            .id(text_field())
+                            .frame(Frame::NONE)
+                            .desired_width(ui.available_width())
+                            .desired_rows(TEXT_ROWS.min(rows_that_fit))
+                            .font(font),
+                    );
+                    set_name(&text, &t!("new-text-text"));
+                });
+        });
         if std::mem::take(&mut self.focus) {
             let first = if self.name.is_empty() {
                 name_field()
@@ -177,21 +203,26 @@ impl App {
             None => return,
             Some(Answer::Close) => self.new_text.is_open = false,
             Some(Answer::Save) => {
-                let written = std::mem::take(&mut self.new_text);
+                // Not saved: the words stay, and the error says why.
+                if !self.save_new_text() {
+                    return;
+                }
+                self.new_text = NewText::default();
                 // egui keeps what the fields had for their Undo.
                 ctx.data_mut(|data| {
                     data.remove::<TextEditState>(name_field());
                     data.remove::<TextEditState>(text_field());
                 });
-                self.save_new_text(&written.name, written.text);
             }
         }
         self.after_dialog();
     }
 
-    /// Adds a text the user wrote, pinned. The same text already in the
+    /// Adds the text the user wrote, pinned. The same text already in the
     /// history takes the name and the pin instead, so it is there once.
-    fn save_new_text(&mut self, name: &str, text: String) {
+    /// Returns whether it is in the history now.
+    fn save_new_text(&mut self) -> bool {
+        let (name, text) = (self.new_text.name.clone(), self.new_text.text.clone());
         let there = self.library.clipboard_text(&text).map(|it| it.id);
         let id = match there {
             Some(id) => {
@@ -199,7 +230,7 @@ impl App {
                     self.toggle_pin(id);
                 }
                 if !name.trim().is_empty() {
-                    self.rename(id, name);
+                    self.rename(id, &name);
                 }
                 id
             }
@@ -207,9 +238,11 @@ impl App {
                 let kind = crate::store::text_kind(&text);
                 let id = self.library.new_id();
                 let mut item = Item::new(id, kind, Origin::Clipboard, text.into());
-                item.name = crate::library::clean_name(name);
+                item.name = crate::library::clean_name(&name);
                 item.pinned = true;
-                self.add_item(item);
+                if !self.add_item(item) {
+                    return false;
+                }
                 id
             }
         };
@@ -220,6 +253,7 @@ impl App {
         self.dirty = true;
         let toast = self.toast_with(t!("toast-new-text"), Duration::from_secs(3));
         toast.icon = Some(Icon::PinFilled);
+        true
     }
 }
 
