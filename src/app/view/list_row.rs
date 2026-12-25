@@ -39,6 +39,7 @@ pub(super) fn paint_row(
     can_open: bool,
 ) -> Option<Rect> {
     let show_pin = it.pinned && !under_pinned;
+    let two_lines = TwoLines::of(in_popup);
     let v = ui.visuals();
     // The row's first line: all of it, or all but the title's second line.
     let below_first = (title_lines.max(1) - 1) as f32;
@@ -167,24 +168,23 @@ pub(super) fn paint_row(
                 Pos2::new((1.0 + uv_w) / 2.0, (1.0 + uv_h) / 2.0),
             );
             let id = ui.scope_id().with(("row-picture", it.id));
+            let corner = if compact {
+                radius::SMALL
+            } else {
+                radius::MEDIUM
+            };
             egui::Image::new((t.id(), Vec2::splat(side)))
                 .uv(uv)
                 .tint(small_picture_tint(ui, id, hot || selected))
-                .corner_radius(if compact {
-                    radius::SMALL
-                } else {
-                    radius::MEDIUM
-                })
+                .corner_radius(corner)
                 .paint_at(ui, picture);
-            if compact {
-                // A thin edge, so a picture with a pale border keeps its shape.
-                p.rect_stroke(
-                    picture,
-                    CornerRadius::same(radius::SMALL),
-                    Stroke::new(1.0, line_color(v.dark_mode)),
-                    egui::StrokeKind::Inside,
-                );
-            }
+            // A thin edge, so a picture with a pale border keeps its shape.
+            p.rect_stroke(
+                picture,
+                CornerRadius::same(corner),
+                Stroke::new(1.0, line_color(v.dark_mode)),
+                egui::StrokeKind::Inside,
+            );
         }
         None if color.is_some() => {
             // On one line a dot about the size of the kind's symbol.
@@ -257,7 +257,7 @@ pub(super) fn paint_row(
         let line = &title[0];
         first.center().y - line.size().y / line.rows.len().max(1) as f32 / 2.0
     } else {
-        rect.top() + 10.0
+        rect.top() + two_lines.title
     };
     let line_x = |w: f32| {
         if rtl {
@@ -273,7 +273,7 @@ pub(super) fn paint_row(
         text_painter.galley(at, line, title_color);
     }
     let chip = second.as_ref().and_then(|second| {
-        let top = rect.top() + 32.0;
+        let top = rect.top() + two_lines.second;
         let place = LinePlace { column, top, clear };
         second.paint(ui, &text_painter, place, terms, fill.is_some())
     });
@@ -294,7 +294,7 @@ pub(super) fn paint_row(
     let time_y = if one_line_row {
         first.center().y
     } else {
-        rect.top() + 18.0
+        rect.top() + two_lines.time
     };
     let time_at = m(Rect::from_min_size(
         Pos2::new(rect.right() - ROW_PADDING, time_y),
@@ -387,7 +387,11 @@ impl Across {
         badges: f32,
     ) -> Self {
         let gutter = if in_popup { NUMBER_SLOT + 6.0 } else { 0.0 };
-        let kind = if compact { ONE_LINE_SLOT } else { 38.0 };
+        let kind = if compact {
+            ONE_LINE_SLOT
+        } else {
+            TwoLines::of(in_popup).kind
+        };
         let text_start = ROW_PADDING + gutter + kind + 12.0;
         let right_w = time_column + 8.0;
         let text_width = (width - text_start - right_w - 8.0).max(LEAST_TEXT);
@@ -738,6 +742,44 @@ pub(super) fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R
             out.inner_rect.max,
         );
         paint_fade(ui.painter(), rect, ui.visuals().panel_fill);
+    }
+}
+
+/// How tall a row with one line is.
+pub(super) const ONE_LINE_ROW: f32 = 40.0;
+
+/// How tall a row with two lines is, how big its kind's tile is, and where
+/// its lines start and its time has its middle, from its top.
+pub(super) struct TwoLines {
+    pub(super) row: f32,
+    kind: f32,
+    title: f32,
+    second: f32,
+    time: f32,
+}
+
+impl TwoLines {
+    const WINDOW: Self = Self {
+        row: 58.0,
+        kind: 38.0,
+        title: 10.0,
+        second: 32.0,
+        time: 18.0,
+    };
+    const POPUP: Self = Self {
+        row: 46.0,
+        kind: 32.0,
+        title: 3.0,
+        second: 24.0,
+        time: 13.0,
+    };
+
+    pub(super) fn of(in_popup: bool) -> &'static Self {
+        if in_popup {
+            &Self::POPUP
+        } else {
+            &Self::WINDOW
+        }
     }
 }
 

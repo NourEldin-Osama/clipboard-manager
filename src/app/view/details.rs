@@ -286,7 +286,7 @@ fn reading_text(ui: &mut Ui, text: &str, terms: &[String]) -> Option<Rect> {
 }
 
 /// How tall the actions at the pane's top are.
-const BUTTON_HEIGHT: f32 = 34.0;
+pub(super) const BUTTON_HEIGHT: f32 = 34.0;
 
 /// The main button's word is cut no shorter than this.
 const LEAST_LABEL: f32 = 60.0;
@@ -295,7 +295,7 @@ const LEAST_LABEL: f32 = 60.0;
 /// key, and an arrow to the other ways when there are any. It leaves
 /// `reserved` of the row's width to the buttons after it: a long program
 /// name is cut short when the row has no room for it.
-fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
+pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
     let (main, others) = ways.split_first()?;
     let height = BUTTON_HEIGHT;
     let arrow_w = if others.is_empty() { 0.0 } else { 30.0 };
@@ -657,14 +657,14 @@ impl App {
             ui,
             self,
             |ui, app| app.details_actions(ui, &it, closeable),
-            |ui, app| app.details_content(ui, &it),
+            |ui, app| app.details_content(ui, &it, false),
             |ui, app| app.facts_and_tags(ui, &it),
         );
     }
 
     /// The copied content, as its kind shows it. Reused by the quick popup's
-    /// live preview pane.
-    pub(super) fn details_content(&mut self, ui: &mut Ui, it: &Item) {
+    /// live preview pane, `in_popup`.
+    pub(super) fn details_content(&mut self, ui: &mut Ui, it: &Item, in_popup: bool) {
         if self
             .editing_clip
             .as_ref()
@@ -680,7 +680,9 @@ impl App {
                 self.list.search_terms().to_vec(),
             )
         };
-        if !terms.is_empty() {
+        // The popup marks the words found; how many there are stays with the
+        // full window.
+        if !terms.is_empty() && !in_popup {
             let haystack = match it.kind {
                 Kind::Image => it.ocr.as_deref().unwrap_or(""),
                 _ => it.text.as_ref(),

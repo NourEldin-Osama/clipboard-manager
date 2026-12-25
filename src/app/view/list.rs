@@ -356,10 +356,14 @@ impl App {
             self.checklist_above(ui, offset, width);
         }
         self.list.sync_query();
-        // The popup now uses rich two-line rows with 38 px thumbnails and
-        // live preview beside them.
+        // The popup's rows always have two lines, and sit closer together
+        // than the window's: eight show whole.
         let compact = !in_popup && self.cfg.density == Density::Compact;
-        let row_h = if compact { 40.0 } else { 58.0 };
+        let row_h = if compact {
+            ONE_LINE_ROW
+        } else {
+            TwoLines::of(in_popup).row
+        };
         let header_h = 30.0;
         let searching = !self.list.parsed_query().text.is_empty();
         // The details pane is always beside the list in Detail view, so rows

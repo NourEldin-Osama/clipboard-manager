@@ -72,6 +72,8 @@ pub(super) struct ListState {
     pub(super) marked: HashSet<u64>,
     /// Where a Shift range starts.
     pub(super) anchor: Option<u64>,
+    /// The words the results on show were searched for.
+    shown_words: String,
 }
 
 impl ListState {
@@ -91,6 +93,7 @@ impl ListState {
             auto_selected: None,
             marked: HashSet::new(),
             anchor: None,
+            shown_words: String::new(),
         }
     }
 
@@ -124,11 +127,20 @@ impl ListState {
         (text.trim() == self.cached_parsed.text.trim()).then(|| vector.clone())
     }
 
+    /// Results for the search text as it is now show. Says whether that
+    /// ends a search whose selection is still the app's own.
+    fn ends_own_search(&mut self) -> bool {
+        let words = self.parsed_query().text.clone();
+        let before = std::mem::replace(&mut self.shown_words, words);
+        let is_end = !before.is_empty() && self.shown_words.is_empty();
+        is_end && self.selected == self.auto_selected
+    }
+
     /// New `results` show: the selection stays on an item still listed.
     /// When it left the list, or while a search's selection is still the
-    /// app's own, the first result gets it, also when a ranking by meaning
-    /// comes after the one by words. Says whether the selection moved.
-    fn follow_results(&mut self, results: &[Hit]) -> bool {
+    /// app's own, `best` gets it, also when a ranking by meaning comes after
+    /// the one by words. Says whether the selection moved.
+    fn follow_results(&mut self, results: &[Hit], best: Option<u64>) -> bool {
         let still_there = self
             .selected
             .is_some_and(|id| results.iter().any(|h| h.id == id));
@@ -137,12 +149,18 @@ impl ListState {
         if still_there && !untouched {
             return false;
         }
-        let best = results.first().map(|h| h.id);
         let moved = best != self.selected;
         self.selected = best;
         self.auto_selected = best;
         moved
     }
+}
+
+/// The first of `results` below the pinned items at their top, or the first
+/// of all when every one is pinned.
+fn first_below_pinned(results: &[Hit], is_pinned: impl Fn(u64) -> bool) -> Option<u64> {
+    let ids = || results.iter().map(|hit| hit.id);
+    ids().find(|&id| !is_pinned(id)).or_else(|| ids().next())
 }
 
 impl App {
@@ -219,7 +237,22 @@ impl App {
         // this search text.
         (self.results, self.weaker) = self.list.weaker_link.fold(self.list.query.trim(), hits);
         self.results_gen = self.results_gen.wrapping_add(1);
-        if self.list.follow_results(&self.results) {
+        // The popup is for pasting what was just copied, so it starts on the
+        // newest copy, and goes back there when a search is cleared; the full
+        // window starts at its top, and keeps its place.
+        let ends_own_search = self.list.ends_own_search();
+        let is_popup_browsing = self.main_list.is_some() && self.list.shown_words.is_empty();
+        if is_popup_browsing && ends_own_search {
+            self.list.selected = None;
+        }
+        let best = if is_popup_browsing && self.cfg.pinned_first {
+            first_below_pinned(&self.results, |id| {
+                self.library.get(id).is_some_and(|it| it.pinned)
+            })
+        } else {
+            self.results.first().map(|hit| hit.id)
+        };
+        if self.list.follow_results(&self.results, best) {
             self.scroll_to_selected = true;
         }
     }
@@ -407,12 +440,47 @@ mod tests {
             .collect()
     }
 
+    /// New results with the ids `ids` show in the full window, where the
+    /// first one is the best.
+    fn follow(state: &mut ListState, ids: &[u64]) -> bool {
+        state.follow_results(&results(ids), ids.first().copied())
+    }
+
+    /// The popup starts on the newest copy below the pinned items, so Enter
+    /// pastes what was just copied; with every item pinned, on the first.
+    #[test]
+    fn the_popup_starts_below_the_pinned_items() {
+        let history = results(&[1, 2, 9, 8]);
+        assert_eq!(first_below_pinned(&history, |id| id < 5), Some(9));
+        assert_eq!(first_below_pinned(&history, |_| false), Some(1));
+        assert_eq!(first_below_pinned(&history, |_| true), Some(1));
+        assert_eq!(first_below_pinned(&[], |_| false), None);
+    }
+
+    /// Clearing a search lets go of the app's own pick, not of the user's; a
+    /// filter such as #work is no search for words.
+    #[test]
+    fn clearing_a_search_lets_go_of_the_app_s_own_pick() {
+        let mut state = list("invoice #work", Some(3));
+        state.auto_selected = Some(3);
+        assert!(!state.ends_own_search(), "the search starts");
+        state.query = "#work".into();
+        assert!(state.ends_own_search());
+        assert!(!state.ends_own_search(), "it ended before");
+
+        state.query = "invoice".into();
+        assert!(!state.ends_own_search());
+        state.selected = Some(4);
+        state.query.clear();
+        assert!(!state.ends_own_search(), "the user picked it");
+    }
+
     /// While browsing, a new copy at the top takes nothing from the item
     /// the user is on.
     #[test]
     fn a_new_copy_leaves_the_selection_where_it_is() {
         let mut browsing = list("", Some(7));
-        assert!(!browsing.follow_results(&results(&[9, 8, 7])));
+        assert!(!follow(&mut browsing, &[9, 8, 7]));
         assert_eq!(browsing.selected, Some(7));
     }
 
@@ -421,9 +489,9 @@ mod tests {
     #[test]
     fn the_first_result_is_selected_when_the_selected_item_left() {
         let mut browsing = list("", Some(7));
-        assert!(browsing.follow_results(&results(&[9, 8])));
+        assert!(follow(&mut browsing, &[9, 8]));
         assert_eq!(browsing.selected, Some(9));
-        assert!(browsing.follow_results(&[]));
+        assert!(follow(&mut browsing, &[]));
         assert_eq!(browsing.selected, None);
     }
 
@@ -433,14 +501,14 @@ mod tests {
     #[test]
     fn a_search_s_selection_follows_the_best_match_until_the_user_picks() {
         let mut searching = list("invoice", None);
-        assert!(searching.follow_results(&results(&[3, 4, 5])));
+        assert!(follow(&mut searching, &[3, 4, 5]));
         assert_eq!(searching.selected, Some(3));
-        assert!(searching.follow_results(&results(&[5, 3, 4])));
+        assert!(follow(&mut searching, &[5, 3, 4]));
         assert_eq!(searching.selected, Some(5), "a better ranking came");
-        assert!(!searching.follow_results(&results(&[5, 3, 4])));
+        assert!(!follow(&mut searching, &[5, 3, 4]));
 
         searching.selected = Some(4);
-        assert!(!searching.follow_results(&results(&[3, 5, 4])));
+        assert!(!follow(&mut searching, &[3, 5, 4]));
         assert_eq!(searching.selected, Some(4), "the user's pick stays");
     }
 
