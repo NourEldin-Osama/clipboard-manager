@@ -59,8 +59,10 @@ impl App {
             if self.popup.was_open {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
+                // An edit left open goes with the popup. Only as it closes:
+                // this runs in every frame, and the full window edits too.
+                self.editing_clip = None;
             }
-            self.editing_clip = None;
             // Closed: the full window gets its own back, unless it goes on
             // with the popup's (`WindowCtl::continue_in_full`).
             let continued = self.win.continued.swap(false, Ordering::SeqCst);
