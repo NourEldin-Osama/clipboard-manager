@@ -447,17 +447,6 @@ pub(super) fn icon_button_at(
     view::tip(resp, tip)
 }
 
-/// A button showing `picture` in its own colors, such as another app's
-/// icon, lit under the pointer as the icon buttons are.
-pub(super) fn picture_button(ui: &mut Ui, picture: egui::TextureId, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
-    paint_button_back(ui, rect, &resp, None);
-    let place = Rect::from_center_size(rect.center(), Vec2::splat(18.0));
-    ui.painter().image(picture, place, UPRIGHT, Color32::WHITE);
-    view::tip(resp, tip)
-}
-
 fn paint_button(
     ui: &Ui,
     rect: Rect,

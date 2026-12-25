@@ -293,6 +293,9 @@ fn reading_text(ui: &mut Ui, text: &str, terms: &[String]) -> Option<Rect> {
     .inner
 }
 
+/// How tall the field behind a small picture is at least.
+const LEAST_PICTURE_FIELD: f32 = 96.0;
+
 /// How tall the actions at the pane's top are.
 pub(super) const BUTTON_HEIGHT: f32 = 34.0;
 
@@ -1293,14 +1296,26 @@ impl App {
             Preview::Ready(tex) => {
                 let size = tex.resolution_vec2();
                 let max_h = (ui.available_height() - 140.0).max(220.0);
-                let scale = (ui.available_width() / size.x).min(max_h / size.y).min(1.0);
+                let width = ui.available_width();
+                let scale = (width / size.x).min(max_h / size.y).min(1.0);
+                let shown = size * scale;
+                // In the middle of a quiet field as wide as the pane, so a
+                // narrow or small picture leaves no empty side.
+                let field = Vec2::new(width, shown.y.max(LEAST_PICTURE_FIELD));
+                let (field, _) = ui.allocate_exact_size(field, Sense::hover());
+                let dark = ui.visuals().dark_mode;
+                let corners = CornerRadius::same(radius::MEDIUM);
+                ui.painter()
+                    .rect_filled(field, corners, theme::picture_field(dark));
+                let place = Rect::from_center_size(field.center(), shown);
+                // It takes the field's corners only where it reaches them.
+                let fills = field.width() - shown.x < 1.0 && field.height() - shown.y < 1.0;
+                let corners = if fills { corners } else { CornerRadius::ZERO };
                 // Large, so in full, in the dark theme too.
-                let tint = theme::picture_tint(ui.visuals().dark_mode, 1.0);
-                ui.add(
-                    egui::Image::new((tex.id(), size * scale))
-                        .tint(tint)
-                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
-                );
+                egui::Image::new((tex.id(), shown))
+                    .tint(theme::picture_tint(dark, 1.0))
+                    .corner_radius(corners)
+                    .paint_at(ui, place);
             }
             Preview::Loading => {
                 ui.add_space(space::HUGE);
@@ -1385,16 +1400,10 @@ impl App {
         hit_rect
     }
 
-    /// Open in Photos among the pane's actions, with the Photos app's own
-    /// icon.
+    /// Open in Photos among the pane's actions, in their plain style.
     #[cfg(windows)]
     fn photos_button(&mut self, ui: &mut Ui, it: &Item) {
-        let tip = t!("details-open-in-photos");
-        let button = match crate::app::photos::logo(ui.ctx()) {
-            Some(logo) => icons::picture_button(ui, logo.id(), &tip),
-            None => icons::icon_button(ui, Icon::Image, &tip),
-        };
-        if button.clicked() {
+        if icons::icon_button(ui, Icon::Image, &t!("details-open-in-photos")).clicked() {
             self.open_in_photos(it);
         }
     }
