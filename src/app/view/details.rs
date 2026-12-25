@@ -983,6 +983,7 @@ impl App {
             Field::singleline(name)
                 .id(field_id)
                 .hint_text(txt(&t!("item-name-hint"), size::BODY, None))
+                .align(start_anchor(Align::Center))
                 .desired_width(ui.available_width())
                 .font(FontId::proportional(size::BODY)),
         );
@@ -1001,7 +1002,8 @@ impl App {
         }
         let weak = ui.visuals().weak_text_color();
         ui.add_space(space::TINY);
-        lbl(ui, &t!("item-name-keys"), size::SMALL, weak);
+        let font = FontId::proportional(size::SMALL);
+        bidi::paragraph(ui, &t!("item-name-keys"), font, weak);
         ui.add_space(space::SMALL);
         // Clicking away keeps what was typed, as with tags.
         if enter || field.lost_focus() {
