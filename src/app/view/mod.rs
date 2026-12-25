@@ -65,6 +65,7 @@ pub(crate) use list::ListLayoutCache;
 pub(crate) use messages::{Question, UpdateParts};
 pub(crate) use motion::ease_out;
 pub(in crate::app) use new_text::NewText;
+pub(in crate::app) use popup::POPUP_SIZE;
 pub(crate) use theme::{
     accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, changed_setting,
     choice_track, chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill,

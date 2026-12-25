@@ -5,7 +5,11 @@
 use super::*;
 
 /// The popup's size, in points (list + live preview pane).
-const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
+pub(in crate::app) const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
+
+/// The least height the popup shrinks to beside the line being written on:
+/// three rows still show whole.
+const LEAST_POPUP_HEIGHT: f32 = 314.0;
 
 /// Width of the reading-end live preview pane inside the quick popup.
 const POPUP_PREVIEW_WIDTH: f32 = 320.0;
@@ -41,14 +45,14 @@ fn popup_made(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.raw.viewports.contains_key(&popup_id()))
 }
 
-fn popup_builder() -> egui::ViewportBuilder {
+fn popup_builder(height: f32) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(t!("popup-title"))
         .with_decorations(false)
         .with_resizable(false)
         .with_taskbar(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
-        .with_inner_size(POPUP_SIZE)
+        .with_inner_size(Vec2::new(POPUP_SIZE.x, height))
 }
 
 impl App {
@@ -118,7 +122,7 @@ impl App {
             if self.popup.warm && popup_made(ctx) && !self.quitting {
                 ctx.show_viewport_deferred(
                     popup_id(),
-                    popup_builder().with_visible(false),
+                    popup_builder(self.popup.height).with_visible(false),
                     |_, _| {},
                 );
             }
@@ -130,7 +134,8 @@ impl App {
             // which needs a context eframe lacks while the main window is
             // hidden or minimised, and egui then panics. So the window is
             // made empty and hidden first, and drawn immediately after.
-            ctx.show_viewport_deferred(popup_id(), popup_builder().with_visible(false), |_, _| {});
+            let hidden = popup_builder(self.popup.height).with_visible(false);
+            ctx.show_viewport_deferred(popup_id(), hidden, |_, _| {});
             ctx.request_repaint();
             return;
         }
@@ -138,14 +143,16 @@ impl App {
         self.popup.was_open = true;
         let placing = self.win.popup_placing.swap(false, Ordering::SeqCst);
         if placing {
-            self.popup.at = popup_corner(ctx);
+            let place = popup_place(ctx);
+            self.popup.at = place.map(|place| place.min);
+            self.popup.height = place.map_or(POPUP_SIZE.y, |place| place.height());
             if let Some(at) = self.popup.at {
                 ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::OuterPosition(at));
             }
             ctx.request_repaint();
         }
         // Shown from its second frame, once there is something drawn in it.
-        let mut builder = popup_builder().with_visible(!placing);
+        let mut builder = popup_builder(self.popup.height).with_visible(!placing);
         if let Some(at) = self.popup.at {
             builder = builder.with_position(at);
         }
@@ -677,12 +684,18 @@ pub(super) fn paint_key_hints(ui: &mut Ui, hints: &[(String, String)]) {
 
 /// Where the popup goes: by the text caret, else at the mouse pointer,
 /// inside the work area of its screen, in points.
-fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
+fn popup_place(ctx: &egui::Context) -> Option<Rect> {
     let pointer = crate::screen::caret_or_pointer()?;
-    let zoom = ctx.zoom_factor();
-    let work_size = pointer.work_area.size();
-    let size = (POPUP_SIZE * pointer.scale * zoom).min(work_size);
-    let corner = crate::screen::popup_corner(&pointer, size, i18n::rtl());
+    let to_pixels = pointer.scale * ctx.zoom_factor();
+    let size = (POPUP_SIZE * to_pixels).min(pointer.work_area.size());
+    let least_height = LEAST_POPUP_HEIGHT * to_pixels;
+    let place = crate::screen::popup_place(&pointer, size, least_height, i18n::rtl());
+    // On a screen too small for it, the popup keeps its size.
+    let height = if place.height() < size.y {
+        (place.height() / to_pixels).floor()
+    } else {
+        POPUP_SIZE.y
+    };
     // The popup's window turns points into pixels with the scale of the
     // screen it is on before it moves: where it is now, or for a new window
     // most likely the pointer's (it may differ with screens of mixed scales).
@@ -694,7 +707,8 @@ fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
                 .and_then(|v| v.native_pixels_per_point)
         })
         .unwrap_or(pointer.scale);
-    Some((corner.to_vec2() / (scale * zoom)).to_pos2())
+    let corner = (place.min.to_vec2() / (scale * ctx.zoom_factor())).to_pos2();
+    Some(Rect::from_min_size(corner, Vec2::new(POPUP_SIZE.x, height)))
 }
 
 /// The popup's key hints: paste when there is a program to paste into,

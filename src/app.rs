@@ -308,6 +308,9 @@ struct PopupState {
     list_view: (f32, f32),
     /// Where the popup last opened, in points.
     at: Option<egui::Pos2>,
+    /// How tall it is there, in points: less than usual between a line in
+    /// the middle of the screen and the screen's edge.
+    height: f32,
     /// The popup was made hidden in the last frame; it shows in this one.
     hidden_last_frame: bool,
     /// The popup's bar is being dragged: the next frame starts moving it.
@@ -769,6 +772,7 @@ impl App {
             popup: PopupState {
                 list_view: (0.0, 0.0),
                 at: None,
+                height: view::POPUP_SIZE.y,
                 hidden_last_frame: false,
                 moving: false,
                 warm: false,

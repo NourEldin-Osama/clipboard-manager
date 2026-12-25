@@ -17,7 +17,8 @@ the notes here before a push that makes a release.
   pinned items. The left and right arrows go through them.
 - The popup opens where you are typing in more programs: browsers and
   programs built on them, Word and Visual Studio. It opens above the line
-  when there is no room below it.
+  when there is no room below it, and gets shorter when neither side has
+  room for all of it.
 - Shift+Enter on an image with text in it pastes that text.
 - The menu beside Paste gives a text in capital letters, in small
   letters, on one line or as tidy JSON.

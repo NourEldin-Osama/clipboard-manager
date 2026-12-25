@@ -261,26 +261,36 @@ pub fn animations_on() -> bool {
     true
 }
 
-/// The top-left corner of a popup of `size` at `pointer`: right of and below
-/// it, or left of it in right-to-left languages, moved to fit inside its
-/// work area. Without room below the line being written on it goes above
-/// that line, when there is room there.
-pub fn popup_corner(pointer: &Pointer, size: Vec2, rtl: bool) -> Pos2 {
+/// Where a popup of `size` goes at `pointer`: right of and below it, or left
+/// of it in right-to-left languages, moved to fit inside its work area.
+/// Without room below the line being written on it goes above that line. With
+/// room on neither side it takes the side with more room and is as tall as
+/// that room, unless that is less than `least_height`.
+pub fn popup_place(pointer: &Pointer, size: Vec2, least_height: f32, rtl: bool) -> Rect {
     let (at, area) = (pointer.at, pointer.work_area);
     let x = if rtl { at.x - size.x } else { at.x };
-    let fits_below = at.y + size.y <= area.bottom();
-    let above = pointer.above.map(|end| end - size.y);
-    let y = match above {
-        Some(above) if !fits_below && above >= area.top() => above,
-        _ => at.y,
+    let room_below = area.bottom() - at.y;
+    let room_above = pointer.above.map_or(0.0, |end| end - area.top());
+    let most_room = room_below.max(room_above);
+    let has_line = pointer.above.is_some();
+    let (y, height) = if size.y <= room_below {
+        (at.y, size.y)
+    } else if size.y <= room_above {
+        (area.top() + room_above - size.y, size.y)
+    } else if has_line && most_room >= least_height {
+        let is_below = room_below >= room_above;
+        (if is_below { at.y } else { area.top() }, most_room)
+    } else {
+        (at.y, size.y)
     };
     // Pushed in from the far edge, then from the near one, which wins when
     // the popup is bigger than the area.
     let fit = |start: f32, low: f32, high: f32, length: f32| start.min(high - length).max(low);
-    Pos2::new(
+    let corner = Pos2::new(
         fit(x, area.left(), area.right(), size.x),
-        fit(y, area.top(), area.bottom(), size.y),
-    )
+        fit(y, area.top(), area.bottom(), height),
+    );
+    Rect::from_min_size(corner, Vec2::new(size.x, height))
 }
 
 #[cfg(test)]
@@ -288,6 +298,7 @@ mod tests {
     use super::*;
 
     const SIZE: Vec2 = Vec2::new(440.0, 520.0);
+    const LEAST_HEIGHT: f32 = 300.0;
 
     fn area(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
         Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom))
@@ -301,26 +312,33 @@ mod tests {
             work_area,
             scale: 1.0,
         };
-        super::popup_corner(&pointer, size, rtl)
+        let place = popup_place(&pointer, size, LEAST_HEIGHT, rtl);
+        assert_eq!(place.size(), size, "only a line makes it shorter");
+        place.min
     }
 
     /// A line near the bottom of the screen, as in a chat, stays in sight:
-    /// the popup opens above it. With no room above either, it is moved to
-    /// fit as it is at the mouse pointer.
+    /// the popup opens above it. With no room for all of it on either side,
+    /// it gets shorter on the side with more room; on a screen too small
+    /// even for that, it is moved to fit as it is at the mouse pointer.
     #[test]
     fn the_popup_keeps_off_the_line_being_written_on() {
-        let corner = |line: (f32, f32), bottom: f32| {
+        let place = |line: (f32, f32), bottom: f32| {
             let caret = Pointer {
                 at: Pos2::new(300.0, line.1),
                 above: Some(line.0),
                 work_area: area(0.0, 0.0, 1920.0, bottom),
                 scale: 1.0,
             };
-            super::popup_corner(&caret, SIZE, false)
+            let place = popup_place(&caret, SIZE, LEAST_HEIGHT, false);
+            assert_eq!((place.left(), place.width()), (300.0, SIZE.x));
+            (place.top(), place.bottom())
         };
-        assert_eq!(corner((90.0, 120.0), 1040.0), Pos2::new(300.0, 120.0));
-        assert_eq!(corner((950.0, 980.0), 1040.0), Pos2::new(300.0, 430.0));
-        assert_eq!(corner((350.0, 380.0), 700.0), Pos2::new(300.0, 180.0));
+        assert_eq!(place((90.0, 120.0), 1040.0), (120.0, 640.0));
+        assert_eq!(place((950.0, 980.0), 1040.0), (430.0, 950.0));
+        assert_eq!(place((480.0, 510.0), 980.0), (0.0, 480.0), "above");
+        assert_eq!(place((450.0, 480.0), 960.0), (480.0, 960.0), "below");
+        assert_eq!(place((250.0, 280.0), 560.0), (40.0, 560.0), "no room");
     }
 
     /// Asking a window without a caret, or no window, comes back at once
