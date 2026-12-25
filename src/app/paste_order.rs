@@ -184,7 +184,7 @@ impl App {
         }
         self.dirty = true;
         let text = match outcome {
-            InOrder::Pasted => return,
+            InOrder::Pasted => return self.tick_pasted(),
             InOrder::OutOfReach => t!("toast-copied-admin"),
             InOrder::Failed => t!("toast-paste-failed"),
         };

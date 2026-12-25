@@ -1,28 +1,65 @@
-//! The getting-started checklist for new installs (D53): four steps that
-//! tick themselves as they are done. It shows in the empty list, then above
-//! the rows, until the steps that aren't optional are done or it is closed;
-//! then it is gone for good.
+//! The getting-started checklist for new installs (D53): steps that tick
+//! themselves as they are done, some with a link that does them. It shows
+//! in the empty list, then above the rows, until the steps that aren't
+//! optional are done or it is closed; then it is gone for good.
 
 use super::*;
 use crate::config::SearchEngine;
 
+/// What the link beside a step does.
+#[derive(Clone, Copy, PartialEq)]
+enum StepLink {
+    StartAtSignIn,
+    WinV,
+    /// Search by meaning: turned on here when a model server was found on
+    /// this PC, else set up in Settings.
+    Meaning,
+}
+
+struct Step {
+    is_done: bool,
+    text: String,
+    link: Option<StepLink>,
+}
+
 impl App {
-    /// The steps, each done or not, with its text.
-    fn checklist_steps(&self) -> [(bool, String); 4] {
+    /// The steps in order; the last one is optional.
+    fn checklist_steps(&self) -> Vec<Step> {
         let items = self.library.items();
         let paste = match self.opening_keys() {
             Some(keys) => t!("checklist-paste", keys = keys),
             None => t!("checklist-paste-no-key"),
         };
-        [
-            (!items.is_empty(), t!("checklist-copy")),
-            (self.cfg.checklist.pasted, paste),
-            (items.iter().any(|it| it.pinned), t!("checklist-pin")),
-            (
-                self.cfg.search_engine != SearchEngine::Off,
-                t!("checklist-meaning"),
+        let step = |is_done: bool, text: String, link: Option<StepLink>| Step {
+            is_done,
+            text,
+            link,
+        };
+        let mut steps = vec![
+            step(!items.is_empty(), t!("checklist-copy"), None),
+            step(self.cfg.checklist.pasted, paste, None),
+            step(items.iter().any(|it| it.pinned), t!("checklist-pin"), None),
+            // Without it, nothing is recorded after a restart until the app
+            // is opened by hand.
+            step(
+                self.cfg.start_at_login,
+                t!("checklist-start-at-sign-in"),
+                Some(StepLink::StartAtSignIn),
             ),
-        ]
+        ];
+        if cfg!(windows) {
+            steps.push(step(
+                self.cfg.win_v,
+                t!("checklist-win-v"),
+                Some(StepLink::WinV),
+            ));
+        }
+        steps.push(step(
+            self.cfg.search_engine != SearchEngine::Off,
+            t!("checklist-meaning"),
+            Some(StepLink::Meaning),
+        ));
+        steps
     }
 
     /// The keys that open a window to paste from: the popup's, else the
@@ -46,16 +83,18 @@ impl App {
             return;
         }
         let steps = self.checklist_steps();
-        // The last step, search by meaning, is optional.
-        if steps[..OPTIONAL_STEP].iter().all(|(done, _)| *done) {
+        let is_optional = |step: &Step| step.link == Some(StepLink::Meaning);
+        let mut needed = steps.iter().filter(|step| !is_optional(step));
+        if needed.all(|step| step.is_done) {
             self.close_checklist();
             return;
         }
         let v = ui.visuals().clone();
-        let (mut close, mut set_up, mut turn_on) = (false, false, false);
+        let (mut close, mut clicked) = (false, None);
         // A model server on this PC with a search model turns it on in one
         // click; without one, Set up opens Settings.
-        let found = if steps[OPTIONAL_STEP].0 {
+        let has_meaning = self.cfg.search_engine != SearchEngine::Off;
+        let found = if has_meaning {
             None
         } else {
             self.settings
@@ -84,34 +123,40 @@ impl App {
                     ui.label(title_txt(&t!("checklist-title"), size::BODY, None));
                 });
                 ui.add_space(space::TINY);
-                for (i, (done, text)) in steps.iter().enumerate() {
-                    row_wrapped(ui, |ui| {
-                        step_mark(ui, *done);
-                        ui.add_space(space::TINY);
-                        let color = if *done {
+                for step in &steps {
+                    step_row(ui, step.is_done, |ui| {
+                        let color = if step.is_done {
                             v.weak_text_color()
                         } else {
                             v.text_color()
                         };
-                        match (&found, i == OPTIONAL_STEP && !*done) {
-                            (Some((server, _)), true) => {
-                                let text = t!(
-                                    "checklist-meaning-found",
-                                    server = bidi::isolate(server.kind.name())
-                                );
-                                lbl(ui, &text, size::CONTROL, color);
-                                let link = txt(&t!("checklist-turn-on"), size::CONTROL, None);
-                                turn_on = ui.link(link).clicked();
-                            }
-                            // Search by meaning is set up in Settings.
-                            (None, true) => {
-                                lbl(ui, text, size::CONTROL, color);
-                                let link = txt(&t!("checklist-set-up"), size::CONTROL, None);
-                                set_up = ui.link(link).clicked();
-                            }
-                            _ => {
-                                lbl(ui, text, size::CONTROL, color);
-                            }
+                        let Some(link) = step.link.filter(|_| !step.is_done) else {
+                            step_text(ui, &step.text, color);
+                            return;
+                        };
+                        let server = found.as_ref().filter(|_| link == StepLink::Meaning);
+                        let text = match server {
+                            Some((server, _)) => t!(
+                                "checklist-meaning-found",
+                                server = bidi::isolate(server.kind.name())
+                            ),
+                            None => step.text.clone(),
+                        };
+                        step_text(ui, &text, color);
+                        // Search by meaning without a server found is set up
+                        // in Settings.
+                        let words = if link == StepLink::Meaning && server.is_none() {
+                            t!("checklist-set-up")
+                        } else {
+                            t!("checklist-turn-on")
+                        };
+                        // Whole on one line, never "Turn" and "on" on two.
+                        let whole_words = words.replace(' ', "\u{a0}");
+                        let shown = ui.link(txt(&whole_words, size::CONTROL, None));
+                        // Read out with what it turns on.
+                        set_name(&shown, &format!("{words}: {text}"));
+                        if shown.clicked() {
+                            clicked = Some(link);
                         }
                     });
                 }
@@ -122,12 +167,17 @@ impl App {
                     });
                 });
             });
-        if set_up {
-            self.open_settings(SettingsPage::Search);
+        let mut cfg = self.cfg.clone();
+        match (clicked, found) {
+            (Some(StepLink::StartAtSignIn), _) => cfg.start_at_login = true,
+            (Some(StepLink::WinV), _) => cfg.win_v = true,
+            (Some(StepLink::Meaning), Some((server, model))) => {
+                crate::app::settings::use_found(&mut cfg, &server, &model, true);
+            }
+            (Some(StepLink::Meaning), None) => self.open_settings(SettingsPage::Search),
+            (None, _) => {}
         }
-        if let Some((server, model)) = found.filter(|_| turn_on) {
-            let mut cfg = self.cfg.clone();
-            crate::app::settings::use_found(&mut cfg, &server, &model, true);
+        if cfg != self.cfg {
             self.apply_settings(cfg, ui.ctx(), false);
         }
         if close {
@@ -156,9 +206,27 @@ impl App {
     }
 }
 
-/// The place of the one optional step, search by meaning: the checklist
-/// closes by itself once the steps before it are done.
-const OPTIONAL_STEP: usize = 3;
+/// A step: its mark, then what `add` puts in a column of its own, so a
+/// second line starts under the first, not under the mark.
+fn step_row(ui: &mut Ui, is_done: bool, add: impl FnOnce(&mut Ui)) {
+    row(ui, |ui| {
+        step_mark(ui, is_done);
+        ui.add_space(space::TINY);
+        row_wrapped(ui, add);
+    });
+}
+
+/// What a step says, on one line with room for its link beside it, or on
+/// as many as it needs, with the link under them.
+fn step_text(ui: &mut Ui, text: &str, color: Color32) {
+    let font = FontId::proportional(size::CONTROL);
+    let line = line_galley(ui, text, font.clone(), color);
+    if line.size().x <= ui.available_width() {
+        lbl(ui, text, size::CONTROL, color);
+    } else {
+        bidi::paragraph(ui, text, font, color);
+    }
+}
 
 /// A step's mark: a check in the accent color when done, an empty ring when
 /// not.

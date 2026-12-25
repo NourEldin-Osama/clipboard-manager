@@ -1568,10 +1568,7 @@ impl App {
                     self.toast_for(t!("toast-copied-admin"), Duration::from_secs(8));
                 } else {
                     self.win.hide();
-                    if !self.cfg.checklist.pasted {
-                        self.cfg.checklist.pasted = true;
-                        self.save_config();
-                    }
+                    self.tick_pasted();
                     self.background.paste_into(target);
                 }
             }
@@ -1594,10 +1591,7 @@ impl App {
                 let target = self.win.previous.load(Ordering::SeqCst);
                 if how != Paste::No && paste::exists(target) && !paste::is_out_of_reach(target) {
                     self.win.hide();
-                    if !self.cfg.checklist.pasted {
-                        self.cfg.checklist.pasted = true;
-                        self.save_config();
-                    }
+                    self.tick_pasted();
                     self.background.paste_into(target);
                 } else {
                     let text = if pictures > 0 {
@@ -1851,6 +1845,14 @@ impl App {
                     self.media.loader.forget(l.id, Size::Full);
                 }
             }
+        }
+    }
+
+    /// The checklist's step for the first paste is done.
+    fn tick_pasted(&mut self) {
+        if !self.cfg.checklist.pasted {
+            self.cfg.checklist.pasted = true;
+            self.save_config();
         }
     }
 
