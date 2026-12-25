@@ -60,7 +60,7 @@ pub(super) fn fitted_height(
         let (lines, _) = card_text(ui, it, &[], inner, None);
         extra + lines.iter().map(|(g, _)| g.size().y).sum::<f32>()
     } else if it.kind == Kind::Link {
-        let (site, address) = link_text(ui, it, &[], most.width());
+        let (site, address) = link_text(ui, it, &[], most.size());
         let height = |lines: &[Arc<egui::Galley>]| lines.iter().map(|g| g.size().y).sum::<f32>();
         let gap = if address.is_empty() { 0.0 } else { LINE_GAP };
         height(&site) + gap + height(&address)
@@ -174,16 +174,17 @@ pub(super) fn text_card_excerpt(full: &str, terms: &[String]) -> String {
     }
 }
 
-/// A link as its card shows it, `width` wide: the site, and under it the
-/// rest of the address, which is empty for a site's first page. As rows
+/// A link as its card shows it in `size`: the site, and under it as many
+/// lines of the address as fit whole, none for a site's first page. As rows
 /// show it, without https:// and www., letters decoded.
 fn link_text(
     ui: &Ui,
     it: &Item,
     terms: &[String],
-    width: f32,
+    size: Vec2,
 ) -> (Vec<Arc<egui::Galley>>, Vec<Arc<egui::Galley>>) {
     let v = ui.visuals();
+    let width = size.x;
     let whole = content_title(it);
     let site_end = whole.find(['/', '?', '#']).unwrap_or(whole.len());
     let (site, address) = whole.split_at(site_end);
@@ -200,7 +201,14 @@ fn link_text(
     }
     let font = FontId::proportional(size::SMALL);
     let color = v.weak_text_color();
-    let address = text_lines(ui, address, terms, font, color, width, ADDRESS_LINES);
+    let site_height: f32 = site.iter().map(|line| line.size().y).sum();
+    let left = size.y - site_height - LINE_GAP;
+    let fitting = ((left + 0.5) / line_height(ui, &font)).floor().max(0.0) as usize;
+    if fitting == 0 {
+        return (site, Vec::new());
+    }
+    let lines = fitting.min(ADDRESS_LINES);
+    let address = text_lines(ui, address, terms, font, color, width, lines);
     (site, address)
 }
 
@@ -745,7 +753,7 @@ pub(super) fn paint_card_full(
         }
         (Kind::Link, _) => {
             // Its blue says it is a link, so the site needs no icon.
-            let (site, address) = link_text(ui, it, terms, body.width());
+            let (site, address) = link_text(ui, it, terms, body.size());
             let mut top = body.top();
             for (lines, gap) in [(site, LINE_GAP), (address, 0.0)] {
                 for line in lines {

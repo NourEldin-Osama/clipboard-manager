@@ -185,6 +185,7 @@ impl App {
             self.set_tray(self.cfg.tray);
         }
         if language_changed {
+            self.shapes = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t!("app-title")));
         }
         if login_changed {
