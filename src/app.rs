@@ -26,7 +26,7 @@ use crate::images::{ImageLoader, Size};
 use crate::library::{Library, Removed};
 use crate::paste;
 use crate::search::{self, Filter, Hit, Searcher};
-use crate::store::{looks_like_link, Item, Kind, Origin, Store};
+use crate::store::{text_kind, Item, Kind, Origin, Store};
 use crate::tray::{Tray, TrayCmd};
 use crate::update::{self, Release};
 use crate::worker::{Event, Job, Worker};
@@ -132,6 +132,8 @@ pub(super) enum Command {
     DeleteGroup(Vec<u64>),
     /// Puts the items' texts on the clipboard together, and maybe pastes them.
     CopyTogether(Vec<u64>, Paste),
+    /// Lets these items wait, to be pasted one after another.
+    PasteInOrder(Vec<u64>),
     /// Opens what is new in this version over the full window.
     ShowWhatsNew,
     /// Starts the clipboard watcher again after it stopped on crashes.
@@ -163,14 +165,8 @@ pub(super) enum Command {
     CopyTransformed(u64, Paste, ClipTransform),
     /// Saves inline edits to a text or link item.
     EditText(u64, String),
-}
-
-/// One-shot text transformations offered from the popup preview, details pane,
-/// and item context menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ClipTransform {
-    Trim,
-    StripMarkdown,
+    /// Names an item; an empty name takes its name off.
+    Rename(u64, String),
 }
 
 /// Whether putting an item back on the clipboard also pastes it into the
@@ -179,8 +175,19 @@ pub(super) enum ClipTransform {
 pub(super) enum Paste {
     No,
     Yes,
-    /// Pastes text without its formatting.
+    /// Pastes text without its formatting, and a picture as the text in it.
     Plain,
+}
+
+impl Paste {
+    /// The icon of this way to put an item back, in every menu.
+    fn icon(self) -> icons::Icon {
+        match self {
+            Paste::Yes => icons::Icon::Clipboard,
+            Paste::Plain => icons::Icon::Text,
+            Paste::No => icons::Icon::Copy,
+        }
+    }
 }
 
 /// One way to put an item back, as a button or menu entry shows it.
@@ -203,6 +210,7 @@ enum ShortcutField {
     Popup,
     Window,
     IgnoreNext,
+    PasteOrder,
     Paste,
     PastePlain,
     CopyOnly,
@@ -219,6 +227,23 @@ const GLIDE_FOR: Duration = Duration::from_millis(400);
 const GLIDE_TIME: f32 = 0.2;
 /// The key that undoes the newest delete, named on its message's Undo.
 const UNDO_KEYS: &str = "Ctrl+Z";
+/// The text read in a picture, if there is any.
+fn image_text(it: &Item) -> Option<&Arc<str>> {
+    let read = it.ocr.as_ref().filter(|_| it.kind == Kind::Image)?;
+    (!read.trim().is_empty()).then_some(read)
+}
+
+/// `it` as `paste` puts it back: as plain text, a picture with text in it
+/// goes as that text.
+fn as_put_back(mut it: Item, paste: Paste) -> Item {
+    let read = image_text(&it).filter(|_| paste == Paste::Plain).cloned();
+    if let Some(text) = read {
+        it.kind = Kind::Text;
+        it.text = text;
+    }
+    it
+}
+
 /// The text the app copies or pastes for `it`, when the Advanced settings
 /// change it: without its Markdown marks (text items), without the spaces
 /// and blank lines around it (text and links). None when it stays as it is,
@@ -283,6 +308,9 @@ struct PopupState {
     list_view: (f32, f32),
     /// Where the popup last opened, in points.
     at: Option<egui::Pos2>,
+    /// How tall it is there, in points: less than usual between a line in
+    /// the middle of the screen and the screen's edge.
+    height: f32,
     /// The popup was made hidden in the last frame; it shows in this one.
     hidden_last_frame: bool,
     /// The popup's bar is being dragged: the next frame starts moving it.
@@ -399,6 +427,8 @@ pub struct App {
     /// The message whose Show is held down: its copy's whole text shows.
     toast_showing: Option<u64>,
     note: NoteState,
+    /// The items waiting to be pasted in order.
+    order: Option<PasteOrder>,
     /// Alt+C was pressed and its copy hasn't come yet.
     skip_next_armed: bool,
     /// Until when rows and cards glide to their new places: after a delete
@@ -466,6 +496,8 @@ pub struct App {
     /// The window's size at start was looked at.
     start_size_checked: bool,
     detail: Option<DetailText>,
+    /// The other shapes of the text the details show, and that text.
+    shapes: Option<(Arc<str>, Vec<TextShape>)>,
     research_pending: bool,
     last_search: Instant,
     hotkey: HotkeyState,
@@ -478,11 +510,17 @@ pub struct App {
     editing_clip: Option<(u64, String)>,
     /// Moves focus into the inline clip editor on its first frame.
     edit_focus: bool,
+    /// The name being typed for an item, over its content.
+    name_input: Option<(u64, String)>,
+    /// Give the name field focus on its next frame (it was just opened).
+    name_focus: bool,
     /// Last `(item_id, parsed_query)` scrolled to in the details/preview pane.
     details_scroll_key: Option<(u64, String)>,
     /// The full window's search, filters and selection, set aside while
     /// the popup is open with its own.
     main_list: Option<ListState>,
+    /// The text being edited in the full window, set aside with its list.
+    main_edit: Option<(u64, String)>,
     /// Grid and List views show the details pane only after "Open details".
     details_open: bool,
     grid: GridState,
@@ -563,6 +601,8 @@ pub struct App {
     backup_job: Option<BackupJob>,
     /// The window that asks for a backup's password, while it is open.
     backup_dialog: Option<BackupDialog>,
+    /// The window for a text the user writes, and its words so far.
+    new_text: view::NewText,
 }
 
 impl App {
@@ -653,6 +693,7 @@ impl App {
                 window_handle: None,
                 app_icon: None,
             },
+            order: None,
             skip_next_armed: false,
             glide_until: None,
             undo_history: UndoHistory::default(),
@@ -702,6 +743,7 @@ impl App {
             window_state: cc.storage.and_then(|s| s.get_string(WINDOW_KEY)),
             start_size_checked: false,
             detail: None,
+            shapes: None,
             research_pending: false,
             last_search: Instant::now(),
             hotkey: HotkeyState {
@@ -730,6 +772,7 @@ impl App {
             popup: PopupState {
                 list_view: (0.0, 0.0),
                 at: None,
+                height: view::POPUP_SIZE.y,
                 hidden_last_frame: false,
                 moving: false,
                 warm: false,
@@ -738,8 +781,11 @@ impl App {
             },
             editing_clip: None,
             edit_focus: false,
+            name_input: None,
+            name_focus: false,
             details_scroll_key: None,
             main_list: None,
+            main_edit: None,
             details_open: false,
             grid: GridState {
                 cols: 1,
@@ -774,6 +820,7 @@ impl App {
             restored: Vec::new(),
             backup_job: None,
             backup_dialog: None,
+            new_text: Default::default(),
             recording: None,
             scroll_to_recording: false,
             record_problem: None,
@@ -996,6 +1043,7 @@ impl App {
             Command::PinGroup(ids) => self.pin_group(&ids),
             Command::DeleteGroup(ids) => self.delete_group(&ids),
             Command::CopyTogether(ids, paste) => self.copy_together(&ids, paste),
+            Command::PasteInOrder(ids) => self.start_paste_order(ids),
             Command::Copy(id, paste) => {
                 self.list.selected = Some(id);
                 let k = &self.cfg.keys;
@@ -1100,6 +1148,7 @@ impl App {
             Command::CopyTransformed(id, paste, transform) => {
                 self.copy_transformed(id, paste, transform);
             }
+            Command::Rename(id, name) => self.rename(id, &name),
             Command::EditText(id, text) => {
                 self.edit_item_text(id, text);
             }
@@ -1113,17 +1162,19 @@ impl App {
         }
     }
 
-    fn add_item(&mut self, item: Item) {
+    /// Whether it was saved; an error is shown when it wasn't.
+    fn add_item(&mut self, item: Item) -> bool {
         let (id, kind) = (item.id, item.kind);
         // Saved before the jobs go out: the worker reads the item from the disk.
         if let Err(e) = self.library.add(item) {
             self.set_error(log_error!("error-saving-item", error = e.to_string()));
-            return;
+            return false;
         }
         for job in self.indexing_jobs(id, kind) {
             self.worker.send(job);
         }
         self.dirty = true;
+        true
     }
 
     /// What the worker does for a new item: read the text in an image, and
@@ -1220,14 +1271,19 @@ impl App {
 
     /// The ways to put an item back, the main one first: paste into the
     /// program the window opened over, or only copy when there is none.
-    /// Without formatting to leave out, there is no plain-text way.
+    /// The plain-text way is there for text with formatting to leave out and
+    /// for a picture with text in it.
     fn ways_to_copy(&mut self, it: &Item) -> Vec<CopyWay> {
         let keys = self.cfg.keys.clone();
         let way = |text: String, keys: String, paste: Paste| CopyWay { text, keys, paste };
+        let has_image_text = image_text(it).is_some();
         let window = self.win.previous.load(Ordering::SeqCst);
         if !paste::exists(window) {
             let mut ways = vec![way(t!("item-copy"), keys.copy_only, Paste::No)];
-            if it.formatted {
+            if has_image_text {
+                let text = t!("item-copy-image-text");
+                ways.push(way(text, keys.paste_plain, Paste::Plain));
+            } else if it.formatted {
                 ways.push(way(t!("item-copy-plain"), keys.paste_plain, Paste::Plain));
             }
             return ways;
@@ -1237,7 +1293,10 @@ impl App {
             None => t!("item-paste"),
         };
         let mut ways = vec![way(paste, keys.paste, Paste::Yes)];
-        if it.formatted {
+        if has_image_text {
+            let text = t!("item-paste-image-text");
+            ways.push(way(text, keys.paste_plain, Paste::Plain));
+        } else if it.formatted {
             ways.push(way(t!("item-paste-plain"), keys.paste_plain, Paste::Plain));
         }
         ways.push(way(t!("item-copy-only"), keys.copy_only, Paste::No));
@@ -1354,11 +1413,7 @@ impl App {
                         Err(e) => log::warn!("keeping the formatting failed: {e:#}"),
                     }
                 }
-                item.kind = if looks_like_link(&t) {
-                    Kind::Link
-                } else {
-                    Kind::Text
-                };
+                item.kind = text_kind(&t);
                 item.text = t.into();
             }
             Captured::Files(f) => {
@@ -1522,10 +1577,7 @@ impl App {
                     self.toast_for(t!("toast-copied-admin"), Duration::from_secs(8));
                 } else {
                     self.win.hide();
-                    if !self.cfg.checklist.pasted {
-                        self.cfg.checklist.pasted = true;
-                        self.save_config();
-                    }
+                    self.tick_pasted();
                     self.background.paste_into(target);
                 }
             }
@@ -1537,6 +1589,7 @@ impl App {
                 toast.on_screen = on_screen;
             }
             Done::Copied { result: Err(e), .. } => self.copy_failed(e),
+            Done::CopiedInOrder { id, outcome } => self.finish_in_order(id, outcome),
             Done::TextCopied(Ok(())) => self.toast(t!("toast-copied-text")),
             Done::CopiedTogether {
                 count,
@@ -1547,10 +1600,7 @@ impl App {
                 let target = self.win.previous.load(Ordering::SeqCst);
                 if how != Paste::No && paste::exists(target) && !paste::is_out_of_reach(target) {
                     self.win.hide();
-                    if !self.cfg.checklist.pasted {
-                        self.cfg.checklist.pasted = true;
-                        self.save_config();
-                    }
+                    self.tick_pasted();
                     self.background.paste_into(target);
                 } else {
                     let text = if pictures > 0 {
@@ -1807,12 +1857,33 @@ impl App {
         }
     }
 
+    /// The checklist's step for the first paste is done.
+    fn tick_pasted(&mut self) {
+        if !self.cfg.checklist.pasted {
+            self.cfg.checklist.pasted = true;
+            self.save_config();
+        }
+    }
+
     /// Puts the item on the clipboard in the background; `finish` reports it
     /// and pastes it.
     fn copy(&mut self, id: u64, paste: Paste) {
-        let Some(mut item) = self.library.get(id).cloned() else {
-            return;
-        };
+        if let Some(write) = self.write_item(id, paste) {
+            self.background.run(move || {
+                let result = write();
+                Done::Copied { id, paste, result }
+            });
+        }
+    }
+
+    /// The work that puts an item on the clipboard, for the background
+    /// thread; `None` when the item is gone.
+    fn write_item(
+        &self,
+        id: u64,
+        paste: Paste,
+    ) -> Option<impl FnOnce() -> Result<(), CopyError> + Send + 'static> {
+        let mut item = as_put_back(self.library.get(id)?.clone(), paste);
         // Cleaned as the user asked; its formatted versions would bring the
         // old text back, so then it goes as plain text.
         let cleaned = copied_text(&self.cfg, &item);
@@ -1822,7 +1893,7 @@ impl App {
         }
         let flags = self.flags.clone();
         let store = self.library.store().clone();
-        self.background.run(move || {
+        Some(move || {
             let formats = if item.formatted && paste != Paste::Plain && !plain {
                 store.formats(id).unwrap_or_else(|e| {
                     log::warn!("reading the formatting failed: {e:#}");
@@ -1831,36 +1902,10 @@ impl App {
             } else {
                 None
             };
-            let result = write_clipboard(&flags, || {
+            write_clipboard(&flags, || {
                 clipboard::copy_item(&item, &store.images, formats.as_ref())
-            });
-            Done::Copied { id, paste, result }
-        });
-    }
-
-    /// Copies or pastes a transformed version of a text item (Trim or Strip Markdown).
-    fn copy_transformed(&mut self, id: u64, paste: Paste, transform: ClipTransform) {
-        let Some(mut item) = self.library.get(id).cloned() else {
-            return;
-        };
-        let transformed = match transform {
-            ClipTransform::Trim => item.text.trim().to_string(),
-            ClipTransform::StripMarkdown => {
-                crate::markdown::plain(&item.text, &self.cfg.markdown_marks)
-            }
-        };
-        if transformed.is_empty() {
-            return;
-        }
-        item.text = transformed.into();
-        item.formatted = false;
-        let flags = self.flags.clone();
-        let store = self.library.store().clone();
-        self.background.run(move || {
-            let result =
-                write_clipboard(&flags, || clipboard::copy_item(&item, &store.images, None));
-            Done::Copied { id, paste, result }
-        });
+            })
+        })
     }
 
     /// Persists inline edits made to a text or link item.
@@ -1881,6 +1926,26 @@ impl App {
             Ok(false) => {
                 self.editing_clip = None;
             }
+            Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
+        }
+    }
+
+    /// Keeps the name being typed, as clicking away from its field does.
+    fn keep_typed_name(&mut self) {
+        if let Some((id, name)) = self.name_input.take() {
+            self.rename(id, &name);
+        }
+    }
+
+    fn rename(&mut self, id: u64, name: &str) {
+        match self.library.set_name(id, name) {
+            Ok(true) => {
+                // Its card is taller or shorter by the name's line.
+                self.grid.heights.forget_item(id);
+                self.results_gen = self.results_gen.wrapping_add(1);
+                self.dirty = true;
+            }
+            Ok(false) => {}
             Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
         }
     }
@@ -2179,6 +2244,7 @@ mod backup;
 pub(crate) mod bidi;
 mod hotkeys;
 mod icons;
+mod paste_order;
 #[cfg(windows)]
 mod photos;
 mod programs;
@@ -2187,6 +2253,7 @@ mod selection;
 mod server_lists;
 mod settings;
 mod shortcut;
+mod text_shapes;
 mod toasts;
 mod undo;
 mod updating;
@@ -2196,6 +2263,7 @@ mod window;
 use background::{Background, CopyError, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
 use hotkeys::*;
+use paste_order::PasteOrder;
 #[cfg(test)]
 pub(crate) fn test_register_icons(ctx: &egui::Context) {
     icons::register(ctx);
@@ -2203,6 +2271,7 @@ pub(crate) fn test_register_icons(ctx: &egui::Context) {
 use results::*;
 use server_lists::*;
 use settings::{PendingSend, ServerEditor, SettingsPage};
+use text_shapes::{ClipTransform, TextShape};
 use toasts::*;
 use undo::UndoHistory;
 use updating::*;
@@ -2230,6 +2299,30 @@ mod tests {
             seen,
             [(0, 500), (100, 500), (100, 550), (540, 550), (0, 0), (0, 3)]
         );
+    }
+
+    /// As plain text, a picture goes as the text read in it. Without text
+    /// it stays a picture, and so does every other way to put it back.
+    #[test]
+    fn a_picture_goes_as_its_text_when_plain() {
+        let picture = |read: Option<&str>| {
+            let mut item = Item::new(1, Kind::Image, Origin::Clipboard, "".into());
+            item.ocr = read.map(Into::into);
+            item
+        };
+        let with_text = picture(Some("Orders per month"));
+        let sent = as_put_back(with_text.clone(), Paste::Plain);
+        assert_eq!((sent.kind, &*sent.text), (Kind::Text, "Orders per month"));
+        for paste in [Paste::Yes, Paste::No] {
+            let sent = as_put_back(with_text.clone(), paste);
+            assert_eq!(sent.kind, Kind::Image);
+        }
+        for read in [None, Some(" \n")] {
+            let sent = as_put_back(picture(read), Paste::Plain);
+            assert_eq!(sent.kind, Kind::Image, "nothing was read: {read:?}");
+        }
+        let text = Item::new(2, Kind::Text, Origin::Clipboard, "Hello".into());
+        assert_eq!(&*as_put_back(text, Paste::Plain).text, "Hello");
     }
 
     #[test]

@@ -10,6 +10,7 @@ use super::*;
 enum Action {
     Copy(Paste),
     Pin,
+    Name,
     Tag,
     Details,
     OpenLink,
@@ -26,6 +27,7 @@ enum Action {
     Delete,
     /// The same for every item selected together.
     CopyGroup(Paste),
+    PasteInOrder,
     PinGroup,
     TagGroup,
     DeleteGroup,
@@ -143,9 +145,9 @@ impl Action {
     /// The icon the app shows for the same action elsewhere.
     fn icon(&self) -> Icon {
         match self {
-            Action::Copy(Paste::Yes) => Icon::Clipboard,
-            Action::Copy(Paste::Plain) | Action::CopyImageText => Icon::Text,
-            Action::Copy(Paste::No) | Action::CopyGroup(_) => Icon::Copy,
+            Action::Copy(paste) | Action::CopyGroup(paste) => paste.icon(),
+            Action::CopyImageText => Icon::Text,
+            Action::PasteInOrder => Icon::List,
             Action::Pin | Action::PinGroup => Icon::Pin,
             Action::Tag | Action::TagGroup => Icon::Tag,
             Action::Details => Icon::Open,
@@ -156,8 +158,8 @@ impl Action {
             #[cfg(windows)]
             Action::OpenInPhotos => Icon::Image,
             Action::SaveImage => Icon::Save,
-            Action::Edit => Icon::Edit,
-            Action::Transform(_) => Icon::Text,
+            Action::Name | Action::Edit => Icon::Edit,
+            Action::Transform(transform) => transform.icon(),
             Action::CopyColorOther(_) => Icon::Copy,
             Action::IgnoreApp(_) => Icon::EyeOff,
             Action::Delete | Action::DeleteGroup => Icon::Delete,
@@ -187,6 +189,12 @@ impl App {
             t!("item-pin")
         };
         main.push(entry(pin, &k.pin, Action::Pin));
+        let name = if it.name.is_some() {
+            t!("item-rename")
+        } else {
+            t!("item-give-name")
+        };
+        main.push(entry(name, "F2", Action::Name));
         // The popup has no details pane.
         if !in_popup {
             main.push(entry(t!("details-add-tag-tip"), &k.tag, Action::Tag));
@@ -238,7 +246,9 @@ impl App {
             #[cfg(windows)]
             own.push(entry(t!("item-open-in-photos"), "", Action::OpenInPhotos));
             own.push(entry(t!("details-save-image"), "", Action::SaveImage));
-            if it.ocr.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+            // Without a program to paste into, the first entries copy it.
+            let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
+            if can_paste && image_text(it).is_some() {
                 own.push(entry(t!("item-copy-image-text"), "", Action::CopyImageText));
             }
         }
@@ -276,6 +286,9 @@ impl App {
         } else {
             unavailable_paste(text, &k.paste, action)
         }];
+        let text = t!("item-paste-order", count = n);
+        let keys = &self.cfg.paste_order_hotkey;
+        main.push(entry(text, keys, Action::PasteInOrder));
         let text = t!("item-copy-group", count = n);
         main.push(entry(text, &k.copy_only, Action::CopyGroup(Paste::No)));
         let all_pinned = group
@@ -375,7 +388,7 @@ impl App {
             // away from it. Tagging takes it for its own field, and a
             // question asked from the keyboard for its button.
             let keeps_keyboard = match &chosen {
-                Some((Action::Tag | Action::Edit, _)) => true,
+                Some((Action::Name | Action::Tag | Action::Edit, _)) => true,
                 Some((Action::IgnoreApp(_), by_key)) => *by_key,
                 _ => false,
             };
@@ -410,6 +423,7 @@ impl App {
         match action {
             Action::Copy(paste) => self.run(Command::Copy(it.id, paste)),
             Action::Pin => self.run(Command::Pin(it.id)),
+            Action::Name => self.start_naming(it.id, in_popup),
             Action::Tag => self.start_tagging(it.id),
             Action::Details => self.run(Command::Open(it.id)),
             Action::Edit => {
@@ -420,14 +434,7 @@ impl App {
                     self.details_open = true;
                 }
             }
-            Action::Transform(transform) => {
-                let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
-                    Paste::Yes
-                } else {
-                    Paste::No
-                };
-                self.run(Command::CopyTransformed(it.id, paste, transform));
-            }
+            Action::Transform(transform) => self.put_back_as(it.id, transform),
             Action::CopyColorOther(value) => self.run(Command::CopyText(value)),
             Action::OpenLink => ctx.open_url(egui::OpenUrl::new_tab(it.text.trim())),
             Action::ShowInFolder(place) => self.show_in_folder(&place),
@@ -447,6 +454,7 @@ impl App {
             }
             Action::Delete => self.run(Command::Delete(it.id)),
             Action::CopyGroup(paste) => self.run(Command::CopyTogether(self.group(), paste)),
+            Action::PasteInOrder => self.run(Command::PasteInOrder(self.group_as_selected())),
             Action::PinGroup => self.run(Command::PinGroup(self.group())),
             Action::TagGroup => self.group_tag = Some(String::new()),
             Action::DeleteGroup => self.run(Command::DeleteGroup(self.group())),

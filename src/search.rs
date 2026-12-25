@@ -1186,6 +1186,7 @@ mod tests {
             app: None,
             program: None,
             formatted: false,
+            name: None,
         }
     }
 

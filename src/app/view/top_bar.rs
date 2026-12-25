@@ -51,6 +51,12 @@ impl App {
                         let import = tip(import, &t!("top-add-files-tip"));
                         egui::Popup::menu(&import).show(|ui| {
                             ui.set_width(MENU_W);
+                            let icon = Some(MenuIcon::Glyph(Icon::Edit));
+                            let new_text = t!("top-new-text");
+                            if menu_entry(ui, &new_text, "Ctrl+N", None, icon).clicked() {
+                                self.open_new_text(false);
+                            }
+                            divider(ui);
                             if icons::menu_item(ui, Icon::File, &t!("top-add-files")).clicked() {
                                 if let Some(f) = rfd::FileDialog::new().pick_files() {
                                     self.run(Command::Import(f));

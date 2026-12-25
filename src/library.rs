@@ -15,6 +15,17 @@ use crate::store::{now, Item, Kind, Origin, Store};
 /// Longest tag kept, in characters.
 const MAX_TAG_CHARS: usize = 40;
 
+/// Longest name of an item kept, in characters.
+const MAX_NAME_CHARS: usize = 120;
+
+/// A name as an item keeps it: on one line and not too long. None when
+/// nothing is left of it.
+pub fn clean_name(name: &str) -> Option<String> {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let name: String = words.join(" ").chars().take(MAX_NAME_CHARS).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 /// Gives out item ids on any thread: the window takes them for new copies,
 /// and a restore for the items it adds.
 #[derive(Clone)]
@@ -186,6 +197,16 @@ impl Library {
         Some(Arc::make_mut(&mut self.items[p]))
     }
 
+    /// The clipboard item with exactly this text.
+    pub fn clipboard_text(&self, text: &str) -> Option<&Item> {
+        let mut items = self.items.iter().map(|it| &**it);
+        items.find(|it| {
+            it.origin == Origin::Clipboard
+                && matches!(it.kind, Kind::Text | Kind::Link)
+                && *it.text == *text
+        })
+    }
+
     /// A repeated copy: the clipboard item with the same content counts as
     /// new again; it moves to the top and stays as it is otherwise. With
     /// `trimmed`, the text of a text copy without the spaces, tabs and line
@@ -245,6 +266,23 @@ impl Library {
         Ok(())
     }
 
+    /// Names an item, on one line, or takes its name off when `name` is
+    /// empty. Returns whether that changed anything.
+    pub fn set_name(&mut self, id: u64, name: &str) -> Result<bool> {
+        let name = clean_name(name);
+        if self.get(id).is_none_or(|it| it.name == name) {
+            return Ok(false);
+        }
+        let Some(it) = self.get_mut(id) else {
+            return Ok(false);
+        };
+        it.name = name.clone();
+        let lower = lowered(it);
+        self.lower.insert(id, lower);
+        self.store.update(id, |stored| stored.name = name)?;
+        Ok(true)
+    }
+
     /// Replaces the text of a text or link item, updating its hash, link/text
     /// kind, search text, and clearing stale formatting and embeddings.
     pub fn update_text(&mut self, id: u64, new_text: String) -> Result<bool> {
@@ -255,11 +293,7 @@ impl Library {
             return Ok(false);
         }
         let new_hash = crate::store::fnv1a(new_text.as_bytes());
-        let new_kind = if crate::store::looks_like_link(&new_text) {
-            Kind::Link
-        } else {
-            Kind::Text
-        };
+        let new_kind = crate::store::text_kind(&new_text);
         let was_formatted = it.formatted;
         let old_hash = it.hash;
         let is_clipboard = it.origin == Origin::Clipboard;
@@ -569,7 +603,7 @@ fn lowered(item: &Item) -> Arc<str> {
 }
 
 /// What the history limit and Clear history may delete: copied items the
-/// user did not pin or tag. Imported files stay too.
+/// user did not pin, tag or name. Imported files stay too.
 fn is_clearable(item: &Item) -> bool {
     item.origin == Origin::Clipboard && !item.is_kept()
 }
@@ -608,6 +642,43 @@ mod tests {
         assert_eq!(it.tags, ["work", "Taxes"]);
         assert_eq!(it.uses, 1);
         assert!(lib.lower[&a].contains("#taxes"), "tags are searchable");
+        drop(lib);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A name is saved, found by search on its own words beside the
+    /// content's, and keeps its item; an empty one takes it off again.
+    #[test]
+    fn a_name_is_saved_searched_and_keeps_its_item() {
+        let (dir, mut lib) = open("name");
+        let a = add(&mut lib, "SA44 2000 0001 2345", 1);
+        let b = add(&mut lib, "other", 2);
+        assert!(lib.set_name(a, "  Company\n IBAN ").unwrap());
+        assert!(!lib.set_name(a, "Company IBAN").unwrap(), "the same name");
+        assert!(lib.lower[&a].contains("company iban"));
+        assert!(lib.lower[&a].contains("sa44 2000"));
+        let duplicate = lib.get(a).unwrap().hash;
+        assert!(lib.touch_duplicate(duplicate, None).unwrap());
+        assert_eq!(lib.clearable(), [b], "a named item stays");
+        let store = lib.store.clone();
+        drop(lib);
+        let mut lib = Library::open(store).unwrap();
+        assert_eq!(lib.get(a).unwrap().name.as_deref(), Some("Company IBAN"));
+        assert!(lib.set_name(a, " ").unwrap());
+        assert_eq!(lib.store.get(a).unwrap().unwrap().name, None);
+        assert!(!lib.lower[&a].contains("company"));
+        assert_eq!(lib.clearable().len(), 2);
+        assert!(lib.set_name(b, &"x".repeat(500)).unwrap());
+        let kept = lib.get(b).unwrap().name.as_ref().unwrap().len();
+        assert_eq!(kept, MAX_NAME_CHARS);
+        // The very same text is found, and nothing close to it.
+        assert_eq!(
+            clean_name("  Company \n IBAN "),
+            Some("Company IBAN".into())
+        );
+        let text = lib.get(a).unwrap().text.clone();
+        assert_eq!(lib.clipboard_text(&text).map(|it| it.id), Some(a));
+        assert!(lib.clipboard_text(&format!("{text} ")).is_none());
         drop(lib);
         std::fs::remove_dir_all(dir).ok();
     }

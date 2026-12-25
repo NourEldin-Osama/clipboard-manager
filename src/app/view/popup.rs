@@ -1,18 +1,40 @@
-//! The quick popup: a small window at the mouse pointer with the search field
-//! and the list. It is a window of its own, made each time it opens and
+//! The quick popup: a small window where the user writes, else at the mouse
+//! pointer, with the search field and the list. It is a window of its own, made each time it opens and
 //! closed with it; the full window stays where it is.
 
 use super::*;
 
 /// The popup's size, in points (list + live preview pane).
-const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
+pub(in crate::app) const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
+
+/// The least height the popup shrinks to beside the line being written on:
+/// three rows still show whole.
+const LEAST_POPUP_HEIGHT: f32 = 314.0;
 
 /// Width of the reading-end live preview pane inside the quick popup.
 const POPUP_PREVIEW_WIDTH: f32 = 320.0;
 
+/// A button in the popup's bar: how big it is, and its icon.
+const BAR_BUTTON: f32 = 30.0;
+const BAR_ICON: f32 = 15.0;
+
 /// Where everything in the popup starts and ends, from its sides: its
 /// bar, its search field, its list, its key hints and its error.
 const POPUP_EDGE: i8 = space::MEDIUM as i8;
+
+/// Between two kinds in the popup's bar.
+const KINDS_GAP: f32 = 2.0;
+
+/// The kind after `chosen` in `kinds`, or before it; the row goes around.
+fn kind_beside(kinds: &[Filter], chosen: Filter, forward: bool) -> Filter {
+    let count = kinds.len();
+    let at = kinds.iter().position(|&kind| kind == chosen).unwrap_or(0);
+    let step = if forward { 1 } else { count.saturating_sub(1) };
+    kinds
+        .get((at + step) % count.max(1))
+        .copied()
+        .unwrap_or(chosen)
+}
 
 fn popup_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("popup")
@@ -23,14 +45,14 @@ fn popup_made(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.raw.viewports.contains_key(&popup_id()))
 }
 
-fn popup_builder() -> egui::ViewportBuilder {
+fn popup_builder(height: f32) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(t!("popup-title"))
         .with_decorations(false)
         .with_resizable(false)
         .with_taskbar(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
-        .with_inner_size(POPUP_SIZE)
+        .with_inner_size(Vec2::new(POPUP_SIZE.x, height))
 }
 
 impl App {
@@ -45,6 +67,8 @@ impl App {
         // no search and no filter, while the full window's own search,
         // filters and selection wait aside.
         if open && self.main_list.is_none() {
+            self.keep_typed_name();
+            self.main_edit = self.editing_clip.take();
             self.main_list = Some(self.swap_list_state(ListState::fresh()));
         }
         if open
@@ -60,12 +84,16 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
             }
-            self.editing_clip = None;
             // Closed: the full window gets its own back, unless it goes on
             // with the popup's (`WindowCtl::continue_in_full`).
             let continued = self.win.continued.swap(false, Ordering::SeqCst);
             if let Some(main) = self.main_list.take() {
-                if continued {
+                self.keep_typed_name();
+                // An edit left open goes with the popup, and the one the full
+                // window had is there again: it needs its own list too.
+                self.editing_clip = self.main_edit.take();
+                self.edit_focus = self.editing_clip.is_some();
+                if continued && self.editing_clip.is_none() {
                     // The full window's own Sort by applies again.
                     self.dirty = true;
                 } else {
@@ -94,7 +122,7 @@ impl App {
             if self.popup.warm && popup_made(ctx) && !self.quitting {
                 ctx.show_viewport_deferred(
                     popup_id(),
-                    popup_builder().with_visible(false),
+                    popup_builder(self.popup.height).with_visible(false),
                     |_, _| {},
                 );
             }
@@ -106,7 +134,8 @@ impl App {
             // which needs a context eframe lacks while the main window is
             // hidden or minimised, and egui then panics. So the window is
             // made empty and hidden first, and drawn immediately after.
-            ctx.show_viewport_deferred(popup_id(), popup_builder().with_visible(false), |_, _| {});
+            let hidden = popup_builder(self.popup.height).with_visible(false);
+            ctx.show_viewport_deferred(popup_id(), hidden, |_, _| {});
             ctx.request_repaint();
             return;
         }
@@ -114,14 +143,16 @@ impl App {
         self.popup.was_open = true;
         let placing = self.win.popup_placing.swap(false, Ordering::SeqCst);
         if placing {
-            self.popup.at = popup_corner(ctx);
+            let place = popup_place(ctx);
+            self.popup.at = place.map(|place| place.min);
+            self.popup.height = place.map_or(POPUP_SIZE.y, |place| place.height());
             if let Some(at) = self.popup.at {
                 ctx.send_viewport_cmd_to(popup_id(), egui::ViewportCommand::OuterPosition(at));
             }
             ctx.request_repaint();
         }
         // Shown from its second frame, once there is something drawn in it.
-        let mut builder = popup_builder().with_visible(!placing);
+        let mut builder = popup_builder(self.popup.height).with_visible(!placing);
         if let Some(at) = self.popup.at {
             builder = builder.with_position(at);
         }
@@ -171,40 +202,92 @@ impl App {
             ui.painter()
                 .rect_filled(handle, CornerRadius::same(radius::ROUND), weak);
         }
+        let kinds = self.popup_kinds();
         row(ui, |ui| {
-            let small = Vec2::splat(30.0);
-            if icon_button_ex(
-                ui,
-                Icon::Settings,
-                &t!("top-settings"),
-                small,
-                15.0,
-                None,
-                None,
-            )
-            .clicked()
-            {
+            let button = |ui: &mut Ui, icon: Icon, tip: &str| {
+                let side = Vec2::splat(BAR_BUTTON);
+                icon_button_ex(ui, icon, tip, side, BAR_ICON, None, None).clicked()
+            };
+            if button(ui, Icon::Settings, &t!("top-settings")) {
                 self.open_settings(SettingsPage::General);
             }
             let tip = hint(&t!("popup-open-window"), &self.cfg.window_hotkey);
-            if icon_button_ex(ui, Icon::Open, &tip, small, 15.0, None, None).clicked() {
+            if button(ui, Icon::Open, &tip) {
                 self.win.continue_in_full();
             }
+            // The kinds and Close at the far end, added in reading order, as
+            // Tab goes through them.
+            let gap = ui.spacing().item_spacing.x;
+            let kinds_width = kinds.len() as f32 * (BAR_BUTTON + KINDS_GAP);
+            let far_width = kinds_width + space::MEDIUM + BAR_BUTTON;
             if has_target {
                 ui.add_space(space::TINY);
-                self.paint_target_badge(ui, prev);
+                let room = ui.available_width() - gap - far_width;
+                self.paint_target_badge(ui, prev, room);
             }
-            far(ui, |ui| {
-                let tip = hint(&t!("popup-close"), "Escape");
-                if icon_button_ex(ui, Icon::Close, &tip, small, 15.0, None, None).clicked() {
-                    self.win.hide();
-                }
-            });
+            ui.add_space((ui.available_width() - far_width).max(0.0));
+            ui.spacing_mut().item_spacing.x = 0.0;
+            self.kind_buttons(ui, &kinds);
+            ui.add_space(space::MEDIUM);
+            if button(ui, Icon::Close, &hint(&t!("popup-close"), "Escape")) {
+                self.win.hide();
+            }
         });
     }
 
-    /// Shows the prominent `[Icon] Pasting into <App>` pill.
-    pub(super) fn paint_target_badge(&mut self, ui: &mut Ui, window: paste::Window) {
+    /// The kinds the popup's bar offers, as the full window's chips do: All,
+    /// the kinds the history has, and the one chosen.
+    fn popup_kinds(&self) -> Vec<Filter> {
+        let chosen = self.list.filter;
+        Filter::ALL
+            .into_iter()
+            .filter(|&kind| {
+                let any = || self.library.items().iter().any(|it| kind.accepts(it));
+                kind == Filter::All || kind == chosen || any()
+            })
+            .collect()
+    }
+
+    /// A button for each of `kinds`, the chosen one tinted; a click lists
+    /// that kind alone.
+    fn kind_buttons(&mut self, ui: &mut Ui, kinds: &[Filter]) {
+        let dark = ui.visuals().dark_mode;
+        for &kind in kinds {
+            let is_chosen = kind == self.list.filter;
+            let fill = is_chosen.then(|| chip_fill(accent(), dark));
+            let shade = is_chosen.then(|| text_shade(accent(), dark));
+            let side = Vec2::splat(BAR_BUTTON);
+            let icon = filter_icon(kind);
+            let button = icon_button_ex(ui, icon, &kind.label(), side, BAR_ICON, fill, shade);
+            ui.ctx().accesskit_node_builder(button.id, |node| {
+                node.set_toggled(egui::accesskit::Toggled::from(is_chosen));
+            });
+            if button.clicked() {
+                self.show_kind(kind);
+            }
+            ui.add_space(KINDS_GAP);
+        }
+    }
+
+    /// Lists one kind alone in the popup, or all, from its newest item.
+    fn show_kind(&mut self, kind: Filter) {
+        if kind != self.list.filter {
+            self.list.filter = kind;
+            self.list.selected = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The next kind in the popup's bar, or the one before; past the last
+    /// comes the first again.
+    pub(super) fn step_kind(&mut self, forward: bool) {
+        let kinds = self.popup_kinds();
+        self.show_kind(kind_beside(&kinds, self.list.filter, forward));
+    }
+
+    /// Shows the prominent `[Icon] Pasting into <App>` pill, at most `room`
+    /// wide: a longer text is cut.
+    pub(super) fn paint_target_badge(&mut self, ui: &mut Ui, window: paste::Window, room: f32) {
         let target = self.paste_target(window);
         let (label, app_icon) = match target {
             Some((name, icon)) => (t!("popup-pasting-into", app = bidi::isolate(&name)), icon),
@@ -232,7 +315,10 @@ impl App {
                             icons::glyph(ui, Icon::Clipboard, size::SMALL, shade);
                         }
                     }
-                    lbl(ui, &label, size::SMALL, shade);
+                    let icon_width = size::BODY + ICON_GAP;
+                    let text_room = room - 2.0 * pill_room::SMALL.x - icon_width;
+                    let hover = Sense::hover();
+                    cut_line(ui, &label, text_room.max(0.0), size::SMALL, shade, hover);
                 });
             });
     }
@@ -286,7 +372,7 @@ impl App {
             };
             icons::chip(ui, chip_icon, &chip_text, kind_color(it.kind));
             far(ui, |ui| {
-                lbl(ui, &when(it.created), size::SMALL, weak);
+                lbl(ui, &short_when(it.created), size::SMALL, weak);
                 if let Some(app) = it.app.as_deref() {
                     let program = it.program.as_deref().and_then(|p| self.programs.get(p));
                     let name = crate::app::programs::shown_name(app, program);
@@ -345,6 +431,7 @@ impl App {
             // The popup's bar names the program already.
             main.text = t!("item-paste");
         }
+        let shapes = self.text_shapes(&it);
         let keys = self.cfg.keys.clone();
         let mut copy_action = None;
         let mut toggle_pin = false;
@@ -356,12 +443,12 @@ impl App {
             ui.spacing_mut().item_spacing.x = gap;
             let quiet_buttons = if can_edit { 3.0 } else { 2.0 };
             let quiet_width = quiet_buttons * (details::BUTTON_HEIGHT + gap) - gap;
-            copy_action = details::main_button(ui, &ways, quiet_width);
+            copy_action = details::main_button(ui, &ways, &shapes, quiet_width);
             // At the far end, in reading order, as Tab goes through them.
             ui.add_space((ui.available_width() - quiet_width).max(0.0));
-            let mut quiet = |icon: Icon, tip: &str, shade: Option<Color32>| {
+            let mut quiet = |icon: Icon, tip: &str, color: Option<Color32>| {
                 let size = Vec2::splat(details::BUTTON_HEIGHT);
-                icon_button_ex(ui, icon, tip, size, 16.0, shade, None).clicked()
+                icon_button_ex(ui, icon, tip, size, 16.0, None, color).clicked()
             };
             start_edit = can_edit && quiet(Icon::Edit, &t!("details-edit"), None);
             toggle_pin = if it.pinned {
@@ -381,8 +468,8 @@ impl App {
         if (used - bottom_h).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(bottom_h_id, used));
         }
-        if let Some(paste) = copy_action {
-            self.run(Command::Copy(it.id, paste));
+        if let Some(picked) = copy_action {
+            self.put_back(it.id, picked);
         }
         if toggle_pin {
             self.run(Command::Pin(it.id));
@@ -595,14 +682,20 @@ pub(super) fn paint_key_hints(ui: &mut Ui, hints: &[(String, String)]) {
     }
 }
 
-/// Where the popup goes: anchored near the active text caret (falling back to
-/// the mouse pointer), inside the work area of its screen, in points.
-fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
+/// Where the popup goes: by the text caret, else at the mouse pointer,
+/// inside the work area of its screen, in points.
+fn popup_place(ctx: &egui::Context) -> Option<Rect> {
     let pointer = crate::screen::caret_or_pointer()?;
-    let zoom = ctx.zoom_factor();
-    let work_size = pointer.work_area.size();
-    let size = (POPUP_SIZE * pointer.scale * zoom).min(work_size);
-    let corner = crate::screen::popup_corner(pointer.at, pointer.work_area, size, i18n::rtl());
+    let to_pixels = pointer.scale * ctx.zoom_factor();
+    let size = (POPUP_SIZE * to_pixels).min(pointer.work_area.size());
+    let least_height = LEAST_POPUP_HEIGHT * to_pixels;
+    let place = crate::screen::popup_place(&pointer, size, least_height, i18n::rtl());
+    // On a screen too small for it, the popup keeps its size.
+    let height = if place.height() < size.y {
+        (place.height() / to_pixels).floor()
+    } else {
+        POPUP_SIZE.y
+    };
     // The popup's window turns points into pixels with the scale of the
     // screen it is on before it moves: where it is now, or for a new window
     // most likely the pointer's (it may differ with screens of mixed scales).
@@ -614,7 +707,8 @@ fn popup_corner(ctx: &egui::Context) -> Option<Pos2> {
                 .and_then(|v| v.native_pixels_per_point)
         })
         .unwrap_or(pointer.scale);
-    Some((corner.to_vec2() / (scale * zoom)).to_pos2())
+    let corner = (place.min.to_vec2() / (scale * ctx.zoom_factor())).to_pos2();
+    Some(Rect::from_min_size(corner, Vec2::new(POPUP_SIZE.x, height)))
 }
 
 /// The popup's key hints: paste when there is a program to paste into,
@@ -659,6 +753,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(first(&no_copy, false).1, t!("popup-key-quick"));
+    }
+
+    /// The arrows go through the kinds the history has, and around.
+    #[test]
+    fn the_kinds_go_around() {
+        let kinds = [Filter::All, Filter::Links, Filter::Pinned];
+        let next = |chosen| kind_beside(&kinds, chosen, true);
+        let before = |chosen| kind_beside(&kinds, chosen, false);
+        assert_eq!(next(Filter::All), Filter::Links);
+        assert_eq!(next(Filter::Pinned), Filter::All);
+        assert_eq!(before(Filter::All), Filter::Pinned);
+        assert_eq!(before(Filter::Links), Filter::All);
+        let only_all = [Filter::All];
+        assert_eq!(kind_beside(&only_all, Filter::All, true), Filter::All);
+        assert_eq!(kind_beside(&only_all, Filter::All, false), Filter::All);
     }
 
     #[test]

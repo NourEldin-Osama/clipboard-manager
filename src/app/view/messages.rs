@@ -251,12 +251,13 @@ impl App {
         toast.update = Some(parts);
     }
 
-    /// Draws the messages; `popup` leaves out the update's, which belongs
-    /// to the full window.
+    /// Draws the messages; `popup` leaves out those that belong to the full
+    /// window: the update's, and the one after an update, which would cover
+    /// the popup's Paste.
     pub(super) fn toasts(&mut self, ctx: &egui::Context, popup: bool) {
-        // Said when a window first draws, so a start hidden at sign-in
-        // doesn't use the message up unseen.
-        if std::mem::take(&mut self.whats_new_pending) {
+        // Said when the full window first draws, so a start hidden at
+        // sign-in doesn't use the message up unseen.
+        if !popup && std::mem::take(&mut self.whats_new_pending) {
             let version = crate::update::VERSION;
             let has_notes = !crate::update::notes(version).is_empty();
             let toast = self.toast_with(
@@ -276,7 +277,7 @@ impl App {
         // question only in the window that asked it.
         let in_window = |t: &Toast| {
             !t.on_screen
-                && !(popup && t.update.is_some())
+                && !(popup && t.belongs_to_full_window())
                 && t.question.as_ref().is_none_or(|q| q.in_popup == popup)
         };
         let shown: Vec<&Toast> = self.messages.list.iter().filter(|t| in_window(t)).collect();

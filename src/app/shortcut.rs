@@ -101,6 +101,12 @@ pub(super) fn keycaps(ui: &mut Ui, s: &str, dim: bool) {
     caps.paint(ui.painter(), rect.min, ui.visuals().dark_mode);
 }
 
+/// How wide `keycaps` draws `s`.
+pub(super) fn keycaps_width(ui: &Ui, s: &str) -> f32 {
+    let color = ui.visuals().weak_text_color();
+    Caps::new(ui, s, KEYCAPS, (color, color)).width()
+}
+
 /// How tall a key cap is.
 pub(super) const KEYCAP_HEIGHT: f32 = 24.0;
 

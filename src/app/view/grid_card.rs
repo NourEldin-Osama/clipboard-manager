@@ -11,8 +11,10 @@ pub(super) const COLOR_BANNER_H: f32 = 44.0;
 pub(super) const CODE_HEADER_H: f32 = 20.0;
 pub(super) const CODE_SURFACE_PAD: f32 = space::SMALL;
 
-/// Header height above a link card's URL showing its domain.
-pub(super) const LINK_HEADER_H: f32 = 20.0;
+/// How many lines a link card's site and the rest of its address take at
+/// most.
+const SITE_LINES: usize = 2;
+const ADDRESS_LINES: usize = 3;
 
 /// Height of the OCR match strip shown on image cards during search.
 pub(super) const OCR_STRIP_H: f32 = 24.0;
@@ -30,7 +32,7 @@ pub(super) fn fitted_height(
     tallest: f32,
 ) -> f32 {
     let probe = Rect::from_min_size(Pos2::ZERO, Vec2::new(card_w, tallest));
-    let most = card_body(probe, rows_below(it, by_meaning));
+    let most = below_name(ui, it, card_body(probe, rows_below(it, by_meaning)));
     let around = probe.height() - most.height();
     let body = if it.kind == Kind::Image {
         let picture = if it.width > 0 && it.height > 0 {
@@ -58,11 +60,10 @@ pub(super) fn fitted_height(
         let (lines, _) = card_text(ui, it, &[], inner, None);
         extra + lines.iter().map(|(g, _)| g.size().y).sum::<f32>()
     } else if it.kind == Kind::Link {
-        let extra = LINK_HEADER_H + space::TINY;
-        let line_h = line_height(ui, &FontId::proportional(size::BODY));
-        let inner = Vec2::new(most.width(), (most.height() - extra).max(line_h));
-        let (lines, _) = card_text(ui, it, &[], inner, None);
-        extra + lines.iter().map(|(g, _)| g.size().y).sum::<f32>()
+        let (site, address) = link_text(ui, it, &[], most.size());
+        let height = |lines: &[Arc<egui::Galley>]| lines.iter().map(|g| g.size().y).sum::<f32>();
+        let gap = if address.is_empty() { 0.0 } else { LINE_GAP };
+        height(&site) + gap + height(&address)
     } else {
         let (lines, _) = card_text(ui, it, &[], most.size(), None);
         lines.iter().map(|(g, _)| g.size().y).sum()
@@ -101,6 +102,16 @@ pub(super) fn card_body(rect: Rect, rows: usize) -> Rect {
             rect.bottom() - CARD_FOOTER - rows - BELOW_CONTENT,
         ),
     )
+}
+
+/// The part of a card's `body` its content gets: all of it, or what the
+/// line of the item's name leaves.
+fn below_name(ui: &Ui, it: &Item, body: Rect) -> Rect {
+    if it.name.is_none() {
+        return body;
+    }
+    let name_height = line_height(ui, &semibold(size::BODY)) + space::TINY;
+    body.with_min_y((body.top() + name_height).min(body.bottom()))
 }
 
 /// The rows a card of `it` has between its content and its footer: its
@@ -163,6 +174,94 @@ pub(super) fn text_card_excerpt(full: &str, terms: &[String]) -> String {
     }
 }
 
+/// A link as its card shows it in `size`: the site, and under it as many
+/// lines of the address as fit whole, none for a site's first page. As rows
+/// show it, without https:// and www., letters decoded.
+fn link_text(
+    ui: &Ui,
+    it: &Item,
+    terms: &[String],
+    size: Vec2,
+) -> (Vec<Arc<egui::Galley>>, Vec<Arc<egui::Galley>>) {
+    let v = ui.visuals();
+    let width = size.x;
+    let whole = content_title(it);
+    let site_end = whole.find(['/', '?', '#']).unwrap_or(whole.len());
+    let (site, address) = whole.split_at(site_end);
+    // Under a name the site is the second thing to read.
+    let site_size = if it.name.is_none() {
+        size::LARGE
+    } else {
+        size::BODY
+    };
+    let font = FontId::proportional(site_size);
+    let site = text_lines(ui, site, terms, font, v.hyperlink_color, width, SITE_LINES);
+    if matches!(address, "" | "/") {
+        return (site, Vec::new());
+    }
+    let font = FontId::proportional(size::SMALL);
+    let color = v.weak_text_color();
+    let site_height: f32 = site.iter().map(|line| line.size().y).sum();
+    let left = size.y - site_height - LINE_GAP;
+    let fitting = ((left + 0.5) / line_height(ui, &font)).floor().max(0.0) as usize;
+    if fitting == 0 {
+        return (site, Vec::new());
+    }
+    let lines = fitting.min(ADDRESS_LINES);
+    let address = text_lines(ui, address, terms, font, color, width, lines);
+    (site, address)
+}
+
+/// The text of a card as it is drawn in `size`: as `card_text` lays it out,
+/// but a short text in the largest size all of it fits in, so a card as
+/// tall as a picture beside it isn't left mostly empty. A card is still
+/// only as tall as the text needs in its usual size (`fitted_height`).
+fn drawn_card_text(
+    ui: &Ui,
+    it: &Item,
+    terms: &[String],
+    size: Vec2,
+    colored: Option<&Colored>,
+) -> (Vec<(Arc<egui::Galley>, bool)>, Color32) {
+    if is_short_text(it) && words_fit(ui, &it.text, size.x) {
+        // Laid out once, with every line, as this runs in every frame.
+        let whole = Vec2::new(size.x, f32::INFINITY);
+        let (lines, color) = card_text_in(ui, it, terms, whole, colored, size::TITLE);
+        let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
+        if height <= size.y + 0.5 {
+            return (lines, color);
+        }
+    }
+    card_text(ui, it, terms, size, colored)
+}
+
+/// Whether each word of `text` is narrower than `width` in the size of a
+/// title, so none breaks in the middle.
+fn words_fit(ui: &Ui, text: &str, width: f32) -> bool {
+    let longest = text.split_whitespace().max_by_key(|word| word.len());
+    let Some(word) = longest else {
+        return true;
+    };
+    // No letter is wider than its size, so most words need no measuring.
+    if word.chars().count() as f32 * size::TITLE <= width {
+        return true;
+    }
+    let font = FontId::proportional(size::TITLE);
+    let line = ui.fonts_mut(|f| f.layout_no_wrap(word.to_string(), font, Color32::WHITE));
+    line.size().x <= width
+}
+
+/// Whether a card shows `it` as a short text, larger than other texts. A
+/// text under a name isn't: it is the second thing to read.
+fn is_short_text(it: &Item) -> bool {
+    const MOST_LETTERS: usize = 60;
+    it.kind == Kind::Text
+        && it.name.is_none()
+        && it.text.trim_end().lines().count() <= 2
+        && it.text.trim_end().chars().take(MOST_LETTERS + 1).count() <= MOST_LETTERS
+        && !is_code(it)
+}
+
 /// The text of a card that shows text, laid out as the card shows it in
 /// `size`: as many lines as fit, the last cut with "…" when there are
 /// more. Text with Arabic comes line by line, each with whether it reads
@@ -173,6 +272,18 @@ pub(super) fn card_text(
     terms: &[String],
     size: Vec2,
     colored: Option<&Colored>,
+) -> (Vec<(Arc<egui::Galley>, bool)>, Color32) {
+    card_text_in(ui, it, terms, size, colored, size::LARGE)
+}
+
+/// `card_text` with a short text in `short_size`.
+fn card_text_in(
+    ui: &Ui,
+    it: &Item,
+    terms: &[String],
+    size: Vec2,
+    colored: Option<&Colored>,
+    short_size: f32,
 ) -> (Vec<(Arc<egui::Galley>, bool)>, Color32) {
     let v = ui.visuals();
     let code = is_code(it);
@@ -188,8 +299,6 @@ pub(super) fn card_text(
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        // As rows show it: without https:// and www., letters decoded.
-        Kind::Link => row_title(it),
         Kind::Text => text_card_excerpt(&it.text, terms),
         _ => it
             .text
@@ -206,21 +315,15 @@ pub(super) fn card_text(
     } else {
         text
     };
-    // Short text shows larger, so the card is used.
-    let short = !code && text.chars().count() <= 60 && text.lines().count() <= 2;
     // Code a step smaller than text, not two, so it reads as easily.
     let font = if code {
         FontId::monospace(size::CONTROL)
-    } else if short {
-        FontId::proportional(size::LARGE)
+    } else if is_short_text(it) {
+        FontId::proportional(short_size)
     } else {
         FontId::proportional(size::BODY)
     };
-    let color = if it.kind == Kind::Link {
-        v.hyperlink_color
-    } else {
-        v.strong_text_color()
-    };
+    let color = v.strong_text_color();
     let rows = lines_that_fit(ui, &font, size.y);
     let hit = theme::search_hit(v.dark_mode);
     let lines = if bidi::has_rtl(&text) {
@@ -374,7 +477,20 @@ pub(super) fn paint_card_full(
             (i18n::rtl(), rect),
         )
     });
-    let body = card_body(rect, rows_below(it, by_meaning));
+    let whole_body = card_body(rect, rows_below(it, by_meaning));
+    if let Some(name) = &it.name {
+        let color = v.strong_text_color();
+        let font = semibold(size::BODY);
+        let line = one_line(ui, name, terms, font, color, whole_body.width());
+        let x = if reads_rtl(name) {
+            whole_body.right() - line.size().x
+        } else {
+            whole_body.left()
+        };
+        ui.painter_at(whole_body)
+            .galley(Pos2::new(x, whole_body.top()), line, color);
+    }
+    let body = below_name(ui, it, whole_body);
     let bp = ui.painter_at(body);
     let color = (it.kind == Kind::Text)
         .then(|| color_in(&it.text))
@@ -636,45 +752,21 @@ pub(super) fn paint_card_full(
             }
         }
         (Kind::Link, _) => {
-            let header = Rect::from_min_size(body.min, Vec2::new(body.width(), LINK_HEADER_H));
-            let link_accent = text_shade(kind_color(Kind::Link), v.dark_mode);
-            let ic = flip(
-                header,
-                Rect::from_center_size(
-                    Pos2::new(header.left() + 6.0, header.center().y),
-                    Vec2::splat(size::SMALL),
-                ),
-            );
-            icons::paint(&bp, ic, Icon::Link, link_accent);
-            let dom = domain(&it.text);
-            let h_room = (header.width() - size::SMALL - space::TINY).max(20.0);
-            let h_g = one_line(
-                ui,
-                dom,
-                terms,
-                FontId::proportional(size::SMALL),
-                link_accent,
-                h_room,
-            );
-            let hx = if i18n::rtl() {
-                ic.left() - space::TINY - h_g.size().x
-            } else {
-                ic.right() + space::TINY
-            };
-            bp.galley(
-                Pos2::new(hx, header.center().y - h_g.size().y / 2.0),
-                h_g,
-                link_accent,
-            );
-            let below = Rect::from_min_max(
-                Pos2::new(body.left(), header.bottom() + space::TINY),
-                body.max,
-            );
-            let (lines, color) = card_text(ui, it, terms, below.size(), colored);
-            bidi::paint(&ui.painter_at(below), below, lines, color, None, 0.0);
+            // Its blue says it is a link, so the site needs no icon.
+            let (site, address) = link_text(ui, it, terms, body.size());
+            let mut top = body.top();
+            for (lines, gap) in [(site, LINE_GAP), (address, 0.0)] {
+                for line in lines {
+                    // An address reads from the left in every language.
+                    let height = line.size().y;
+                    bp.galley(Pos2::new(body.left(), top), line, weak);
+                    top += height;
+                }
+                top += gap;
+            }
         }
         _ => {
-            let (lines, color) = card_text(ui, it, terms, body.size(), colored);
+            let (lines, color) = drawn_card_text(ui, it, terms, body.size(), colored);
             // Arabic letters and their marks reach above and below their
             // lines, and a card as tall as its text ends at its last line:
             // the room around the text keeps them whole.

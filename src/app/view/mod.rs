@@ -32,7 +32,9 @@ mod list_row;
 mod menu;
 mod messages;
 mod motion;
+mod new_text;
 mod note;
+mod order_window;
 mod popup;
 mod theme;
 mod time_format;
@@ -62,6 +64,8 @@ pub(crate) use keys_sheet::select_rows;
 pub(crate) use list::ListLayoutCache;
 pub(crate) use messages::{Question, UpdateParts};
 pub(crate) use motion::ease_out;
+pub(in crate::app) use new_text::NewText;
+pub(in crate::app) use popup::POPUP_SIZE;
 pub(crate) use theme::{
     accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, changed_setting,
     choice_track, chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill,
@@ -132,6 +136,10 @@ fn anchor_among(
     first
 }
 
+/// The least width that shows the first steps with the details pane beside
+/// them, before anything is copied.
+const FIRST_STEPS_AND_PANE: f32 = 800.0;
+
 impl App {
     /// Everything below the top bar: list, grid or list + details, per the view mode.
     fn main_area(&mut self, ui: &mut Ui) {
@@ -139,7 +147,11 @@ impl App {
         // The details at the reading end: always in Detail view, and while
         // open over the grid or the list, with a Back button there. The list
         // or the grid takes the rest.
-        if self.pane_shown() {
+        // With nothing copied yet, a narrow window leaves the room to the
+        // first steps: the pane would only show keys the steps name too.
+        let is_too_narrow = ui.available_width() < FIRST_STEPS_AND_PANE;
+        let steps_alone = self.library.items().is_empty() && is_too_narrow;
+        if self.pane_shown() && !steps_alone {
             let closeable = self.cfg.view != ViewMode::Detail;
             details::details_panel(ui, |ui| self.details(ui, closeable));
         }
@@ -306,6 +318,8 @@ impl eframe::App for App {
         self.notice_outside_show(frame);
         self.popup_logic(ctx);
         self.window_logic(ctx);
+        self.paste_order_logic(ctx);
+        self.order_window_logic(ctx);
         self.note_logic(ctx);
         self.handle_events(ctx);
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
@@ -340,6 +354,7 @@ impl eframe::App for App {
         // Before the main window, so the popup's search field takes the
         // keyboard when it opens.
         self.popup_window(&ctx);
+        self.order_window(&ctx);
         self.note_window(&ctx);
         // Hidden or minimised, the main window draws nothing; the popup may
         // be open meanwhile.
@@ -367,6 +382,7 @@ impl eframe::App for App {
         self.whats_new(&ctx);
         self.licenses(&ctx);
         self.backup_dialog(&ctx);
+        self.new_text_window(&ctx);
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let r = ctx.content_rect();
             let p = ctx.layer_painter(egui::LayerId::new(

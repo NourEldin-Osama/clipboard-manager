@@ -203,7 +203,7 @@ impl App {
                     }
                     let prev = self.win.previous.load(Ordering::SeqCst);
                     if paste::exists(prev) {
-                        self.paint_target_badge(ui, prev);
+                        self.paint_target_badge(ui, prev, f32::INFINITY);
                     }
                     if self.queue > 0 {
                         let total = self.queue_total.max(self.queue);
@@ -305,7 +305,8 @@ impl App {
     }
 
     /// While several items are selected, the status bar holds what can be
-    /// done to them all, each with its key.
+    /// done to them all, each with its key. A window too narrow for the
+    /// words shows the icons alone; their tips name them.
     fn group_bar(&mut self, ui: &mut Ui, group: &[u64]) {
         let k = self.cfg.keys.clone();
         let v = ui.visuals().clone();
@@ -315,13 +316,25 @@ impl App {
         let (mut command, mut tags, mut clear) = (None, None, false);
         let count = t!("group-selected", count = group.len());
         let count = selected_count(ui, &count, v.strong_text_color());
+        // How wide the bar was when it last had its words.
+        let words_id = egui::Id::unique("group-bar-words");
+        let room = ui.available_width();
+        let words_need = ui.data(|d| d.get_temp::<f32>(words_id)).unwrap_or(0.0);
+        let has_words = words_need <= room;
+        let mut needed = 0.0;
         // As tall as the pills from the start, so the count sits on their line.
         row_of(ui, icons::pill_height(count.size().y), |ui| {
             ui.label(count);
             ui.add_space(space::MEDIUM);
             let button = |ui: &mut Ui, icon: Icon, text: &str, keys: &str, color: Color32| {
+                let name = hint(text, keys);
+                if !has_words {
+                    let size = Vec2::splat(icons::pill_height(size::SMALL));
+                    return icon_button_ex(ui, icon, &name, size, 14.0, None, Some(color))
+                        .clicked();
+                }
                 let job = pill_job(text, size::SMALL, color, None);
-                tip(icons::pill(ui, icon, job, color, false), &hint(text, keys)).clicked()
+                tip(icons::pill(ui, icon, job, color, false), &name).clicked()
             };
             let plain = v.text_color();
             // Paste first, as Enter does, when there is a program to paste
@@ -330,6 +343,10 @@ impl App {
                 && button(ui, Icon::Clipboard, &t!("group-paste"), &k.paste, plain)
             {
                 command = Some(Command::CopyTogether(group.to_vec(), Paste::Yes));
+            }
+            let order_keys = &self.cfg.paste_order_hotkey;
+            if button(ui, Icon::List, &t!("group-order"), order_keys, plain) {
+                command = Some(Command::PasteInOrder(self.group_as_selected()));
             }
             let pin = if all_pinned {
                 t!("group-unpin")
@@ -370,11 +387,20 @@ impl App {
                     tags = Some(text.clone());
                 }
             }
+            let before_link = ui.min_rect().width();
             far(ui, |ui| {
-                let link = txt(&t!("group-clear"), size::SMALL, None);
-                clear = tip(ui.link(link), &hint(&t!("group-clear"), "Escape")).clicked();
+                let link = ui.link(txt(&t!("group-clear"), size::SMALL, None));
+                needed = before_link + ui.spacing().item_spacing.x + link.rect.width();
+                clear = tip(link, &hint(&t!("group-clear"), "Escape")).clicked();
             });
         });
+        if has_words && self.group_tag.is_none() && (needed - words_need).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(words_id, needed));
+            if needed > room {
+                ui.ctx()
+                    .request_discard("the bar has no room for its words");
+            }
+        }
         if let Some(command) = command {
             self.run(command);
         }

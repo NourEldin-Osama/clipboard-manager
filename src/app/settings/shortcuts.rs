@@ -35,7 +35,7 @@ impl App {
         def: &Config,
         apply_keys: &mut bool,
     ) {
-        let globals: [(ShortcutField, String, String, KeyField); 3] = [
+        let globals: [(ShortcutField, String, String, KeyField); 4] = [
             (
                 ShortcutField::Popup,
                 t!("settings-shortcut-popup"),
@@ -53,6 +53,12 @@ impl App {
                 t!("settings-shortcut-ignore"),
                 t!("settings-shortcut-ignore-hint"),
                 |c| &mut c.ignore_next_hotkey,
+            ),
+            (
+                ShortcutField::PasteOrder,
+                t!("settings-shortcut-order"),
+                t!("settings-shortcut-order-hint"),
+                |c| &mut c.paste_order_hotkey,
             ),
         ];
         let current: Vec<(ShortcutField, String)> = globals
@@ -255,9 +261,15 @@ impl App {
         let built_in = [
             (t!("settings-shortcut-move"), "Up+Down".to_string()),
             (t!("settings-shortcut-move-grid"), "Left+Right".to_string()),
+            (
+                t!("settings-shortcut-popup-kinds"),
+                "Left+Right".to_string(),
+            ),
             (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
             (t!("settings-shortcut-delete-plain"), "Delete".to_string()),
             (t!("settings-shortcut-undo-delete"), "Ctrl+Z".to_string()),
+            (t!("settings-shortcut-name"), "F2".to_string()),
+            (t!("settings-shortcut-new-text"), "Ctrl+N".to_string()),
         ]
         .into_iter()
         .chain(crate::app::view::select_rows())
@@ -295,7 +307,7 @@ fn same_global_keys(a: &str, b: &str) -> bool {
 
 /// The keys built into the window, which can't be changed: a shortcut on
 /// one of them would never work.
-const BUILT_IN_KEYS: [&str; 14] = [
+const BUILT_IN_KEYS: [&str; 16] = [
     "Up",
     "Down",
     "Left",
@@ -305,10 +317,12 @@ const BUILT_IN_KEYS: [&str; 14] = [
     "Shift+Left",
     "Shift+Right",
     "Ctrl+A",
+    "Ctrl+N",
     "Ctrl+Z",
     "Shift+F10",
     "F11",
     "F1",
+    "F2",
     "Escape",
 ];
 

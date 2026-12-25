@@ -334,6 +334,15 @@ pub(crate) fn code_card_fill(dark: bool) -> Color32 {
     }
 }
 
+/// The quiet field behind a picture in the details.
+pub(crate) fn picture_field(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_gray(22)
+    } else {
+        Color32::from_rgb(243, 244, 248)
+    }
+}
+
 /// Opaque strip background for an OCR search match snippet on an image card.
 pub(crate) fn ocr_strip_fill(dark: bool) -> Color32 {
     if dark {

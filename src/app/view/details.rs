@@ -293,20 +293,37 @@ fn reading_text(ui: &mut Ui, text: &str, terms: &[String]) -> Option<Rect> {
     .inner
 }
 
+/// How tall the field behind a small picture is at least.
+const LEAST_PICTURE_FIELD: f32 = 96.0;
+
 /// How tall the actions at the pane's top are.
 pub(super) const BUTTON_HEIGHT: f32 = 34.0;
 
 /// The main button's word is cut no shorter than this.
 const LEAST_LABEL: f32 = 60.0;
 
+/// What was picked on the main button or in the menu beside it.
+#[derive(Clone, Copy)]
+pub(super) enum PutBack {
+    AsItIs(Paste),
+    Shaped(ClipTransform),
+}
+
 /// The details' main button: the main way to put the item back, with its
-/// key, and an arrow to the other ways when there are any. It leaves
-/// `reserved` of the row's width to the buttons after it: a long program
-/// name is cut short when the row has no room for it.
-pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Option<Paste> {
+/// key, and an arrow to the other ways and the text's other `shapes` when
+/// there are any. It leaves `reserved` of the row's width to the buttons
+/// after it: a long program name is cut short when the row has no room for
+/// it.
+pub(super) fn main_button(
+    ui: &mut Ui,
+    ways: &[CopyWay],
+    shapes: &[TextShape],
+    reserved: f32,
+) -> Option<PutBack> {
     let (main, others) = ways.split_first()?;
     let height = BUTTON_HEIGHT;
-    let arrow_w = if others.is_empty() { 0.0 } else { 30.0 };
+    let has_menu = !others.is_empty() || !shapes.is_empty();
+    let arrow_w = if has_menu { 30.0 } else { 0.0 };
     let key_color = theme::button_keys();
     let keys = ui.fonts_mut(|f| {
         f.layout_no_wrap(
@@ -352,10 +369,10 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
             se: radius::MEDIUM,
         },
     );
-    let (main_round, arrow_round) = match (others.is_empty(), i18n::rtl()) {
-        (true, _) => (CornerRadius::same(radius::MEDIUM), CornerRadius::ZERO),
-        (false, false) => (start, end),
-        (false, true) => (end, start),
+    let (main_round, arrow_round) = match (has_menu, i18n::rtl()) {
+        (false, _) => (CornerRadius::same(radius::MEDIUM), CornerRadius::ZERO),
+        (true, false) => (start, end),
+        (true, true) => (end, start),
     };
     let p = ui.painter();
     p.rect_filled(
@@ -393,8 +410,8 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
     }
     let mut chosen = tip(resp, &hint(&main.text, &main.keys))
         .clicked()
-        .then_some(main.paste);
-    if !others.is_empty() {
+        .then_some(PutBack::AsItIs(main.paste));
+    if has_menu {
         let more = t!("details-more-ways");
         let arrow = ui.interact(
             arrow_rect,
@@ -424,20 +441,67 @@ pub(super) fn main_button(ui: &mut Ui, ways: &[CopyWay], reserved: f32) -> Optio
             Color32::WHITE,
         );
         let arrow = tip(arrow, &more);
-        egui::Popup::menu(&arrow).show(|ui| {
-            let width = menu_width(
-                ui,
-                others.iter().map(|w| (w.text.as_str(), w.keys.as_str())),
-            );
-            ui.set_width(width);
+        // Up from the popup's button at its bottom, whatever its height, so
+        // it never covers the keys under it.
+        let is_low = rect.center().y > ui.ctx().content_rect().center().y;
+        let side = if is_low {
+            egui::RectAlign::TOP_START
+        } else {
+            egui::RectAlign::BOTTOM_START
+        };
+        egui::Popup::menu(&arrow).align(side).show(|ui| {
+            let ways = others.iter().map(|w| (w.text.as_str(), w.keys.as_str()));
+            let names = shapes.iter().map(|s| (s.name.as_str(), s.preview.as_str()));
+            ui.set_width(menu_width(ui, ways.chain(names)));
             for way in others {
-                if menu_entry(ui, &way.text, &way.keys, None, None).clicked() {
-                    chosen = Some(way.paste);
+                let icon = MenuIcon::Glyph(way.paste.icon());
+                if menu_entry(ui, &way.text, &way.keys, None, Some(icon)).clicked() {
+                    chosen = Some(PutBack::AsItIs(way.paste));
+                }
+            }
+            if !others.is_empty() && !shapes.is_empty() {
+                divider(ui);
+            }
+            for shape in shapes {
+                let icon = MenuIcon::Glyph(shape.transform.icon());
+                if menu_entry(ui, &shape.name, &shape.preview, None, Some(icon)).clicked() {
+                    chosen = Some(PutBack::Shaped(shape.transform));
                 }
             }
         });
     }
     chosen
+}
+
+/// A pill that adds something, with a thin outline, so it reads as a button
+/// under the facts.
+fn outlined_pill(ui: &mut Ui, job: egui::text::LayoutJob) -> egui::Response {
+    let pill = icons::pill(ui, Icon::Add, job, accent(), false);
+    ui.painter().rect_stroke(
+        pill.rect,
+        CornerRadius::same(radius::ROUND),
+        Stroke::new(1.0, line_color(ui.visuals().dark_mode)),
+        egui::StrokeKind::Inside,
+    );
+    pill
+}
+
+fn name_field_id(id: u64) -> egui::Id {
+    egui::Id::unique(("item-name", id))
+}
+
+/// An item's name as the title over its content, on the side it is written
+/// from.
+fn name_heading(ui: &mut Ui, name: &str, color: Color32) {
+    let font = semibold(size::LARGE);
+    if bidi::has_rtl(name) {
+        bidi::content(ui, name, font, color);
+        return;
+    }
+    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        let text = RichText::new(name).font(font).color(color);
+        ui.add(egui::Label::new(text).wrap());
+    });
 }
 
 impl App {
@@ -492,6 +556,7 @@ impl App {
         let mut add: Option<String> = None;
         let mut filter: Option<String> = None;
         let mut close_input = false;
+        let mut add_name = false;
         row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
             // The remove button at the pill's end, on the left in Arabic.
@@ -616,21 +681,25 @@ impl App {
                     ui.visuals().weak_text_color(),
                     None,
                 );
-                // A thin outline, so the pill reads as a button under the
-                // facts.
-                let pill = icons::pill(ui, Icon::Add, job, accent(), false);
-                ui.painter().rect_stroke(
-                    pill.rect,
-                    CornerRadius::same(radius::ROUND),
-                    Stroke::new(1.0, line_color(ui.visuals().dark_mode)),
-                    egui::StrokeKind::Inside,
-                );
+                let pill = outlined_pill(ui, job);
                 if tip(pill, &hint(&t!("details-add-tag-tip"), &self.cfg.keys.tag)).clicked() {
                     self.tag_input = Some((it.id, String::new()));
                     self.tag_focus = true;
                 }
             }
+            // The name an item has shows over its content; one without says
+            // here that it can have one.
+            let is_naming = self.name_input.as_ref().is_some_and(|(id, _)| *id == it.id);
+            if it.name.is_none() && !is_naming {
+                let weak = ui.visuals().weak_text_color();
+                let job = pill_job(&t!("details-add-name"), size::SMALL, weak, None);
+                let pill = outlined_pill(ui, job);
+                add_name = tip(pill, &hint(&t!("details-add-name-tip"), "F2")).clicked();
+            }
         });
+        if add_name {
+            self.start_naming(it.id, false);
+        }
         if close_input {
             self.tag_input = None;
         }
@@ -673,6 +742,7 @@ impl App {
     /// The copied content, as its kind shows it. Reused by the quick popup's
     /// live preview pane, `in_popup`.
     pub(super) fn details_content(&mut self, ui: &mut Ui, it: &Item, in_popup: bool) {
+        self.name_line(ui, it);
         if self
             .editing_clip
             .as_ref()
@@ -904,6 +974,76 @@ impl App {
         }
     }
 
+    /// Opens the field that names an item over its content, in the popup's
+    /// preview or the details pane.
+    pub(super) fn start_naming(&mut self, id: u64, in_popup: bool) {
+        let Some(it) = self.library.get(id) else {
+            return;
+        };
+        let name = it.name.clone().unwrap_or_default();
+        self.list.selected = Some(id);
+        self.tag_input = None;
+        self.editing_clip = None;
+        self.name_input = Some((id, name));
+        self.name_focus = true;
+        if !in_popup {
+            self.details_open = true;
+        }
+    }
+
+    /// An item's name over its content, or the field that gives it one.
+    fn name_line(&mut self, ui: &mut Ui, it: &Item) {
+        let naming = self.name_input.as_ref().is_some_and(|(id, _)| *id == it.id);
+        if !naming {
+            if let Some(name) = &it.name {
+                let color = ui.visuals().strong_text_color();
+                name_heading(ui, name, color);
+                ui.add_space(space::SMALL);
+            }
+            return;
+        }
+        let field_id = name_field_id(it.id);
+        // Read Enter while the field still has focus, as the tag field does.
+        let enter = ui.memory(|m| m.has_focus(field_id)) && ui.input(|i| i.key_pressed(Key::Enter));
+        let Some((_, name)) = self.name_input.as_mut() else {
+            return;
+        };
+        let field = ui.add(
+            Field::singleline(name)
+                .id(field_id)
+                .hint_text(txt(&t!("item-name-hint"), size::BODY, None))
+                .align(start_anchor(Align::Center))
+                .desired_width(ui.available_width())
+                .font(FontId::proportional(size::BODY)),
+        );
+        set_name(&field, &t!("item-name"));
+        if self.name_focus && field.has_focus() {
+            // The name it has is selected whole, so typing replaces it. Only
+            // now: egui drops the selection of a field without the keyboard.
+            self.name_focus = false;
+            let whole = egui::text::CCursorRange::select_all_str(name.as_str());
+            let mut state =
+                egui::text_edit::TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
+            state.cursor.set_char_range(Some(whole));
+            state.store(ui.ctx(), field_id);
+        } else if self.name_focus {
+            field.request_focus();
+        }
+        let weak = ui.visuals().weak_text_color();
+        ui.add_space(space::TINY);
+        let font = FontId::proportional(size::SMALL);
+        bidi::paragraph(ui, &t!("item-name-keys"), font, weak);
+        ui.add_space(space::SMALL);
+        // Clicking away keeps what was typed, as with tags.
+        if enter || field.lost_focus() {
+            let name = self.name_input.take().map(|(_, name)| name);
+            self.run(Command::Rename(it.id, name.unwrap_or_default()));
+            if enter {
+                self.focus_search.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
     /// Inline multiline editor for editing a text or link clip in place.
     fn inline_clip_editor(&mut self, ui: &mut Ui, id: u64) {
         let mut save = None;
@@ -961,6 +1101,24 @@ impl App {
         }
     }
 
+    pub(super) fn put_back(&mut self, id: u64, picked: PutBack) {
+        match picked {
+            PutBack::AsItIs(paste) => self.run(Command::Copy(id, paste)),
+            PutBack::Shaped(transform) => self.put_back_as(id, transform),
+        }
+    }
+
+    /// Pastes an item's text in another shape, or copies it when there is no
+    /// program to paste into.
+    pub(super) fn put_back_as(&mut self, id: u64, transform: ClipTransform) {
+        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+            Paste::Yes
+        } else {
+            Paste::No
+        };
+        self.run(Command::CopyTransformed(id, paste, transform));
+    }
+
     /// Quick one-click transform chips (`Strip Markdown`, `Trim spaces`)
     /// when applicable to `it`. Color conversion lives beside the swatch in
     /// `details_content`.
@@ -971,11 +1129,6 @@ impl App {
         if !can_strip_md && !can_trim {
             return;
         }
-        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
-            Paste::Yes
-        } else {
-            Paste::No
-        };
         let mut transform = None;
         row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
@@ -1003,7 +1156,7 @@ impl App {
             }
         });
         if let Some(tr) = transform {
-            self.run(Command::CopyTransformed(it.id, paste, tr));
+            self.put_back_as(it.id, tr);
         }
     }
 
@@ -1020,8 +1173,9 @@ impl App {
                 .ctx()
                 .data(|d| d.get_temp::<f32>(rest_id))
                 .unwrap_or_default();
-            if let Some(paste) = main_button(ui, &ways, reserved) {
-                self.run(Command::Copy(it.id, paste));
+            let shapes = self.text_shapes(it);
+            if let Some(picked) = main_button(ui, &ways, &shapes, reserved) {
+                self.put_back(it.id, picked);
             }
             let rest = ui.scope(|ui| {
                 // A pinned item's pin button says what a click does, with
@@ -1168,14 +1322,30 @@ impl App {
             Preview::Ready(tex) => {
                 let size = tex.resolution_vec2();
                 let max_h = (ui.available_height() - 140.0).max(220.0);
-                let scale = (ui.available_width() / size.x).min(max_h / size.y).min(1.0);
+                let width = ui.available_width();
+                let room = width - 2.0 * space::SMALL;
+                let scale = (room / size.x).min(max_h / size.y).min(1.0);
+                let shown = size * scale;
+                // In the middle of a quiet field as wide as the pane, so a
+                // narrow or small picture leaves no empty side.
+                let height = (shown.y + 2.0 * space::SMALL).max(LEAST_PICTURE_FIELD);
+                let field = Vec2::new(width, height);
+                let (field, _) = ui.allocate_exact_size(field, Sense::hover());
+                let dark = ui.visuals().dark_mode;
+                let corners = CornerRadius::same(radius::MEDIUM);
+                ui.painter()
+                    .rect_filled(field, corners, theme::picture_field(dark));
+                let place = Rect::from_center_size(field.center(), shown);
+                let corners = CornerRadius::same(radius::SMALL);
                 // Large, so in full, in the dark theme too.
-                let tint = theme::picture_tint(ui.visuals().dark_mode, 1.0);
-                ui.add(
-                    egui::Image::new((tex.id(), size * scale))
-                        .tint(tint)
-                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
-                );
+                egui::Image::new((tex.id(), shown))
+                    .tint(theme::picture_tint(dark, 1.0))
+                    .corner_radius(corners)
+                    .paint_at(ui, place);
+                // The edge of a white picture is hard to see on the field.
+                let edge = Stroke::new(1.0, line_color(dark));
+                let outside = egui::StrokeKind::Outside;
+                ui.painter().rect_stroke(place, corners, edge, outside);
             }
             Preview::Loading => {
                 ui.add_space(space::HUGE);
@@ -1260,16 +1430,10 @@ impl App {
         hit_rect
     }
 
-    /// Open in Photos among the pane's actions, with the Photos app's own
-    /// icon.
+    /// Open in Photos among the pane's actions, in their plain style.
     #[cfg(windows)]
     fn photos_button(&mut self, ui: &mut Ui, it: &Item) {
-        let tip = t!("details-open-in-photos");
-        let button = match crate::app::photos::logo(ui.ctx()) {
-            Some(logo) => icons::picture_button(ui, logo.id(), &tip),
-            None => icons::icon_button(ui, Icon::Image, &tip),
-        };
-        if button.clicked() {
+        if icons::icon_button(ui, Icon::Image, &t!("details-open-in-photos")).clicked() {
             self.open_in_photos(it);
         }
     }
@@ -1286,49 +1450,74 @@ impl App {
             .show(ui, |ui| self.empty_details_keys(ui));
     }
 
-    /// The empty pane's content: what to do, and the main keys.
+    /// The empty pane's content: what to do, and the few keys that are
+    /// enough to start with. F1, the last of them, shows all the others.
     fn empty_details_keys(&self, ui: &mut Ui) {
         ui.add_space(space::EMPTY_PAGE);
         ui.vertical_centered(|ui| {
             let weak = ui.visuals().weak_text_color();
-            lbl(ui, &t!("details-select-an-item"), size::BODY, weak);
-            ui.add_space(space::LARGE);
-            let k = &self.cfg.keys;
-            let quick = t!("quick-paste-keys");
+            let open = if self.cfg.popup_hotkey.trim().is_empty() {
+                t!("details-key-open-window")
+            } else {
+                t!("details-key-open")
+            };
             let rows = [
-                ("Up+Down", t!("details-key-move")),
-                (k.paste.as_str(), t!("details-key-paste")),
-                (k.paste_plain.as_str(), t!("details-key-paste-plain")),
-                (k.copy_only.as_str(), t!("details-key-copy-only")),
-                (quick.as_str(), t!("details-key-quick")),
-                ("Shift+F10", t!("details-key-menu")),
+                (self.opening_keys().unwrap_or_default(), open),
+                (self.cfg.keys.paste.trim(), t!("details-key-paste")),
                 ("F1", t!("details-key-all")),
-                (k.pin.as_str(), t!("details-key-pin")),
-                (k.tag.as_str(), t!("details-key-tag")),
-                (k.delete.as_str(), t!("details-key-delete")),
-                ("Escape", t!("details-key-clear")),
             ];
-            for (keys, what) in rows.into_iter().filter(|(k, _)| !k.trim().is_empty()) {
-                key_hint_row(ui, keys, &what, weak);
-            }
+            let rows: Vec<_> = rows.iter().filter(|(keys, _)| !keys.is_empty()).collect();
+            let title = if self.library.items().is_empty() {
+                t!("details-keys-to-start", count = rows.len())
+            } else {
+                t!("details-select-an-item")
+            };
+            lbl(ui, &title, size::BODY, weak);
+            ui.add_space(space::LARGE);
+            key_hint_rows(ui, &rows, weak);
         });
     }
 }
 
-/// One key of the empty pane: its caps and what it does hug a shared
-/// centre line, the caps from the reading start's side.
-pub(super) fn key_hint_row(ui: &mut Ui, keys: &str, what: &str, color: Color32) {
-    row(ui, |ui| {
-        let half = ui.available_width() / 2.0;
-        // Only the first frame after starting can be this narrow.
-        let width = (half - 8.0).max(0.0);
-        let (first, _) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::hover());
-        let mut caps = ui.new_child(egui::UiBuilder::new().max_rect(first).layout(far_layout()));
-        shortcut::keycaps(&mut caps, keys, false);
-        ui.add_space(space::SMALL);
-        lbl(ui, what, size::SMALL, color);
-    });
+/// The keys of the empty pane and what each does, as two columns in the
+/// middle of the pane. In a narrow pane what a key does takes more lines.
+fn key_hint_rows(ui: &mut Ui, rows: &[&(&str, String)], color: Color32) {
+    let font = FontId::proportional(size::SMALL);
+    let widest = |widths: &mut dyn Iterator<Item = f32>| widths.fold(0.0, f32::max);
+    let keys_width = widest(
+        &mut rows
+            .iter()
+            .map(|(keys, _)| shortcut::keycaps_width(ui, keys)),
+    );
+    let text_width = widest(&mut rows.iter().map(|(_, what)| {
+        let line = bidi::job(what, font.clone(), color);
+        ui.fonts_mut(|f| f.layout_job(line)).size().x.ceil()
+    }));
+    let gap = space::MEDIUM;
+    let pane = ui.available_width();
+    let margin = ((pane - keys_width - gap - text_width) / 2.0).max(space::LARGE);
+    // Only the first frame after starting can be too narrow for any text.
+    let text_width = (pane - 2.0 * margin - keys_width - gap).max(1.0);
+    ui.spacing_mut().item_spacing.y = space::TINY;
+    for (keys, what) in rows {
+        row_of(ui, KEY_HINT_ROW, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(margin);
+            let size = Vec2::new(keys_width, KEY_HINT_ROW);
+            ui.allocate_ui_with_layout(size, far_layout(), |ui| {
+                ui.set_min_size(size);
+                shortcut::keycaps(ui, keys, false);
+            });
+            ui.add_space(gap);
+            ui.allocate_ui(Vec2::new(text_width, KEY_HINT_ROW), |ui| {
+                bidi::paragraph(ui, what, font.clone(), color);
+            });
+        });
+    }
 }
+
+/// How tall a row of the empty pane's keys is.
+const KEY_HINT_ROW: f32 = 28.0;
 
 #[cfg(test)]
 mod tests {
@@ -1579,7 +1768,11 @@ mod tests {
             // line empty.
             for row in &text.galley.rows {
                 if !row.row.glyphs.is_empty() {
-                    let rect = row.rect_without_leading_space();
+                    // From the leftmost mark, which may not be the first.
+                    let mut rect = row.rect_without_leading_space();
+                    let marks = row.row.glyphs.iter().map(|glyph| glyph.pos.x);
+                    let leftmost = marks.fold(f32::INFINITY, f32::min);
+                    rect.min.x = row.pos.x + leftmost;
                     drawn.push((row.row.text(), rect.translate(text.pos.to_vec2())));
                 }
             }
@@ -1628,6 +1821,19 @@ mod tests {
         }
         let top = wide[0].1.center().y;
         assert!(wide.iter().all(|(_, r)| (r.center().y - top).abs() <= 1.0));
+
+        // A last letter whose dot is drawn apart keeps its room too.
+        let facts_ending_in_dots = [
+            t!("details-characters", count = 7),
+            t!("details-words", count = 1),
+            t!("details-has-text"),
+        ];
+        let drawn = facts_drawn(&ctx, &facts_ending_in_dots, 800.0);
+        for pair in drawn.windows(2) {
+            let (before, after) = (pair[0].1, pair[1].1);
+            let gap = (after.left() - before.right()).max(before.left() - after.right());
+            assert!(gap >= space::SMALL - 1.5, "{gap} between {pair:?}");
+        }
 
         let widest = wide.iter().map(|(_, r)| r.width()).fold(0.0, f32::max);
         let mut wrapped_at = 0;

@@ -118,6 +118,10 @@ pub struct Item {
     /// It has formatted versions in the store (`Store::formats`).
     #[serde(default)]
     pub formatted: bool,
+    /// What the user calls it: its title in place of its content's first
+    /// line. Items saved before 0.16 have none.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl Item {
@@ -141,12 +145,17 @@ impl Item {
             app: None,
             program: None,
             formatted: false,
+            name: None,
         }
     }
 
     /// Everything keyword search looks at.
     pub fn searchable_text(&self) -> String {
         let mut s = String::from(&*self.text);
+        if let Some(name) = &self.name {
+            s.push('\n');
+            s.push_str(name);
+        }
         // A link is found by its letters as people read them too.
         if self.kind == Kind::Link {
             let readable = crate::net::readable_url(&self.text);
@@ -177,11 +186,19 @@ impl Item {
 
     /// Kept by pruning and "Clear history": the user marked it as worth keeping.
     pub fn is_kept(&self) -> bool {
-        self.pinned || !self.tags.is_empty()
+        self.pinned || !self.tags.is_empty() || self.name.is_some()
+    }
+
+    /// Its name, or without one its content's title.
+    pub fn title(&self) -> String {
+        match &self.name {
+            Some(name) => name.clone(),
+            None => self.content_title(),
+        }
     }
 
     /// First non-empty line, shortened; never copies the whole text.
-    pub fn title(&self) -> String {
+    pub fn content_title(&self) -> String {
         let src: &str = match self.kind {
             Kind::Image => match self.ocr.as_deref() {
                 Some(o) if !o.trim().is_empty() => o,
@@ -785,6 +802,14 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn text_kind(text: &str) -> Kind {
+    if looks_like_link(text) {
+        Kind::Link
+    } else {
+        Kind::Text
+    }
+}
+
 pub fn looks_like_link(s: &str) -> bool {
     let t = s.trim();
     !t.contains(char::is_whitespace)
@@ -1155,6 +1180,25 @@ mod tests {
         assert_eq!(store.embeddings("m").unwrap().len(), 1);
         drop(store);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// An item saved before names came reads as one without a name, and a
+    /// name takes the title's place and is searched.
+    #[test]
+    fn a_name_is_the_title_and_old_items_have_none() {
+        let mut saved = serde_json::to_value(item(1, "SA44 2000 0001")).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        assert!(fields.remove("name").is_some(), "saved with the item");
+        let mut it: Item = serde_json::from_value(saved).unwrap();
+        assert_eq!(it.name, None);
+        assert_eq!(it.title(), "SA44 2000 0001");
+        assert!(!it.is_kept());
+        it.name = Some("Company IBAN".into());
+        assert_eq!(it.title(), "Company IBAN");
+        assert_eq!(it.content_title(), "SA44 2000 0001");
+        let searched = it.searchable_text();
+        assert!(searched.contains("Company IBAN") && searched.contains("SA44 2000 0001"));
+        assert!(it.is_kept(), "naming it says it is worth keeping");
     }
 
     #[test]

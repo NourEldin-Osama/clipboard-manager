@@ -85,7 +85,8 @@ program, Windows) would stay black: `notice_outside_show` counts such a show as 
 picture's full screen first, as ending it later shows the window again (winit's `SetWindowPlacement`).
 The other files in `src/app/` each hold one job of `App` (an `impl App` block with its types and tests): `window.rs`
 (show and hide), `updating.rs`, `hotkeys.rs`, `toasts.rs` (the messages and their time, `Messages`), `results.rs` (the
-search shown; `ListState` is a list's search, filters and selection), `selection.rs` and `server_lists.rs`.
+search shown; `ListState` is a list's search, filters and selection), `selection.rs`, `paste_order.rs` (items pasted one
+by one, D120), `text_shapes.rs` (a text in another shape, D119) and `server_lists.rs`.
 `src/app/view/` is the main window (`mod.rs` wires `top_bar`, `list`, `grid`, `details`, `chrome`, `keyboard`), `src/app/settings/` the settings (one file per page, `mod.rs` the frame); settings apply live except a server's
 settings (Save in its editor, `settings/servers.rs`) and global hotkeys, and a change that would send to a server
 outside this PC waits for the user's yes (`PendingSend`). `Config` (`config.rs`) is JSON with `#[serde(default)]`, so

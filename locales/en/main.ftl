@@ -146,8 +146,9 @@ list-none-yet-pinned = No pinned items yet
 ## Main window
 
 top-settings = Settings
-top-add = Add files
-top-add-files-tip = Add files or a folder to search (you can also drop them on the window)
+top-add = Add
+top-add-files-tip = Write a new text, or add files or a folder to search (you can also drop them on the window)
+top-new-text = New text…
 top-add-files = Add files…
 top-add-folder = Add a folder…
 top-details-pane = Details pane
@@ -232,6 +233,29 @@ item-delete = Delete
 item-pin = Pin
 item-unpin = Unpin
 item-copy = Copy
+item-give-name = Name…
+item-rename = Rename…
+# The small window over other programs with the items to paste one after
+# another. The key's name comes before order-next, as in "Alt+B pastes the
+# next one".
+order-window-title = Clipboard Manager: paste in order
+order-title = Paste in order
+order-count = { $place } of { $total }
+order-close = Stop pasting in order
+order-next = pastes the next one
+order-click = Click an item to paste it
+order-key-taken = Another program uses { $keys }. Click an item
+order-done = All pasted
+# Said by screen readers for an item that was pasted, or couldn't be.
+order-pasted = { $name }, pasted
+order-only-copied = { $name }, copied but not pasted
+new-text-title = New text
+new-text-close = Close
+new-text-text = Text
+new-text-pinned = Pinned, so it always stays
+item-name = Name
+item-name-hint = A name to find it by
+item-name-keys = Enter saves, Esc cancels. An empty name removes it.
 item-open-details = Open details
 item-paste-into = Paste into { $app }
 item-paste = Paste
@@ -239,7 +263,8 @@ item-paste-unavailable = Open this window with your shortcut from another progra
 item-paste-plain = Paste as plain text
 item-copy-only = Copy only
 item-copy-plain = Copy as plain text
-item-copy-image-text = Copy the text in the image
+item-copy-image-text = Copy its text
+item-paste-image-text = Paste its text
 item-view-full-screen = View full screen
 item-open-in-photos = Open in Photos
 item-ignore-app = Never record from this program…
@@ -248,6 +273,11 @@ item-paste-group =
     { $count ->
         [one] Paste 1 item
        *[other] Paste { $count } items together
+    }
+item-paste-order =
+    { $count ->
+        [one] Paste 1 item in order
+       *[other] Paste { $count } items in order
     }
 item-copy-group =
     { $count ->
@@ -283,6 +313,7 @@ group-pin = Pin
 group-unpin = Unpin
 group-paste = Paste together
 group-tag = Add a tag
+group-order = Paste in order
 group-copy = Copy together
 group-delete = Delete
 group-clear = Clear the selection
@@ -298,6 +329,8 @@ checklist-copy = Copy something in any program
 checklist-paste = Press { $keys } in another program, then paste an item
 checklist-paste-no-key = Open this window over another program, then paste an item
 checklist-pin = Pin an item, so it stays at the top
+checklist-start-at-sign-in = Start when you sign in to Windows
+checklist-win-v = Make Win+V open this app, not Windows' own history
 checklist-meaning = Turn on search by meaning (optional)
 checklist-set-up = Set up
 checklist-meaning-found = Turn on search by meaning with { $server } on this PC
@@ -314,6 +347,8 @@ details-tag-hint = tag, another…
 details-add-tag = Add a tag
 details-tag = Tag
 details-add-tag-tip = Add a tag
+details-add-name = Add a name
+details-add-name-tip = Give it a name to find it by
 details-close = Close details (Esc)
 details-pinned = Pinned
 details-from-files = from your files
@@ -328,6 +363,17 @@ details-open-in-photos = Open in Photos
 details-show-in-folder = Show in folder
 details-open-in-browser = Open in browser
 details-more-ways = More ways to paste or copy
+# Other shapes of a text, in the menu beside Paste. Each name is written in
+# the shape it gives, where the language has capital letters.
+item-shape-upper = UPPER CASE
+item-shape-lower = lower case
+item-shape-one-line = On one line
+item-shape-json = Tidy JSON
+item-shape-lines =
+    { $count ->
+        [one] 1 line
+       *[other] { $count } lines
+    }
 details-code-lines =
     { $count ->
         [one] 1 line of code
@@ -353,17 +399,16 @@ details-image-missing = The image file is missing.
 details-text-in-image = Text in image
 details-copy-text = Copy text
 details-select-an-item = Select an item to see it here
-details-key-move = move
+details-keys-to-start =
+    { $count ->
+        [one] One key is enough to start
+        [3] Three keys are enough to start
+       *[other] { $count } keys are enough to start
+    }
+details-key-open = open the popup in any program
+details-key-open-window = open this window in any program
 details-key-paste = paste
-details-key-paste-plain = paste as plain text
-details-key-copy-only = copy
-details-key-quick = paste one of the first nine
-details-key-menu = menu
 details-key-all = all shortcuts
-details-key-pin = pin
-details-key-tag = tag
-details-key-delete = delete
-details-key-clear = clear / hide
 shortcut-needs-modifier-global = Add Ctrl, Alt, Shift or Win
 shortcut-needs-modifier = Add Ctrl, Alt or Shift
 shortcut-press-keys = Press keys…
@@ -528,11 +573,11 @@ settings-hide-window = Hide the window
 settings-hide-window-hint = After you copy an item, the window hides so you can paste it yourself. When the app pastes for you, the window always hides.
 settings-keep-up-to = Keep up to
 settings-keep-up-to-hint = When there are more, the oldest are deleted
-settings-keep-up-to-help = Pinned and tagged items, and files you added, are never deleted.
+settings-keep-up-to-help = Pinned, tagged and named items, and files you added, are never deleted.
 settings-history-items = { $size } items
 settings-delete-older = Delete items older than
 settings-delete-older-hint = Deletes items older than the time you choose
-settings-delete-older-help = Off unless you choose a time. Older items are deleted when you leave Settings, then every hour. Pinned and tagged items, and files you added, are never deleted.
+settings-delete-older-help = Off unless you choose a time. Older items are deleted when you leave Settings, then every hour. Pinned, tagged and named items, and files you added, are never deleted.
 settings-age-off = Off
 settings-age-day = 1 day
 settings-age-week = 1 week
@@ -581,7 +626,7 @@ settings-stored-counts =
        *[other] { $images } images
     } · { $pinned } pinned
 settings-clear-history = Clear clipboard history
-settings-clear-history-hint = Deletes copied items; pinned and tagged items, and files you added, stay
+settings-clear-history-hint = Deletes copied items; pinned, tagged and named items, and files you added, stay
 settings-delete-items =
     { $count ->
         [one] Delete 1 item
@@ -790,11 +835,13 @@ settings-server-extra-args-hint = Added at the end of the command
 settings-server-extra-args-help = The command already has what the model's job needs: --embeddings, --pooling mean and room for an item for a search model, -c 8192 for a reading model. An argument you give here takes the place of the app's own.
 settings-shortcuts-global = Anywhere in Windows
 settings-shortcut-popup = Open the quick popup
-settings-shortcut-popup-hint = A small window at the mouse pointer: search, then paste into the program you are in
+settings-shortcut-popup-hint = A small window where you are typing, or at the mouse pointer: search, then paste into the program you are in
 settings-shortcut-window = Open the full window
 settings-shortcut-window-hint = The window with everything: filters, details and settings
 settings-shortcut-ignore = Don't record the next copy
 settings-shortcut-ignore-hint = Press before copying something private: the next copy is skipped
+settings-shortcut-order = Paste the next item in order
+settings-shortcut-order-hint = Select several items and press it to start; each press after that pastes the next one. When no items wait, other programs can use these keys
 settings-shortcut-win-v = Open the quick popup with Win+V
 settings-shortcut-win-v-hint = In place of Windows' clipboard history
 settings-shortcut-win-v-help = Windows' own Win+V stays off while this is on, also when the app is closed. Windows Explorer reads this when it starts, so the change works after it restarts or the next time you sign in. Turning this off, or uninstalling the app, gives Win+V back to Windows.
@@ -807,9 +854,11 @@ settings-shortcuts-local = Inside the app
 settings-shortcut-paste = Paste the selected item into the program you were using
 settings-shortcut-paste-hint = This works when the window was opened with the shortcut
 settings-shortcut-paste-help = Otherwise, and for programs that run as administrator, the item is only copied.
-settings-shortcut-paste-plain = Paste the selected item as plain text, without formatting
+settings-shortcut-paste-plain = Paste the selected item as plain text, or the text in an image
 settings-shortcut-copy-only = Copy the selected item without pasting it
 settings-shortcut-pin = Pin or unpin
+settings-shortcut-name = Name the selected item
+settings-shortcut-new-text = Write a new text and keep it pinned
 settings-shortcut-delete = Delete
 settings-shortcut-delete-plain = Delete, while the search is empty
 settings-shortcut-tag = Add a tag
@@ -819,6 +868,7 @@ settings-shortcut-used-twice = Used twice
 settings-shortcut-built-in-clash = A built-in key
 settings-shortcut-move = Move through the list
 settings-shortcut-move-grid = Move between cards in the grid
+settings-shortcut-popup-kinds = Show one kind in the popup, while the search is empty
 settings-shortcut-quick-paste = Paste one of the first nine items
 settings-shortcut-undo-delete = Bring back what was just deleted
 settings-shortcut-select-one-more = Select one more item, or unselect it
@@ -908,6 +958,7 @@ toast-copied-admin = Copied. That program runs as administrator, so Windows does
 toast-copied-text = Copied text
 toast-paste-failed = Copied. Press Ctrl+V to paste.
 toast-saved = Saved
+toast-new-text = Saved and pinned
 toast-deleted = Deleted
 toast-updated = Updated to { $version }
 toast-update-rolled-back = The update to version { $version } didn't work, so the previous version is back.

@@ -160,8 +160,9 @@ list-none-yet-pinned = لا توجد عناصر مثبتة بعد
 ## Main window
 
 top-settings = الإعدادات
-top-add = إضافة ملفات
-top-add-files-tip = أضف ملفات أو مجلدًا للبحث فيه (يمكنك أيضًا إفلاتها على النافذة)
+top-add = إضافة
+top-add-files-tip = اكتب نصًا جديدًا، أو أضف ملفات أو مجلدًا للبحث فيه (يمكنك أيضًا إفلاتها على النافذة)
+top-new-text = نص جديد…
 top-add-files = إضافة ملفات…
 top-add-folder = إضافة مجلد…
 top-details-pane = لوحة التفاصيل
@@ -251,6 +252,25 @@ item-delete = حذف
 item-pin = تثبيت
 item-unpin = إلغاء التثبيت
 item-copy = نسخ
+item-give-name = تسمية…
+item-rename = تغيير الاسم…
+order-window-title = Clipboard Manager: اللصق بالترتيب
+order-title = لصق بالترتيب
+order-count = { $place } من { $total }
+order-close = إيقاف اللصق بالترتيب
+order-next = يلصق العنصر التالي
+order-click = انقر عنصرًا للصقه
+order-key-taken = برنامج آخر يستخدم { $keys }. انقر عنصرًا
+order-done = تم لصق الكل
+order-pasted = { $name }، تم لصقه
+order-only-copied = { $name }، تم نسخه ولم يُلصق
+new-text-title = نص جديد
+new-text-close = إغلاق
+new-text-text = النص
+new-text-pinned = مثبّت، فيبقى دائمًا
+item-name = الاسم
+item-name-hint = اسم تجده به
+item-name-keys = اضغط Enter للحفظ أو Esc للإلغاء. ترك الحقل فارغًا يحذف الاسم.
 item-open-details = فتح التفاصيل
 item-paste-into = لصق في { $app }
 item-paste = لصق
@@ -258,7 +278,8 @@ item-paste-unavailable = افتح هذه النافذة باختصارك من ب
 item-paste-plain = لصق كنص عادي
 item-copy-only = نسخ فقط
 item-copy-plain = نسخ كنص عادي
-item-copy-image-text = نسخ النص الموجود في الصورة
+item-copy-image-text = نسخ النص الذي فيها
+item-paste-image-text = لصق النص الذي فيها
 item-view-full-screen = عرض بملء الشاشة
 item-open-in-photos = فتح في تطبيق الصور
 item-ignore-app = عدم التسجيل أبدًا من هذا البرنامج…
@@ -270,6 +291,14 @@ item-paste-group =
         [few] لصق { $count } عناصر معًا
         [many] لصق { $count } عنصرًا معًا
        *[other] لصق { $count } عنصر معًا
+    }
+item-paste-order =
+    { $count ->
+        [one] لصق عنصر واحد بالترتيب
+        [two] لصق عنصرين بالترتيب
+        [few] لصق { $count } عناصر بالترتيب
+        [many] لصق { $count } عنصرًا بالترتيب
+       *[other] لصق { $count } عنصر بالترتيب
     }
 item-copy-group =
     { $count ->
@@ -323,6 +352,7 @@ group-pin = تثبيت
 group-unpin = إلغاء التثبيت
 group-paste = لصق معًا
 group-tag = إضافة وسم
+group-order = لصق بالترتيب
 group-copy = نسخ معًا
 group-delete = حذف
 group-clear = إلغاء التحديد
@@ -338,6 +368,8 @@ checklist-copy = انسخ أي شيء في أي برنامج
 checklist-paste = اضغط { $keys } في برنامج آخر، ثم الصق عنصرًا
 checklist-paste-no-key = افتح هذه النافذة فوق برنامج آخر، ثم الصق عنصرًا
 checklist-pin = ثبّت عنصرًا ليبقى في الأعلى
+checklist-start-at-sign-in = شغّله تلقائيًا عند تسجيل الدخول إلى ويندوز
+checklist-win-v = اجعل Win+V يفتح هذا التطبيق بدلًا من سجل ويندوز
 checklist-meaning = فعّل البحث بالمعنى (اختياري)
 checklist-set-up = إعداد
 checklist-meaning-found = فعّل البحث بالمعنى مع { $server } على هذا الجهاز
@@ -354,6 +386,8 @@ details-tag-hint = وسم، وآخر…
 details-add-tag = إضافة وسم
 details-tag = وسم
 details-add-tag-tip = إضافة وسم
+details-add-name = إضافة اسم
+details-add-name-tip = سمِّه لتجده بسهولة
 details-close = إغلاق التفاصيل (Esc)
 details-pinned = مثبَّت
 details-from-files = من ملفاتك
@@ -368,6 +402,18 @@ details-open-in-photos = فتح في تطبيق الصور
 details-show-in-folder = إظهار في المجلد
 details-open-in-browser = فتح في المتصفح
 details-more-ways = طرق أخرى للصق أو النسخ
+item-shape-upper = أحرف كبيرة
+item-shape-lower = أحرف صغيرة
+item-shape-one-line = في سطر واحد
+item-shape-json = ترتيب JSON
+item-shape-lines =
+    { $count ->
+        [one] سطر واحد
+        [two] سطران
+        [few] { $count } أسطر
+        [many] { $count } سطرًا
+       *[other] { $count } سطر
+    }
 details-code-lines =
     { $count ->
         [one] سطر برمجي واحد
@@ -402,17 +448,19 @@ details-image-missing = ملف الصورة مفقود.
 details-text-in-image = النص في الصورة
 details-copy-text = نسخ النص
 details-select-an-item = اختر عنصرًا لعرضه هنا
-details-key-move = تنقّل
+details-keys-to-start =
+    { $count ->
+        [one] اختصار واحد يكفي للبدء
+        [two] اختصاران يكفيان للبدء
+        [3] ثلاثة اختصارات تكفي للبدء
+        [few] { $count } اختصارات تكفي للبدء
+        [many] { $count } اختصارًا يكفي للبدء
+       *[other] { $count } اختصار يكفي للبدء
+    }
+details-key-open = فتح النافذة السريعة في أي برنامج
+details-key-open-window = فتح هذه النافذة في أي برنامج
 details-key-paste = لصق
-details-key-paste-plain = لصق كنص عادي
-details-key-copy-only = نسخ
-details-key-quick = لصق أحد العناصر التسعة الأولى
-details-key-menu = القائمة
 details-key-all = كل الاختصارات
-details-key-pin = تثبيت
-details-key-tag = وسم
-details-key-delete = حذف
-details-key-clear = مسح / إخفاء
 shortcut-needs-modifier-global = أضف Ctrl أو Alt أو Shift أو Win
 shortcut-needs-modifier = أضف Ctrl أو Alt أو Shift
 shortcut-press-keys = اضغط المفاتيح…
@@ -577,11 +625,11 @@ settings-hide-window = إخفاء النافذة
 settings-hide-window-hint = بعد نسخ عنصر، تختفي النافذة لتلصقه بنفسك. وعندما يلصق التطبيق عنك، تختفي النافذة دائمًا.
 settings-keep-up-to = الاحتفاظ بما يصل إلى
 settings-keep-up-to-hint = عند تجاوز العدد يُحذف الأقدم
-settings-keep-up-to-help = لا تُحذف أبدًا العناصر المثبتة والموسومة والملفات التي أضفتها.
+settings-keep-up-to-help = لا تُحذف أبدًا العناصر المثبتة والموسومة والمسماة والملفات التي أضفتها.
 settings-history-items = { $size } عنصر
 settings-delete-older = حذف العناصر الأقدم من
 settings-delete-older-hint = تحذف العناصر الأقدم من المدة التي تختارها
-settings-delete-older-help = متوقف ما لم تختر مدة. تُحذف العناصر الأقدم عند مغادرة الإعدادات، ثم كل ساعة. لا تُحذف أبدًا العناصر المثبتة والموسومة والملفات التي أضفتها.
+settings-delete-older-help = متوقف ما لم تختر مدة. تُحذف العناصر الأقدم عند مغادرة الإعدادات، ثم كل ساعة. لا تُحذف أبدًا العناصر المثبتة والموسومة والمسماة والملفات التي أضفتها.
 settings-age-off = متوقف
 settings-age-day = يوم واحد
 settings-age-week = أسبوع واحد
@@ -645,7 +693,7 @@ settings-stored-counts =
        *[other] { $pinned } عنصر مثبت
     }
 settings-clear-history = مسح سجل الحافظة
-settings-clear-history-hint = يحذف العناصر المنسوخة، وتبقى العناصر المثبتة والموسومة والملفات التي أضفتها
+settings-clear-history-hint = يحذف العناصر المنسوخة، وتبقى العناصر المثبتة والموسومة والمسماة والملفات التي أضفتها
 settings-delete-items =
     { $count ->
         [one] حذف عنصر واحد
@@ -860,11 +908,13 @@ settings-server-extra-args-hint = تُضاف إلى آخر الأمر
 settings-server-extra-args-help = في الأمر ما تحتاجه مهمة النموذج: ‎--embeddings و‎--pooling mean ومساحة للعنصر لنموذج البحث، و‎-c 8192 لنموذج القراءة. والوسيط الذي تكتبه هنا يحل محل وسيط التطبيق.
 settings-shortcuts-global = في أي مكان في ويندوز
 settings-shortcut-popup = فتح النافذة السريعة
-settings-shortcut-popup-hint = نافذة صغيرة عند مؤشر الماوس: ابحث، ثم الصق في البرنامج الذي أنت فيه
+settings-shortcut-popup-hint = نافذة صغيرة حيث تكتب، أو عند مؤشر الماوس: ابحث، ثم الصق في البرنامج الذي أنت فيه
 settings-shortcut-window = فتح النافذة الكاملة
 settings-shortcut-window-hint = النافذة التي فيها كل شيء: عوامل التصفية والتفاصيل والإعدادات
 settings-shortcut-ignore = لا تسجّل النسخة التالية
 settings-shortcut-ignore-hint = اضغطه قبل نسخ شيء خاص، فتُتجاهل النسخة التالية
+settings-shortcut-order = لصق العنصر التالي بالترتيب
+settings-shortcut-order-hint = حدد عدة عناصر ثم اضغط الاختصار للبدء، وبعدها تلصق كل ضغطة العنصر التالي. وعندما لا تنتظر أي عناصر، يبقى الاختصار للبرامج الأخرى
 settings-shortcut-win-v = فتح النافذة السريعة بالاختصار Win+V
 settings-shortcut-win-v-hint = بدلًا من محفوظات الحافظة في ويندوز
 settings-shortcut-win-v-help = يبقى اختصار Win+V الخاص بويندوز معطّلًا ما دام هذا مفعّلًا، حتى والتطبيق مغلق. يقرأ مستكشف ويندوز هذا عند بدئه، لذلك يعمل التغيير بعد إعادة تشغيله أو في المرة التالية التي تسجّل فيها الدخول. إيقاف هذا، أو إزالة التطبيق، يعيد Win+V إلى ويندوز.
@@ -877,9 +927,11 @@ settings-shortcuts-local = داخل التطبيق
 settings-shortcut-paste = لصق العنصر المحدد في البرنامج الذي كنت تستخدمه
 settings-shortcut-paste-hint = يعمل هذا إذا فُتحت النافذة بالاختصار
 settings-shortcut-paste-help = وفي غير ذلك، ومع البرامج التي تعمل كمسؤول، يُنسخ العنصر فقط.
-settings-shortcut-paste-plain = لصق العنصر المحدد نصًا عاديًا دون تنسيق
+settings-shortcut-paste-plain = لصق العنصر المحدد نصًا عاديًا، أو لصق النص الموجود في الصورة
 settings-shortcut-copy-only = نسخ العنصر المحدد دون لصقه
 settings-shortcut-pin = تثبيت أو إلغاء التثبيت
+settings-shortcut-name = تسمية العنصر المحدد
+settings-shortcut-new-text = كتابة نص جديد يبقى مثبّتًا
 settings-shortcut-delete = حذف
 settings-shortcut-delete-plain = حذف، والبحث فارغ
 settings-shortcut-tag = إضافة وسم
@@ -889,6 +941,7 @@ settings-shortcut-used-twice = مستخدم مرتين
 settings-shortcut-built-in-clash = مفتاح مدمج
 settings-shortcut-move = التنقل في القائمة
 settings-shortcut-move-grid = التنقل بين البطاقات في الشبكة
+settings-shortcut-popup-kinds = عرض نوع واحد في النافذة السريعة، والبحث فارغ
 settings-shortcut-quick-paste = لصق أحد العناصر التسعة الأولى
 settings-shortcut-undo-delete = استعادة ما حُذف للتو
 settings-shortcut-select-one-more = تحديد عنصر آخر، أو إلغاء تحديده
@@ -981,6 +1034,7 @@ toast-copied-admin = تم النسخ. ذلك البرنامج يعمل كمسؤ�
 toast-copied-text = تم نسخ النص
 toast-paste-failed = تم النسخ. اضغط Ctrl+V للصق.
 toast-saved = تم الحفظ
+toast-new-text = تم الحفظ والتثبيت
 toast-deleted = تم الحذف
 toast-updated = تم التحديث إلى الإصدار { $version }
 toast-update-rolled-back = لم يعمل التحديث إلى الإصدار { $version }، فعاد الإصدار السابق.

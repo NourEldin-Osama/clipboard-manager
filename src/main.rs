@@ -17,6 +17,7 @@ mod i18n;
 mod images;
 mod import;
 mod installed;
+mod json;
 mod library;
 mod llama;
 mod markdown;

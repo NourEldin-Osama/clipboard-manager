@@ -132,7 +132,21 @@ pub(crate) fn txt(text: &str, size: f32, color: Option<Color32>) -> egui::Widget
 
 /// `text` as a label, in `size` and `color`.
 pub(crate) fn lbl(ui: &mut Ui, text: &str, size: f32, color: Color32) -> egui::Response {
-    ui.label(txt(text, size, Some(color)))
+    one_label(ui, txt(text, size, Some(color)))
+}
+
+/// `words` as a label. A right-to-left line that fits is laid out first:
+/// egui takes a line it lines up on the right to start at its first mark,
+/// and the dot of a last letter such as ف is a mark of its own, so what
+/// comes after the line would sit on that letter.
+fn one_label(ui: &mut Ui, words: egui::WidgetText) -> egui::Response {
+    if let egui::WidgetText::LayoutJob(job) = &words {
+        let line = ui.fonts_mut(|f| f.layout_job(job.as_ref().clone()));
+        if line.size().x <= ui.available_width() {
+            return ui.label(line);
+        }
+    }
+    ui.label(words)
 }
 
 /// Like `txt`, in the SemiBold weight of titles.
@@ -151,7 +165,7 @@ pub(crate) fn title_txt(text: &str, size: f32, color: Option<Color32>) -> egui::
 
 /// A title as a label, in `size` and `color`.
 pub(crate) fn title_lbl(ui: &mut Ui, text: &str, size: f32, color: Color32) -> egui::Response {
-    ui.label(title_txt(text, size, Some(color)))
+    one_label(ui, title_txt(text, size, Some(color)))
 }
 
 /// A small section title in SemiBold, written as a sentence starts: no
@@ -1115,12 +1129,20 @@ pub(super) fn mode_option(ui: &mut Ui, m: SearchMode, active: bool, width: f32) 
 /// plain ones beside it.
 pub(crate) const ACTION_HEIGHT: f32 = 32.0;
 
+/// The main button of a window. Turned off it loses the accent's color, so
+/// it doesn't look ready to click.
 pub(crate) fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding.x = 16.0;
+        let (fill, color) = if ui.is_enabled() {
+            (button_fill(accent()), Color32::WHITE)
+        } else {
+            let v = ui.visuals();
+            (v.widgets.inactive.weak_bg_fill, v.text_color())
+        };
         let r = ui.add(
-            egui::Button::new(txt(text, size::BODY, Some(Color32::WHITE)))
-                .fill(button_fill(accent()))
+            egui::Button::new(txt(text, size::BODY, Some(color)))
+                .fill(fill)
                 .min_size(Vec2::new(0.0, ACTION_HEIGHT)),
         );
         react(ui, &r);
