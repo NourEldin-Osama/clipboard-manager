@@ -20,6 +20,10 @@
 - **Stays on your PC.** Your history is encrypted with your Windows account, passwords and keys you copy are left
   out, and nothing leaves the PC unless you choose a server outside it.
 
+Press `Alt+V` to open the quick popup where you are typing, choose an item, and `Enter` pastes it:
+
+<img src="docs/screenshots/popup.png" alt="The quick popup, ready to paste into the program you are typing in" width="760">
+
 | List with details | Search |
 |---|---|
 | ![List view with the details pane](docs/screenshots/detail.png) | ![Searching the history](docs/screenshots/search.png) |
