@@ -15,8 +15,8 @@ the notes here before a push that makes a release.
 - The number of results shows inside the popup's search field, so the
   list no longer moves while you type.
 - The Grid view has no holes: each row of cards is as tall as its tallest
-  card, and more cards show at once. With a long history it scrolls
-  much faster and no longer keeps the processor busy.
+  card, and more cards show at once. With a long history, opening it
+  takes much less work from the processor.
 - JSON shows as code, in its colors, and a text that starts with only a
   bracket gets a title that says what is in it.
 - The buttons on a hovered row start with Copy. Delete is now the last
