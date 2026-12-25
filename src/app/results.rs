@@ -253,6 +253,13 @@ impl App {
         } else {
             self.results.first().map(|hit| hit.id)
         };
+        // The item whose text, name or tags are being typed is the user's
+        // choice: a better match found meanwhile doesn't take its place.
+        let is_typing_about_it =
+            self.editing_clip.is_some() || self.name_input.is_some() || self.tag_input.is_some();
+        if is_typing_about_it {
+            self.list.auto_selected = None;
+        }
         if self.list.follow_results(&self.results, best) {
             self.scroll_to_selected = true;
         }

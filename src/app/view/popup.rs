@@ -63,6 +63,8 @@ impl App {
         // no search and no filter, while the full window's own search,
         // filters and selection wait aside.
         if open && self.main_list.is_none() {
+            self.keep_typed_name();
+            self.main_edit = self.editing_clip.take();
             self.main_list = Some(self.swap_list_state(ListState::fresh()));
         }
         if open
@@ -77,19 +79,17 @@ impl App {
             if self.popup.was_open {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
-                // An edit left open goes with the popup. Only as it closes:
-                // this runs in every frame, and the full window edits too.
-                self.editing_clip = None;
-                // A name typed is kept, as clicking away from its field does.
-                if let Some((id, name)) = self.name_input.take() {
-                    self.run(Command::Rename(id, name));
-                }
             }
             // Closed: the full window gets its own back, unless it goes on
             // with the popup's (`WindowCtl::continue_in_full`).
             let continued = self.win.continued.swap(false, Ordering::SeqCst);
             if let Some(main) = self.main_list.take() {
-                if continued {
+                self.keep_typed_name();
+                // An edit left open goes with the popup, and the one the full
+                // window had is there again: it needs its own list too.
+                self.editing_clip = self.main_edit.take();
+                self.edit_focus = self.editing_clip.is_some();
+                if continued && self.editing_clip.is_none() {
                     // The full window's own Sort by applies again.
                     self.dirty = true;
                 } else {

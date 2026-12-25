@@ -516,6 +516,8 @@ pub struct App {
     /// The full window's search, filters and selection, set aside while
     /// the popup is open with its own.
     main_list: Option<ListState>,
+    /// The text being edited in the full window, set aside with its list.
+    main_edit: Option<(u64, String)>,
     /// Grid and List views show the details pane only after "Open details".
     details_open: bool,
     grid: GridState,
@@ -779,6 +781,7 @@ impl App {
             name_focus: false,
             details_scroll_key: None,
             main_list: None,
+            main_edit: None,
             details_open: false,
             grid: GridState {
                 cols: 1,
@@ -1918,6 +1921,13 @@ impl App {
                 self.editing_clip = None;
             }
             Err(e) => self.set_error(log_error!("error-saving-item", error = e.to_string())),
+        }
+    }
+
+    /// Keeps the name being typed, as clicking away from its field does.
+    fn keep_typed_name(&mut self) {
+        if let Some((id, name)) = self.name_input.take() {
+            self.rename(id, &name);
         }
     }
 

@@ -256,7 +256,11 @@ impl App {
         // Opening the window starts at the top: the newest item, or the best
         // match for the search. The next results select it.
         if self.win.opened.swap(false, Ordering::SeqCst) {
-            self.list.selected = None;
+            self.keep_typed_name();
+            // A text left in the middle of an edit is still there to finish.
+            let edited = self.editing_clip.as_ref().map(|(id, _)| *id);
+            self.list.selected = edited;
+            self.edit_focus = edited.is_some();
             self.dirty = true;
             self.item_menu = None;
             self.menu_by_key = false;
