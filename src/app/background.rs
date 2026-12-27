@@ -118,6 +118,10 @@ pub(super) enum Done {
     ExplorerRestarted(Result<(), crate::win_v::RestartRefused>),
     /// Pressing Ctrl+V in the program didn't work; the item is copied.
     PasteFailed,
+    /// Typing keystrokes into the target window finished cleanly.
+    Typed,
+    /// Typing keystrokes into the target window failed or was interrupted.
+    TypeFailed,
     /// A task crashed; the ones after it still run.
     Crashed,
 }

@@ -29,8 +29,13 @@ pub(super) struct Programs {
     known: HashMap<PathBuf, Option<Program>>,
     /// The latest loaded path with an icon for each lower-cased file name
     /// (e.g. `ms-teams.exe`), so older items whose MSIX version folder was
-    /// replaced still show the program's icon.
+    /// replaced still show the program's icon. Generic shared launchers such
+    /// as `update.exe` are excluded so unrelated apps never borrow each other.
     by_file: HashMap<String, PathBuf>,
+    /// Program keys we scanned after every known path finished loading and
+    /// found no icon for, mapped to their proper display name. Cleared whenever
+    /// any new program description arrives from the background thread.
+    iconless_names: HashMap<String, String>,
 }
 
 impl Programs {
@@ -66,23 +71,45 @@ impl Programs {
             answers,
             known: HashMap::new(),
             by_file: HashMap::new(),
+            iconless_names: HashMap::new(),
         }
     }
 
     fn drain(&mut self) {
+        let mut received = false;
         for (path, description) in self.answers.try_iter() {
+            received = true;
             let icon = description.icon.map(|image| {
                 let name = format!("program:{}", path.display());
                 self.ctx.load_texture(name, image, TextureOptions::LINEAR)
             });
             if icon.is_some() {
                 if let Some(file) = path.file_name().and_then(|f| f.to_str()) {
-                    self.by_file.insert(file.to_lowercase(), path.clone());
+                    let lower = file.to_lowercase();
+                    if !is_generic_launcher(&lower) {
+                        self.by_file.insert(lower, path.clone());
+                    }
                 }
             }
             let name = description.name;
             self.known.insert(path, Some(Program { name, icon }));
         }
+        if received {
+            self.iconless_names.clear();
+        }
+    }
+
+    pub(super) fn is_path_pending(&self, path: &Path) -> bool {
+        matches!(self.known.get(path), Some(None))
+    }
+
+    pub(super) fn cached_iconless_name(&mut self, key: &str) -> Option<String> {
+        self.drain();
+        self.iconless_names.get(key).cloned()
+    }
+
+    pub(super) fn mark_iconless(&mut self, key: &str, name: String) {
+        self.iconless_names.insert(key.to_string(), name);
     }
 
     /// The program at `path`, once it has been read. The first time it is
@@ -128,13 +155,24 @@ impl Programs {
             }
         }
         if !self.by_file.is_empty() {
-            let file = app
-                .filter(|a| !a.is_empty())
-                .or_else(|| path.and_then(|p| p.file_name()?.to_str()));
-            if let Some(file) = file {
-                if let Some(fallback) = self.by_file.get(&file.to_lowercase()) {
-                    if let Some(Some(program)) = self.known.get(fallback) {
-                        return Some(program);
+            let allow_fallback = path.is_none()
+                || path.is_some_and(|p| {
+                    p.to_string_lossy()
+                        .to_ascii_lowercase()
+                        .contains("windowsapps")
+                });
+            if allow_fallback {
+                let file = app
+                    .filter(|a| !a.is_empty())
+                    .or_else(|| path.and_then(|p| p.file_name()?.to_str()));
+                if let Some(file) = file {
+                    let lower = file.to_lowercase();
+                    if !is_generic_launcher(&lower) {
+                        if let Some(fallback) = self.by_file.get(&lower) {
+                            if let Some(Some(program)) = self.known.get(fallback) {
+                                return Some(program);
+                            }
+                        }
                     }
                 }
             }
@@ -144,6 +182,15 @@ impl Programs {
         }
         None
     }
+}
+
+/// Shared installer/updater names that many unrelated Windows apps reuse, so
+/// they must never borrow another app's name or icon by file name alone.
+fn is_generic_launcher(lower_file: &str) -> bool {
+    matches!(
+        lower_file,
+        "update.exe" | "setup.exe" | "installer.exe" | "launcher.exe" | "app.exe"
+    )
 }
 
 /// The program's own name from its file description, or its file name; and
@@ -454,6 +501,20 @@ mod name_tests {
             .get_for(Some("MS-TEAMS.EXE"), None)
             .expect("fallback program without path");
         assert!(from_none.icon.is_some());
+    }
+
+    #[test]
+    fn iconless_cache_preserves_proper_name_and_tracks_pending_paths() {
+        let ctx = egui::Context::default();
+        let mut programs = Programs::new(ctx);
+        let pending_path = PathBuf::from(r"C:\Apps\custom.exe");
+        programs.known.insert(pending_path.clone(), None);
+        assert!(programs.is_path_pending(&pending_path));
+        programs.mark_iconless("custom.exe", "Custom Tool".into());
+        assert_eq!(
+            programs.cached_iconless_name("custom.exe").as_deref(),
+            Some("Custom Tool")
+        );
     }
 }
 

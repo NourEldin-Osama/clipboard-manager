@@ -1,16 +1,28 @@
 //! The details pane and the tag editor.
 
+use super::copy_menu::{CopyMenu, MenuState};
 use super::*;
 
 /// Shows a file or folder in the system's file manager.
 pub(crate) fn reveal(p: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
-    let started = if p.is_dir() {
-        std::process::Command::new("explorer").arg(p).spawn()
-    } else {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", p.display()))
-            .spawn()
+    let started = {
+        use std::os::windows::process::CommandExt;
+        let norm = p.display().to_string().replace('/', "\\");
+        let norm_path = std::path::Path::new(&norm);
+        if !norm_path.exists() {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, norm));
+        }
+        let safe = norm.replace('"', "");
+        if norm_path.is_dir() {
+            std::process::Command::new("explorer")
+                .raw_arg(format!("\"{safe}\""))
+                .spawn()
+        } else {
+            std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{safe}\""))
+                .spawn()
+        }
     };
     #[cfg(target_os = "macos")]
     let started = std::process::Command::new("open").arg("-R").arg(p).spawn();
@@ -303,26 +315,44 @@ pub(super) const BUTTON_HEIGHT: f32 = 34.0;
 const LEAST_LABEL: f32 = 60.0;
 
 /// What was picked on the main button or in the menu beside it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug)]
 pub(super) enum PutBack {
     AsItIs(Paste),
-    Shaped(ClipTransform),
+    Action(MenuAction),
+    Combined(Vec<ClipTransform>),
+    SavePreset(String, Vec<ClipTransform>),
+    DeletePreset(usize),
 }
 
 /// The details' main button: the main way to put the item back, with its
-/// key, and an arrow to the other ways and the text's other `shapes` when
-/// there are any. It leaves `reserved` of the row's width to the buttons
-/// after it: a long program name is cut short when the row has no room for
-/// it.
+/// key, and an arrow to the menu with the other ways and the actions that fit
+/// the item (`CopyMenu`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn main_button(
     ui: &mut Ui,
+    item: &Item,
     ways: &[CopyWay],
     shapes: &[TextShape],
+    presets: &[crate::config::CombinePreset],
+    can_append: bool,
+    marks: &crate::markdown::Marks,
     reserved: f32,
 ) -> Option<PutBack> {
     let (main, others) = ways.split_first()?;
     let height = BUTTON_HEIGHT;
     let has_menu = !others.is_empty() || !shapes.is_empty();
+    let arrow_id = egui::Id::unique("details-more-ways");
+    let popup_id = arrow_id.with("menu-popup");
+    let state_id = arrow_id.with("menu-state");
+    // Ctrl+Enter is taken before anything in the menu is drawn: egui treats
+    // Enter as a click on the widget with the keyboard, whatever is held.
+    let kept = ui
+        .ctx()
+        .data(|d| d.get_temp::<MenuState>(state_id))
+        .filter(|kept| has_menu && kept.is_for(item));
+    let is_confirmed = kept.as_ref().is_some_and(MenuState::takes_confirm)
+        && egui::Popup::is_id_open(ui.ctx(), popup_id)
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
     let arrow_w = if has_menu { 30.0 } else { 0.0 };
     let key_color = theme::button_keys();
     let keys = ui.fonts_mut(|f| {
@@ -413,11 +443,7 @@ pub(super) fn main_button(
         .then_some(PutBack::AsItIs(main.paste));
     if has_menu {
         let more = t!("details-more-ways");
-        let arrow = ui.interact(
-            arrow_rect,
-            egui::Id::unique("details-more-ways"),
-            Sense::click(),
-        );
+        let arrow = ui.interact(arrow_rect, arrow_id, Sense::click());
         arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &more));
         lit(&arrow, arrow_round, arrow_rect);
         // A thin line between the two parts.
@@ -441,34 +467,42 @@ pub(super) fn main_button(
             Color32::WHITE,
         );
         let arrow = tip(arrow, &more);
+        let opened = arrow.clicked();
         // Up from the popup's button at its bottom, whatever its height, so
         // it never covers the keys under it.
-        let is_low = rect.center().y > ui.ctx().content_rect().center().y;
-        let side = if is_low {
-            egui::RectAlign::TOP_START
-        } else {
-            egui::RectAlign::BOTTOM_START
+        let opens_up = rect.center().y > ui.ctx().content_rect().center().y;
+        let side = match (opens_up, i18n::rtl()) {
+            (true, false) => egui::RectAlign::TOP_START,
+            (true, true) => egui::RectAlign::TOP_END,
+            (false, false) => egui::RectAlign::BOTTOM_START,
+            (false, true) => egui::RectAlign::BOTTOM_END,
         };
-        egui::Popup::menu(&arrow).align(side).show(|ui| {
-            let ways = others.iter().map(|w| (w.text.as_str(), w.keys.as_str()));
-            let names = shapes.iter().map(|s| (s.name.as_str(), s.preview.as_str()));
-            ui.set_width(menu_width(ui, ways.chain(names)));
-            for way in others {
-                let icon = MenuIcon::Glyph(way.paste.icon());
-                if menu_entry(ui, &way.text, &way.keys, None, Some(icon)).clicked() {
-                    chosen = Some(PutBack::AsItIs(way.paste));
-                }
-            }
-            if !others.is_empty() && !shapes.is_empty() {
-                divider(ui);
-            }
-            for shape in shapes {
-                let icon = MenuIcon::Glyph(shape.transform.icon());
-                if menu_entry(ui, &shape.name, &shape.preview, None, Some(icon)).clicked() {
-                    chosen = Some(PutBack::Shaped(shape.transform));
-                }
-            }
-        });
+        let mut state = kept
+            .filter(|_| !opened)
+            .unwrap_or_else(|| MenuState::new(item.id));
+        let menu = CopyMenu {
+            item,
+            ways: others,
+            shapes,
+            presets,
+            can_append,
+            marks,
+            opened,
+            pastes: main.paste == Paste::Yes,
+            is_confirmed,
+            button: rect,
+            opens_up,
+        };
+        let shown = egui::Popup::menu(&arrow)
+            .id(popup_id)
+            .anchor(rect)
+            .align(side)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| menu.show(ui, &mut state));
+        if let Some(shown) = shown {
+            ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
+            chosen = shown.inner.or(chosen);
+        }
     }
     chosen
 }
@@ -518,11 +552,26 @@ impl App {
         if let (Some(src), Some(dst)) = (
             &it.image,
             rfd::FileDialog::new()
+                .add_filter("PNG", &["png"])
+                .add_filter("JPEG", &["jpg", "jpeg"])
+                .add_filter("WebP", &["webp"])
                 .set_file_name(format!("clip-{}.png", it.id))
                 .save_file(),
         ) {
             let images = &self.library.store().images;
-            if let Err(e) = images.open(it.id, src).and_then(|i| Ok(i.save(&dst)?)) {
+            let res = images.open(it.id, src).and_then(|img| {
+                let is_jpg = dst
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg"));
+                if is_jpg {
+                    crate::app::text_shapes::flatten_rgba_to_rgb(&img).save(&dst)?;
+                } else {
+                    img.save(&dst)?;
+                }
+                Ok(())
+            });
+            if let Err(e) = res {
                 self.set_error(log_error!("error-saving-image", error = e.to_string()));
             }
         }
@@ -544,7 +593,7 @@ impl App {
     }
 
     /// Shows a file or folder in the system's file manager.
-    pub(super) fn show_in_folder(&mut self, place: &std::path::Path) {
+    pub(in crate::app) fn show_in_folder(&mut self, place: &std::path::Path) {
         if let Err(e) = reveal(place) {
             self.set_error(log_error!("error-opening-folder", error = e.to_string()));
         }
@@ -1044,15 +1093,153 @@ impl App {
         }
     }
 
-    /// Inline multiline editor for editing a text or link clip in place.
+    /// Inline multiline editor for editing a text or link clip in place, with
+    /// an integrated collapsible Find & Replace (optional Regex) bar.
     fn inline_clip_editor(&mut self, ui: &mut Ui, id: u64) {
         let mut save = None;
         let mut cancel = false;
         let edit_id = egui::Id::unique(("edit-clip", id));
         let ctrl_enter = ui.memory(|m| m.has_focus(edit_id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+        let ctrl_h = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::H));
+        if ctrl_h {
+            self.edit_find.open = !self.edit_find.open;
+        }
         let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         if let Some((_, buf)) = self.editing_clip.as_mut() {
+            // Compact collapsible Find & Replace toolbar (Ctrl+H).
+            let dark = ui.visuals().dark_mode;
+            row(ui, |ui| {
+                let lbl_text = t!("editor-find-replace");
+                let fg = if self.edit_find.open {
+                    text_shade(accent(), dark)
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                let job = pill_job(&lbl_text, size::SMALL, fg, None);
+                if icons::pill(ui, Icon::Search, job, accent(), self.edit_find.open).clicked() {
+                    self.edit_find.open = !self.edit_find.open;
+                }
+            });
+            if self.edit_find.open {
+                ui.add_space(space::TINY);
+                Frame::new()
+                    .fill(note_fill(dark))
+                    .corner_radius(CornerRadius::same(radius::MEDIUM))
+                    .inner_margin(Margin::same(space::SMALL as i8))
+                    .show(ui, |ui| {
+                        let half = ((ui.available_width() - space::SMALL) / 2.0).max(80.0);
+                        row(ui, |ui| {
+                            let f1 = ui.add(
+                                Field::singleline(&mut self.edit_find.find)
+                                    .id(egui::Id::unique(("edit-find", id)))
+                                    .hint_text(txt(&t!("editor-find-hint"), size::SMALL, None))
+                                    .desired_width(half)
+                                    .font(FontId::proportional(size::SMALL)),
+                            );
+                            set_name(&f1, &t!("editor-find-hint"));
+                            let f2 = ui.add(
+                                Field::singleline(&mut self.edit_find.replace)
+                                    .id(egui::Id::unique(("edit-replace", id)))
+                                    .hint_text(txt(&t!("editor-replace-hint"), size::SMALL, None))
+                                    .desired_width(half)
+                                    .font(FontId::proportional(size::SMALL)),
+                            );
+                            set_name(&f2, &t!("editor-replace-hint"));
+                        });
+                        ui.add_space(space::TINY);
+                        let key = (
+                            self.edit_find.find.clone(),
+                            self.edit_find.use_regex,
+                            buf.len(),
+                            crate::store::fnv1a(buf.as_bytes()),
+                        );
+                        if self.edit_find.cached_key != key {
+                            self.edit_find.cached_key = key;
+                            self.edit_find.error = None;
+                            self.edit_find.cached_regex = None;
+                            self.edit_find.cached_count = if self.edit_find.find.is_empty() {
+                                0
+                            } else if self.edit_find.use_regex {
+                                match regex::Regex::new(&self.edit_find.find) {
+                                    Ok(re) => {
+                                        let n = re.find_iter(buf).count();
+                                        self.edit_find.cached_regex = Some(re);
+                                        n
+                                    }
+                                    Err(e) => {
+                                        self.edit_find.error = Some(e.to_string());
+                                        0
+                                    }
+                                }
+                            } else {
+                                buf.matches(self.edit_find.find.as_str()).count()
+                            };
+                        }
+                        let match_count = self.edit_find.cached_count;
+                        row(ui, |ui| {
+                            let regex_lbl = t!("editor-regex");
+                            let fg = if self.edit_find.use_regex {
+                                text_shade(accent(), dark)
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            let job = pill_job(&regex_lbl, size::SMALL, fg, None);
+                            if icons::pill(ui, Icon::Code, job, accent(), self.edit_find.use_regex)
+                                .clicked()
+                            {
+                                self.edit_find.use_regex = !self.edit_find.use_regex;
+                            }
+                            if let Some(err) = &self.edit_find.error {
+                                cut_line(
+                                    ui,
+                                    err,
+                                    ui.available_width().min(180.0),
+                                    size::SMALL,
+                                    text_shade(RED, dark),
+                                    Sense::hover(),
+                                );
+                            } else if !self.edit_find.find.is_empty() {
+                                lbl(
+                                    ui,
+                                    &t!("item-shape-count", count = match_count),
+                                    size::SMALL,
+                                    ui.visuals().weak_text_color(),
+                                );
+                            }
+                            far(ui, |ui| {
+                                let can_replace = match_count > 0 && self.edit_find.error.is_none();
+                                if ui
+                                    .add_enabled(
+                                        can_replace,
+                                        egui::Button::new(txt(
+                                            &t!("editor-replace-all"),
+                                            size::SMALL,
+                                            Some(Color32::WHITE),
+                                        ))
+                                        .fill(button_fill(accent()))
+                                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                                    )
+                                    .clicked()
+                                {
+                                    if self.edit_find.use_regex {
+                                        if let Some(re) = &self.edit_find.cached_regex {
+                                            *buf = re
+                                                .replace_all(buf, self.edit_find.replace.as_str())
+                                                .into_owned();
+                                        }
+                                    } else {
+                                        *buf = buf.replace(
+                                            self.edit_find.find.as_str(),
+                                            self.edit_find.replace.as_str(),
+                                        );
+                                    }
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(space::TINY);
+            }
             let resp = ui.add(
                 Field::multiline(buf)
                     .id(edit_id)
@@ -1067,7 +1254,11 @@ impl App {
             if ctrl_enter {
                 save = Some(buf.clone());
             } else if esc {
-                cancel = true;
+                if self.edit_find.open {
+                    self.edit_find.open = false;
+                } else {
+                    cancel = true;
+                }
             }
             ui.add_space(space::SMALL);
             row(ui, |ui| {
@@ -1093,117 +1284,262 @@ impl App {
             });
         }
         if let Some(new_text) = save {
+            self.edit_find.open = false;
             self.run(Command::EditText(id, new_text));
             self.focus_search.store(true, Ordering::SeqCst);
         } else if cancel {
+            self.edit_find.open = false;
             self.editing_clip = None;
             self.focus_search.store(true, Ordering::SeqCst);
         }
     }
 
-    pub(super) fn put_back(&mut self, id: u64, picked: PutBack) {
+    pub(super) fn put_back(&mut self, ctx: &egui::Context, it: &Item, picked: PutBack) {
         match picked {
-            PutBack::AsItIs(paste) => self.run(Command::Copy(id, paste)),
-            PutBack::Shaped(transform) => self.put_back_as(id, transform),
+            PutBack::AsItIs(paste) => self.run(Command::Copy(it.id, paste)),
+            PutBack::Action(action) => self.run_menu_action(ctx, it, action),
+            PutBack::Combined(transforms) => {
+                let paste = self.default_paste();
+                self.run(Command::CopyTransformedChain(it.id, paste, transforms));
+            }
+            PutBack::SavePreset(name, transforms) => {
+                self.run(Command::SaveCombinePreset(name, transforms));
+            }
+            PutBack::DeletePreset(idx) => {
+                self.run(Command::DeleteCombinePreset(idx));
+            }
         }
     }
 
-    /// Pastes an item's text in another shape, or copies it when there is no
-    /// program to paste into.
-    pub(super) fn put_back_as(&mut self, id: u64, transform: ClipTransform) {
-        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+    fn default_paste(&self) -> Paste {
+        if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
             Paste::Yes
         } else {
             Paste::No
+        }
+    }
+
+    /// Whether item `it` can be appended to a different newest text/link clip.
+    pub(super) fn can_append_to_newest(&self, it: &Item) -> bool {
+        matches!(it.kind, Kind::Text | Kind::Link)
+            && self
+                .library
+                .items()
+                .iter()
+                .rev()
+                .any(|cand| cand.id != it.id && matches!(cand.kind, Kind::Text | Kind::Link))
+    }
+
+    /// Executes any contextual action from the quick-pill strip or Copy ▾ menu.
+    pub(super) fn run_menu_action(&mut self, ctx: &egui::Context, it: &Item, action: MenuAction) {
+        let paste = self.default_paste();
+        match action {
+            MenuAction::Transform(tr) => self.run(Command::CopyTransformed(it.id, paste, tr)),
+            MenuAction::Image(act) => self.run(Command::ImageAction(it.id, paste, act)),
+            MenuAction::File(act) => self.run(Command::FileAction(it.id, paste, act)),
+            MenuAction::OpenLink => ctx.open_url(egui::OpenUrl::new_tab(it.text.trim())),
+            MenuAction::OpenLinkPrivate => self.open_link_private(&it.text),
+            MenuAction::ShowQrCode => self.run(Command::ShowQrCode(it.text.to_string())),
+            MenuAction::PasteAsKeystrokes => self.run(Command::PasteAsKeystrokes(it.id)),
+            MenuAction::AppendToNewest => self.run(Command::AppendToNewest(it.id)),
+            MenuAction::CopyImageText => {
+                if let Some(text) = image_text(it) {
+                    self.run(Command::CopyText(text.to_string()));
+                }
+            }
+        }
+    }
+
+    /// In-app scannable QR code modal for links and short snippets.
+    pub(super) fn qr_modal_ui(&mut self, ctx: &egui::Context) {
+        let Some(qr) = self.qr_modal.as_ref() else {
+            return;
         };
-        self.run(Command::CopyTransformed(id, paste, transform));
+        let mut close = false;
+        let mut copy_text = None;
+        let modal = egui::Modal::new(egui::Id::unique("qr-modal")).show(ctx, |ui| {
+            ui.set_width(280.0);
+            row(ui, |ui| {
+                title_lbl(
+                    ui,
+                    &t!("qr-modal-title"),
+                    size::LARGE,
+                    ui.visuals().strong_text_color(),
+                );
+                far(ui, |ui| {
+                    if icon_button_ex(
+                        ui,
+                        Icon::Close,
+                        &t!("whats-new-close"),
+                        Vec2::splat(CLOSE_BUTTON),
+                        CLOSE_CROSS,
+                        None,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(space::SMALL);
+            // Crisp black-on-white QR code with 4-module quiet zone so any phone
+            // camera scans it reliably in both Light and Dark themes.
+            let quiet = 4usize;
+            let total_mods = qr.matrix.size + quiet * 2;
+            let canvas_side = 228.0;
+            let cell = (canvas_side / total_mods as f32).floor().max(2.0);
+            let actual_side = cell * total_mods as f32;
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(actual_side), Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(radius::MEDIUM), Color32::WHITE);
+                for r in 0..qr.matrix.size {
+                    for c in 0..qr.matrix.size {
+                        if qr.matrix.get(r, c) {
+                            let min = Pos2::new(
+                                rect.left() + (c + quiet) as f32 * cell,
+                                rect.top() + (r + quiet) as f32 * cell,
+                            );
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(min, Vec2::splat(cell)),
+                                CornerRadius::ZERO,
+                                Color32::BLACK,
+                            );
+                        }
+                    }
+                }
+            });
+            ui.add_space(space::SMALL);
+            cut_line(
+                ui,
+                &qr.text,
+                ui.available_width(),
+                size::SMALL,
+                ui.visuals().weak_text_color(),
+                Sense::hover(),
+            );
+            ui.add_space(space::SMALL);
+            row(ui, |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(txt(
+                            &t!("item-copy"),
+                            size::CONTROL,
+                            Some(Color32::WHITE),
+                        ))
+                        .fill(button_fill(accent()))
+                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                    )
+                    .clicked()
+                {
+                    copy_text = Some(qr.text.clone());
+                }
+                far(ui, |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(txt(&t!("whats-new-close"), size::CONTROL, None))
+                                .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                        )
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if let Some(text) = copy_text {
+            self.run(Command::CopyText(text));
+        }
+        if close {
+            self.qr_modal = None;
+        }
     }
 
-    /// Which quick transform chips apply to `it`: `(strip_markdown, trim_spaces)`.
-    pub(super) fn clip_transforms(&self, it: &Item) -> (bool, bool) {
-        let can_strip_md = it.kind == Kind::Text
-            && crate::markdown::plain(&it.text, &self.cfg.markdown_marks) != *it.text;
-        let can_trim = matches!(it.kind, Kind::Text | Kind::Link) && *it.text.trim() != *it.text;
-        (can_strip_md, can_trim)
-    }
-
-    /// How tall `clip_transform_bar_with` is for `transforms` in a strip
-    /// `width` wide; zero when no transform chip applies.
-    pub(super) fn clip_transform_bar_height(
+    /// How many of `pills` fit on one row when `single_row` is requested (as
+    /// in the narrow 320px quick popup preview).
+    fn visible_quick_pills<'a>(
         &self,
         ui: &Ui,
-        (can_strip_md, can_trim): (bool, bool),
+        pills: &'a [QuickPill],
         width: f32,
+        single_row: bool,
+    ) -> &'a [QuickPill] {
+        if single_row && pills.len() >= 2 {
+            let fg = ui.visuals().text_color();
+            let w0 = icons::pill_width(ui, pill_job(&pills[0].label, size::SMALL, fg, None));
+            let w1 = icons::pill_width(ui, pill_job(&pills[1].label, size::SMALL, fg, None));
+            if w0 + TAG_GAP + w1 > width {
+                return &pills[..1];
+            }
+        }
+        pills
+    }
+
+    /// How tall `quick_pills_bar` is for `pills` in a strip `width` wide;
+    /// zero when no quick pill applies.
+    pub(super) fn quick_pills_height(
+        &self,
+        ui: &Ui,
+        pills: &[QuickPill],
+        width: f32,
+        single_row: bool,
     ) -> f32 {
-        if !can_strip_md && !can_trim {
+        let shown = self.visible_quick_pills(ui, pills, width, single_row);
+        if shown.is_empty() {
             return 0.0;
         }
         let text_h = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size::SMALL)));
         let row_h = icons::pill_height(text_h);
-        if can_strip_md && can_trim {
+        if !single_row && shown.len() >= 2 {
             let fg = ui.visuals().text_color();
-            let md_w = icons::pill_width(
-                ui,
-                pill_job(&t!("details-strip-markdown"), size::SMALL, fg, None),
-            );
-            let trim_w = icons::pill_width(
-                ui,
-                pill_job(&t!("details-trim-whitespace"), size::SMALL, fg, None),
-            );
-            if md_w + TAG_GAP + trim_w > width {
+            let w0 = icons::pill_width(ui, pill_job(&shown[0].label, size::SMALL, fg, None));
+            let w1 = icons::pill_width(ui, pill_job(&shown[1].label, size::SMALL, fg, None));
+            if w0 + TAG_GAP + w1 > width {
                 return 2.0 * row_h + TAG_GAP;
             }
         }
         row_h
     }
 
-    /// Quick one-click transform chips (`Strip Markdown`, `Trim spaces`)
-    /// when applicable to `it`. Color conversion lives beside the swatch in
-    /// `details_content`.
-    pub(super) fn clip_transform_bar(&mut self, ui: &mut Ui, it: &Item) {
-        let transforms = self.clip_transforms(it);
-        self.clip_transform_bar_with(ui, it, transforms);
-    }
-
-    /// Draws `clip_transform_bar` using precomputed `transforms` so callers
-    /// that measure its height first don't scan `it.text` twice.
-    pub(super) fn clip_transform_bar_with(
+    /// The one or two actions `it` most likely needs, one click away. They
+    /// look alike, and only the symbol is in the action's colour.
+    pub(super) fn quick_pills_bar(
         &mut self,
         ui: &mut Ui,
         it: &Item,
-        (can_strip_md, can_trim): (bool, bool),
+        pills: &[QuickPill],
+        single_row: bool,
     ) {
-        if !can_strip_md && !can_trim {
+        let shown = self.visible_quick_pills(ui, pills, ui.available_width(), single_row);
+        if shown.is_empty() {
             return;
         }
-        let mut transform = None;
+        let dark = ui.visuals().dark_mode;
+        let mut clicked = None;
         row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
-            if can_strip_md {
-                let job = pill_job(
-                    &t!("details-strip-markdown"),
-                    size::SMALL,
-                    ui.visuals().text_color(),
-                    None,
+            for pill in shown {
+                let shade = theme::symbol_shade(theme::action_color(pill.action), dark);
+                let text = ui.visuals().text_color();
+                let job = pill_job(&pill.label, size::SMALL, text, None);
+                let resp = icons::state_pill(ui, pill.action.icon(), job, shade);
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    CornerRadius::same(radius::ROUND),
+                    Stroke::new(1.0, line_color(dark)),
+                    egui::StrokeKind::Inside,
                 );
-                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
-                    transform = Some(ClipTransform::StripMarkdown);
-                }
-            }
-            if can_trim {
-                let job = pill_job(
-                    &t!("details-trim-whitespace"),
-                    size::SMALL,
-                    ui.visuals().text_color(),
-                    None,
-                );
-                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
-                    transform = Some(ClipTransform::Trim);
+                if resp.clicked() {
+                    clicked = Some(pill.action);
                 }
             }
         });
-        if let Some(tr) = transform {
-            self.put_back_as(it.id, tr);
+        if let Some(action) = clicked {
+            self.run_menu_action(ui.ctx(), it, action);
         }
     }
 
@@ -1220,9 +1556,21 @@ impl App {
                 .ctx()
                 .data(|d| d.get_temp::<f32>(rest_id))
                 .unwrap_or_default();
-            let shapes = self.text_shapes(it);
-            if let Some(picked) = main_button(ui, &ways, &shapes, reserved) {
-                self.put_back(it.id, picked);
+            let actions = self.item_actions(it);
+            let marks = self.cfg.markdown_marks;
+            let presets = self.cfg.combine_presets.clone();
+            let can_append = self.can_append_to_newest(it);
+            if let Some(picked) = main_button(
+                ui,
+                it,
+                &ways,
+                &actions.shapes,
+                &presets,
+                can_append,
+                &marks,
+                reserved,
+            ) {
+                self.put_back(ui.ctx(), it, picked);
             }
             let rest = ui.scope(|ui| {
                 // A pinned item's pin button says what a click does, with
@@ -1315,7 +1663,8 @@ impl App {
         if read_again {
             self.run(Command::ReadAgain(it.id));
         }
-        self.clip_transform_bar(ui, it);
+        let actions = self.item_actions(it);
+        self.quick_pills_bar(ui, it, &actions.quick_pills, false);
         ui.add_space(space::SMALL);
         self.tag_editor(ui, it);
     }

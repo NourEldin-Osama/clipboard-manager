@@ -609,6 +609,135 @@ pub(crate) fn kind_color(k: Kind) -> Color32 {
     }
 }
 
+/// The colours of the symbols in the menu beside Copy.
+mod symbols {
+    use eframe::egui::Color32;
+    pub(super) const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
+    pub(super) const TEAL: Color32 = Color32::from_rgb(13, 148, 136);
+    pub(super) const GREEN: Color32 = Color32::from_rgb(22, 150, 70);
+    pub(super) const AMBER: Color32 = Color32::from_rgb(214, 125, 0);
+    pub(super) const ORANGE: Color32 = Color32::from_rgb(234, 88, 12);
+    pub(super) const ROSE: Color32 = Color32::from_rgb(225, 29, 90);
+    pub(super) const VIOLET: Color32 = Color32::from_rgb(130, 70, 235);
+}
+
+/// The colour of an action's symbol, by what the action does.
+pub(crate) fn action_color(action: super::MenuAction) -> Color32 {
+    use super::{ClipTransform as T, FileAction as F, ImageAction as I, MenuAction as M};
+    use symbols::*;
+    match action {
+        M::OpenLink => BLUE,
+        M::OpenLinkPrivate => VIOLET,
+        M::ShowQrCode => TEAL,
+        M::PasteAsKeystrokes => GREEN,
+        M::AppendToNewest => GREEN,
+        M::CopyImageText => BLUE,
+        M::Image(action) => match action {
+            I::CopyAsFile => AMBER,
+            I::CopyBase64DataUrl => BLUE,
+            I::CopyMarkdownDataUrl => VIOLET,
+            I::CopyCompressedJpeg => ORANGE,
+            I::CopyCompressedWebp => GREEN,
+            I::CopyResized => BLUE,
+            I::CopyRotated90 => TEAL,
+            I::CopyTrimmedBorders => AMBER,
+            I::CopyStrippedPng => ROSE,
+            I::ReadTextAgain => VIOLET,
+        },
+        M::File(action) => match action {
+            F::RevealInExplorer => AMBER,
+            F::OpenFile => BLUE,
+            F::OpenInEditor => BLUE,
+            F::OpenInTerminal => GREEN,
+            F::CopyContents => VIOLET,
+            F::CopyFileHash => TEAL,
+            F::CopyFileMeta => ORANGE,
+        },
+        M::Transform(transform) => match transform {
+            T::Trim => TEAL,
+            T::CollapseSpaces => BLUE,
+            T::RemoveEmptyLines => AMBER,
+            T::StripMarkdown => VIOLET,
+            T::StripHtml => ORANGE,
+            T::MaskSecrets => ROSE,
+            T::NormalizeArabic => GREEN,
+            T::RemoveTashkeel => ROSE,
+            T::ArabicToLatinDigits => BLUE,
+            T::LatinToArabicDigits => BLUE,
+            T::OneLine => TEAL,
+            T::DeduplicateLines => ROSE,
+            T::CountDuplicates => VIOLET,
+            T::SortLines => AMBER,
+            T::ReverseLines => ORANGE,
+            T::BulletList => BLUE,
+            T::NumberedList => BLUE,
+            T::JoinComma => GREEN,
+            T::QuoteLines => GREEN,
+            T::TitleCase => VIOLET,
+            T::UpperCase => VIOLET,
+            T::LowerCase => VIOLET,
+            T::CamelCase => TEAL,
+            T::SnakeCase => TEAL,
+            T::KebabCase => TEAL,
+            T::TidyJson => GREEN,
+            T::MinifyJson => AMBER,
+            T::JsonToYaml => ROSE,
+            T::MarkdownCodeBlock => VIOLET,
+            T::TableToMarkdown => BLUE,
+            T::TableToJson => GREEN,
+            T::CurlToJson => ORANGE,
+            T::EscapeJsonString => ORANGE,
+            T::UnescapeJsonString => ORANGE,
+            T::DecodeJwt => AMBER,
+            T::DecodeBase64 => VIOLET,
+            T::EncodeBase64 => BLUE,
+            T::HashSha256 => TEAL,
+            T::InspectUuid => TEAL,
+            T::UnixTimestampToDate => AMBER,
+            T::ExplainCron => AMBER,
+            T::ColorToHsl => ROSE,
+            T::ExtractUrls => BLUE,
+            T::ExtractEmails => ROSE,
+            T::CleanUrl => TEAL,
+            T::UrlWithoutQuery => ROSE,
+            T::UrlDecode => VIOLET,
+            T::UrlDomain => BLUE,
+            T::UrlPath => AMBER,
+            T::UrlToMarkdown => VIOLET,
+            T::UrlToHtml => ORANGE,
+            T::UrlToCurl => GREEN,
+            T::UrlDefang => ROSE,
+            T::UrlRefang => BLUE,
+            T::UrlQueryToJson => GREEN,
+            T::FileFullPaths => BLUE,
+            T::FileQuotedPaths => VIOLET,
+            T::FileForwardSlashes => ORANGE,
+            T::FileWslPath => GREEN,
+            T::FileNamesOnly => AMBER,
+        },
+    }
+}
+
+/// `color` for a symbol on its own: 3 to 1 on the menu and on a lit row,
+/// the WCAG minimum for graphics, so it stays livelier than text.
+pub(crate) fn symbol_shade(color: Color32, dark: bool) -> Color32 {
+    let background = Color32::from_gray(if dark { 62 } else { 228 });
+    let toward = if dark { Color32::WHITE } else { Color32::BLACK };
+    (0..=50)
+        .map(|step| color.lerp_to_gamma(toward, step as f32 / 50.0))
+        .find(|c| contrast(*c, background) >= 3.0)
+        .unwrap_or(toward)
+}
+
+/// Expressive icon color for the main copy/paste modes in the `Copy ▾` menu.
+pub(crate) fn paste_way_color(paste: super::Paste) -> Color32 {
+    match paste {
+        super::Paste::Yes => accent(),
+        super::Paste::Plain => Color32::from_rgb(20, 150, 170),
+        super::Paste::No => Color32::from_rgb(14, 140, 214),
+    }
+}
+
 /// The tag colours; `tag_color` picks one for each tag.
 const TAG_COLORS: [Color32; 8] = [
     Color32::from_rgb(88, 101, 242),
@@ -1518,6 +1647,38 @@ mod tests {
                 }
             }
             assert_eq!(code_color(Role::Text, dark), None);
+        }
+    }
+
+    /// The symbols in the menu beside Copy and on the quick buttons: 3 to 1,
+    /// the WCAG minimum for graphics, wherever they are drawn.
+    #[test]
+    fn an_actions_symbol_stands_out_wherever_it_is() {
+        use symbols::*;
+        for (ctx, theme) in styled() {
+            let v = ctx.style_of(theme).visuals.clone();
+            let dark = v.dark_mode;
+            let colors = [BLUE, TEAL, GREEN, AMBER, ORANGE, ROSE, VIOLET];
+            for color in colors.into_iter().chain(ACCENTS) {
+                let shade = symbol_shade(color, dark);
+                for lit_with in ACCENTS {
+                    for (place, under) in [
+                        ("the menu", v.window_fill),
+                        (
+                            "the lit row",
+                            over(selected_row(lit_with, dark), v.window_fill),
+                        ),
+                        ("the details", v.extreme_bg_color),
+                        ("the popup", v.panel_fill),
+                    ] {
+                        let ratio = contrast(shade, under);
+                        assert!(
+                            ratio >= 3.0,
+                            "{theme:?}: {color:?} on {place}, {ratio:.2} to 1"
+                        );
+                    }
+                }
+            }
         }
     }
 

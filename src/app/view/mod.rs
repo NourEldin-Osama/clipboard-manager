@@ -18,6 +18,7 @@ use crate::config::{CardHeight, Density};
 mod checklist;
 mod chrome;
 mod code;
+mod copy_menu;
 mod details;
 mod field;
 mod grid;
@@ -46,6 +47,7 @@ mod widgets;
 // The helpers of every part, for this file and its parts.
 use code::*;
 use items::*;
+pub(in crate::app) use items::{color_in, domain, is_code, path_in};
 use key_hints::*;
 use keyboard::*;
 use list::*;
@@ -380,6 +382,7 @@ impl eframe::App for App {
         self.toasts(&ctx, false);
         self.keys_sheet(&ctx, false);
         self.whats_new(&ctx);
+        self.qr_modal_ui(&ctx);
         self.licenses(&ctx);
         self.backup_dialog(&ctx);
         self.new_text_window(&ctx);

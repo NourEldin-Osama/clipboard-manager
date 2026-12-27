@@ -36,6 +36,26 @@ use crate::worker::{Event, Job, Worker};
 const MAX_THUMBS: usize = 300;
 const THUMBS_KEPT: usize = 240;
 
+/// Cached QR code modal state (scannable in-app QR code for links/snippets).
+pub(super) struct QrModal {
+    pub(super) text: String,
+    pub(super) matrix: crate::qr::QrMatrix,
+}
+
+/// Inline clip editor's collapsible Find & Replace bar state (with cached
+/// regex & match count so 60 fps rendering never recompiles or rescans text).
+#[derive(Default)]
+pub(super) struct EditFindState {
+    pub(super) open: bool,
+    pub(super) find: String,
+    pub(super) replace: String,
+    pub(super) use_regex: bool,
+    pub(super) error: Option<String>,
+    pub(super) cached_key: (String, bool, usize, u64),
+    pub(super) cached_count: usize,
+    pub(super) cached_regex: Option<regex::Regex>,
+}
+
 /// Derived from the selected item once, not every frame.
 struct DetailText {
     id: u64,
@@ -163,6 +183,24 @@ pub(super) enum Command {
     RestartExplorer,
     /// Puts a transformed version of a text item on the clipboard, and maybe pastes it.
     CopyTransformed(u64, Paste, ClipTransform),
+    /// Puts a multi-transformed version of a text item on the clipboard (Combine mode).
+    CopyTransformedChain(u64, Paste, Vec<ClipTransform>),
+    /// Runs an image export / transform action on an image item.
+    ImageAction(u64, Paste, ImageAction),
+    /// Runs an OS or text-content action on a file item.
+    FileAction(u64, Paste, FileAction),
+    /// Types the item's text directly as Unicode keystrokes into the target window.
+    PasteAsKeystrokes(u64),
+    /// Appends this item's text to the newest text item in history and copies/pastes.
+    AppendToNewest(u64),
+    /// Re-applies the last used transform / Combine chain (`Ctrl+Shift+R`).
+    RepeatLastTransform(u64),
+    /// Opens the in-app scannable QR code modal for `text`.
+    ShowQrCode(String),
+    /// Saves a named Combine transform recipe in settings.
+    SaveCombinePreset(String, Vec<ClipTransform>),
+    /// Deletes a saved Combine transform recipe by index.
+    DeleteCombinePreset(usize),
     /// Saves inline edits to a text or link item.
     EditText(u64, String),
     /// Names an item; an empty name takes its name off.
@@ -171,7 +209,7 @@ pub(super) enum Command {
 
 /// Whether putting an item back on the clipboard also pastes it into the
 /// program the window opened over. Without such a program it only copies.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Paste {
     No,
     Yes,
@@ -496,8 +534,14 @@ pub struct App {
     /// The window's size at start was looked at.
     start_size_checked: bool,
     detail: Option<DetailText>,
-    /// The other shapes of the text the details show, and that text.
-    shapes: Option<(Arc<str>, Vec<TextShape>)>,
+    /// Cached contextual menu actions and quick pills for the selected item.
+    shapes: Option<Arc<ItemActions>>,
+    /// Last applied transform or Combine pipeline for `Ctrl+Shift+R` repeat.
+    last_transform: Option<Vec<ClipTransform>>,
+    /// In-app QR code modal while open.
+    qr_modal: Option<QrModal>,
+    /// Inline editor Find & Replace bar state.
+    edit_find: EditFindState,
     research_pending: bool,
     last_search: Instant,
     hotkey: HotkeyState,
@@ -744,6 +788,9 @@ impl App {
             start_size_checked: false,
             detail: None,
             shapes: None,
+            last_transform: None,
+            qr_modal: None,
+            edit_find: EditFindState::default(),
             research_pending: false,
             last_search: Instant::now(),
             hotkey: HotkeyState {
@@ -1147,6 +1194,63 @@ impl App {
             }
             Command::CopyTransformed(id, paste, transform) => {
                 self.copy_transformed(id, paste, transform);
+            }
+            Command::CopyTransformedChain(id, paste, transforms) => {
+                self.copy_transformed_chain(id, paste, &transforms);
+            }
+            Command::ImageAction(id, paste, action) => {
+                self.run_image_action(id, paste, action);
+            }
+            Command::FileAction(id, paste, action) => {
+                self.run_file_action(id, paste, action);
+            }
+            Command::PasteAsKeystrokes(id) => {
+                self.paste_as_keystrokes(id);
+            }
+            Command::AppendToNewest(id) => {
+                self.append_to_newest(id);
+            }
+            Command::RepeatLastTransform(id) => {
+                self.repeat_last_transform(id);
+            }
+            Command::ShowQrCode(text) => {
+                let trimmed = text.trim().to_string();
+                if let Some(matrix) = crate::qr::encode(&trimmed) {
+                    self.qr_modal = Some(QrModal {
+                        text: trimmed,
+                        matrix,
+                    });
+                }
+            }
+            Command::SaveCombinePreset(name, transforms) => {
+                let clean = name.trim().to_string();
+                if !clean.is_empty() && !transforms.is_empty() {
+                    let ids: Vec<String> = transforms
+                        .iter()
+                        .map(|t| t.stable_id().to_string())
+                        .collect();
+                    if let Some(existing) = self
+                        .cfg
+                        .combine_presets
+                        .iter_mut()
+                        .find(|p| p.name.eq_ignore_ascii_case(&clean))
+                    {
+                        existing.transforms = ids;
+                    } else {
+                        self.cfg.combine_presets.push(crate::config::CombinePreset {
+                            name: clean,
+                            transforms: ids,
+                        });
+                    }
+                    self.save_config();
+                    self.toast(t!("toast-preset-saved"));
+                }
+            }
+            Command::DeleteCombinePreset(idx) => {
+                if idx < self.cfg.combine_presets.len() {
+                    self.cfg.combine_presets.remove(idx);
+                    self.save_config();
+                }
             }
             Command::Rename(id, name) => self.rename(id, &name),
             Command::EditText(id, text) => {
@@ -1586,6 +1690,14 @@ impl App {
                 // when it next shows (D56).
                 let on_screen = self.note_wanted();
                 let toast = self.toast_with(t!("toast-paste-failed"), Duration::from_secs(8));
+                toast.on_screen = on_screen;
+            }
+            Done::Typed => {
+                self.tick_pasted();
+            }
+            Done::TypeFailed => {
+                let on_screen = self.note_wanted();
+                let toast = self.toast_with(t!("toast-type-failed"), Duration::from_secs(8));
                 toast.on_screen = on_screen;
             }
             Done::Copied { result: Err(e), .. } => self.copy_failed(e),
@@ -2271,7 +2383,10 @@ pub(crate) fn test_register_icons(ctx: &egui::Context) {
 use results::*;
 use server_lists::*;
 use settings::{PendingSend, ServerEditor, SettingsPage};
-use text_shapes::{ClipTransform, TextShape};
+use text_shapes::{
+    apply_chain, ClipTransform, FileAction, ImageAction, ItemActions, MenuAction, QuickPill,
+    TextShape,
+};
 use toasts::*;
 use undo::UndoHistory;
 use updating::*;

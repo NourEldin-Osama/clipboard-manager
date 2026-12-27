@@ -374,6 +374,132 @@ item-shape-lines =
         [one] 1 line
        *[other] { $count } lines
     }
+item-shape-count =
+    { $count ->
+        [one] 1 match
+       *[other] { $count } matches
+    }
+group-format-convert = Format & Convert
+group-cleanup = Cleanup
+group-arabic = Arabic
+group-lines-case = Lines & Case
+group-smart = Smart Detected
+group-developer = Developer
+group-link-clean = Clean & Open
+group-link-copy-as = Copy As
+group-image-copy = Copy & Export
+group-image-export = Optimize & Read
+group-file-paths = Copy Paths
+group-file-actions = Open & Read
+combine-toggle = Combine
+combine-toggle-hint = Tick several actions and get one result. Shift+click on an action does the same.
+combine-copy-result = Copy result ({ $count })
+combine-paste-result = Paste result ({ $count })
+combine-empty-result = These transforms leave nothing to copy
+combine-save-preset = Save preset
+combine-reset = Reset
+menu-filter-hint = Filter actions…
+menu-filter-empty = No matching actions
+menu-no-result = This one runs right away and has no preview.
+group-presets = Saved Presets
+preset-steps =
+    { $count ->
+        [one] 1 step
+       *[other] { $count } steps
+    }
+preset-delete = Delete preset
+preset-name-hint = Preset name…
+item-append-newest = Append to newest clip
+item-paste-keystrokes = Type as keystrokes
+item-show-qr = Show QR code
+qr-modal-title = Scan QR code
+editor-find-replace = Find & replace
+editor-find-hint = Find…
+editor-replace-hint = Replace with…
+editor-regex = Regex
+editor-replace-all = Replace all
+item-shape-numbered-list = Numbered list (1. 2. 3.)
+item-shape-join-comma = Join with comma
+item-shape-quote-lines = Quote each line
+item-shape-reverse-lines = Reverse lines
+item-shape-count-dupes = Count duplicates
+item-shape-sha256 = Copy SHA-256 hash
+item-shape-inspect-uuid = Inspect UUID / ULID
+item-shape-explain-cron = Explain Cron schedule
+item-shape-curl-json = Convert cURL to JSON
+item-shape-table-md = Convert to Markdown table
+item-shape-table-json = Convert table to JSON
+item-shape-mask-secrets = Mask secrets & emails
+item-shape-url-path = Copy path only
+item-shape-url-curl = Copy as cURL
+item-shape-url-defang = Defang URL (safe share)
+item-shape-url-refang = Restore defanged URL
+item-image-copy-markdown = Copy as Markdown image
+item-image-copy-webp = Copy as WebP
+item-image-trim-borders = Trim outer borders
+item-image-strip-exif = Strip EXIF & metadata
+item-file-copy-wsl = Copy WSL path
+item-file-open-editor = Open in { $editor }
+item-file-copy-hash = Copy SHA-256 hash
+item-file-copy-meta = Copy file info
+item-meta-folder = Folder
+item-shape-minify-json = Minify JSON
+item-shape-json-yaml = Copy as YAML
+item-shape-code-block = Copy as Markdown code block
+item-shape-code-block-short = Copy as ```{ $lang }
+item-shape-escape-json = Escape JSON string
+item-shape-unescape-json = Unescape string
+item-shape-encode-base64 = Encode Base64
+item-shape-decode-base64 = Decode Base64
+item-shape-decode-jwt = Decode JWT payload
+item-shape-unix-date = Convert Unix timestamp
+item-shape-color-hsl = Copy as HSL
+item-shape-extract-urls = Extract links
+item-shape-extract-emails = Extract emails
+item-shape-collapse-spaces = Collapse spaces
+item-shape-remove-empty = Remove empty lines
+item-shape-strip-html = Strip HTML tags
+item-shape-normalize-arabic = Normalize Arabic
+item-shape-remove-tashkeel = Remove tashkeel
+item-shape-digits-latin = Digits ١٢٣ → 123
+item-shape-digits-arabic = Digits 123 → ١٢٣
+item-shape-dedupe-lines = Remove duplicate lines
+item-shape-sort-lines = Sort lines A→Z
+item-shape-bullet-list = Bullet list (- )
+item-shape-title = Title Case
+item-shape-camel = camelCase
+item-shape-snake = snake_case
+item-shape-kebab = kebab-case
+item-shape-clean-url = Clean tracking params
+item-shape-clean-url-short = Clean URL
+item-shape-url-no-query = Copy without query
+item-shape-url-decode = Decode URL
+item-open-link-private = Open in private window
+item-shape-url-domain = Copy domain only
+item-shape-url-markdown = Copy as Markdown link
+item-shape-url-html = Copy as HTML link
+item-shape-url-query-json = Query params as JSON
+item-image-copy-file = Copy as file
+item-image-copy-base64 = Copy as Base64 Data URL
+item-image-copy-base64-short = Copy Base64
+item-image-copy-jpeg = Copy compressed JPEG
+item-image-copy-resized = Copy half size (≤1280px)
+item-image-rotate-90 = Copy rotated 90°
+item-image-read-again = Read text again
+item-file-copy-path = Copy path
+item-file-copy-paths = Copy paths
+item-file-copy-quoted = Copy quoted path
+item-file-copy-slashes = Copy with forward slashes
+item-file-copy-names =
+    { $count ->
+        [one] Copy file name
+       *[other] Copy file names
+    }
+item-file-open = Open file
+item-file-open-terminal = Open in Terminal
+item-file-copy-contents = Copy file contents
+item-path-open-explorer = Open in Explorer
+item-path-reveal-explorer = Reveal in Explorer
 details-code-lines =
     { $count ->
         [one] 1 line of code
@@ -916,6 +1042,12 @@ error-copying = Could not copy: { $error }
 error-clipboard-busy = Could not copy: another program is holding the clipboard open. Try again.
 error-opening-folder = Could not open the folder: { $error }
 error-opening-in-photos = Could not open the image in Photos: { $error }
+error-private-browser = Couldn't open a private window in your browser.
+error-not-a-file = That path is not a regular file.
+error-file-too-large = The file is larger than 256 KB.
+error-file-too-large-hash = The file is larger than 64 MB.
+error-no-editor = No supported code editor (VS Code or Cursor) was found.
+error-no-target-window = Open another program first to type into it.
 error-background-crash = A background task stopped because of an error. The log file has the details.
 error-tray-unavailable = The system tray icon is not available: { $error }
 error-start-at-sign-in = Could not change “Start when you sign in”: { $error }
@@ -1113,3 +1245,7 @@ item-trim-whitespace = Trim whitespace
 card-code = Code
 filter-inline-remove = Remove filter
 toast-clip-saved = Clip updated
+toast-preset-saved = Preset saved
+toast-transform-empty = That transform didn't apply to this item
+toast-type-failed = Couldn't type the text into that window.
+toast-type-admin = That program runs as administrator, so this app can't type into it.

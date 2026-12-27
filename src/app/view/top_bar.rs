@@ -619,8 +619,15 @@ impl App {
         if let Some(program) = self.programs.get_by_file(key) {
             return (program.name.clone(), program.icon.clone());
         }
+        // Also avoid rescanning the entire history every frame once we have
+        // confirmed all paths for this program finished loading without an icon,
+        // while keeping the proper display name.
+        if let Some(name) = self.programs.cached_iconless_name(key) {
+            return (name, None);
+        }
         let mut fallback_app: Option<String> = None;
         let mut fallback_name: Option<String> = None;
+        let mut any_pending = false;
         let mut tried_paths: std::collections::HashSet<&std::path::Path> = Default::default();
         for it in self.library.items().iter().rev() {
             let Some(app) = it.app.as_deref() else {
@@ -650,12 +657,17 @@ impl App {
                 if fallback_name.is_none() {
                     fallback_name = Some(program.name.clone());
                 }
+            } else if self.programs.is_path_pending(path) {
+                any_pending = true;
             }
         }
         let name = fallback_name.unwrap_or_else(|| match fallback_app.as_deref() {
             Some(app) => crate::app::programs::tidy(app),
             None => t!("filter-program-none"),
         });
+        if !any_pending {
+            self.programs.mark_iconless(key, name.clone());
+        }
         (name, None)
     }
 

@@ -123,9 +123,10 @@ const KEYS_UP_WITHIN: std::time::Duration = std::time::Duration::from_millis(150
 #[cfg(windows)]
 const FRONT_WITHIN: std::time::Duration = std::time::Duration::from_millis(1000);
 
-/// Brings the window to the front and presses Ctrl+V in it.
+/// Brings `window` to the front and waits until modifier keys are released and
+/// the window is foregrounded.
 #[cfg(windows)]
-pub fn paste_into(window: Window) -> anyhow::Result<()> {
+fn focus_window(window: Window) -> anyhow::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
@@ -148,7 +149,108 @@ pub fn paste_into(window: Window) -> anyhow::Result<()> {
     );
     // A moment for the program to give its text field the focus back.
     std::thread::sleep(std::time::Duration::from_millis(50));
+    Ok(())
+}
+
+/// Brings the window to the front and presses Ctrl+V in it.
+#[cfg(windows)]
+pub fn paste_into(window: Window) -> anyhow::Result<()> {
+    focus_window(window)?;
     press_ctrl_v()
+}
+
+/// Maximum number of characters typed by `type_into` so accidentally typing a
+/// huge file never hijacks the keyboard for minutes.
+pub const MAX_KEYSTROKE_CHARS: usize = 2000;
+
+/// Brings `window` to the front and types `text` as Unicode keystrokes (for
+/// forms, banking pages or remote desktops that block Ctrl+V).
+#[cfg(windows)]
+pub fn type_into(window: Window, text: &str) -> anyhow::Result<()> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        VK_RETURN, VK_TAB,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    focus_window(window)?;
+    let still_front = || {
+        // SAFETY: GetForegroundWindow takes no arguments.
+        unsafe { GetForegroundWindow() as Window == window }
+    };
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut batch: Vec<INPUT> = Vec::with_capacity(64);
+    let flush = |batch: &mut Vec<INPUT>| -> anyhow::Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        anyhow::ensure!(still_front(), "target window lost focus while typing");
+        // SAFETY: `batch` holds `batch.len()` valid INPUT records.
+        let sent = unsafe {
+            SendInput(
+                batch.len() as u32,
+                batch.as_ptr(),
+                size_of::<INPUT>() as i32,
+            )
+        };
+        anyhow::ensure!(
+            sent == batch.len() as u32,
+            "Windows took {sent} of the {} keystrokes",
+            batch.len()
+        );
+        batch.clear();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        Ok(())
+    };
+    for ch in normalized.chars().take(MAX_KEYSTROKE_CHARS) {
+        match ch {
+            '\n' => {
+                flush(&mut batch)?;
+                anyhow::ensure!(still_front(), "target window lost focus while typing");
+                press(&[(VK_RETURN, false), (VK_RETURN, true)])?;
+            }
+            '\t' => {
+                flush(&mut batch)?;
+                anyhow::ensure!(still_front(), "target window lost focus while typing");
+                press(&[(VK_TAB, false), (VK_TAB, true)])?;
+            }
+            other => {
+                let mut units = [0u16; 2];
+                for &mut code in other.encode_utf16(&mut units) {
+                    batch.push(INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: 0,
+                                wScan: code,
+                                dwFlags: KEYEVENTF_UNICODE,
+                                ..Default::default()
+                            },
+                        },
+                    });
+                    batch.push(INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: 0,
+                                wScan: code,
+                                dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                                ..Default::default()
+                            },
+                        },
+                    });
+                }
+                if batch.len() >= 64 {
+                    flush(&mut batch)?;
+                }
+            }
+        }
+    }
+    flush(&mut batch)
+}
+
+#[cfg(not(windows))]
+pub fn type_into(_window: Window, _text: &str) -> anyhow::Result<()> {
+    anyhow::bail!("typing into another program works only on Windows")
 }
 
 #[cfg(not(windows))]

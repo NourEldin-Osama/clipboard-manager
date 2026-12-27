@@ -25,6 +25,7 @@ mod net;
 mod ocr;
 mod paste;
 mod privacy;
+mod qr;
 mod rules;
 mod screen;
 mod search;

@@ -574,7 +574,7 @@ pub(crate) fn chip(ui: &mut Ui, text: impl Into<String>, color: Color32) -> egui
         .response
 }
 
-/// How tall the search field at the top of a menu is.
+/// How tall a field in a menu is.
 const MENU_SEARCH_HEIGHT: f32 = 32.0;
 
 /// The search field at the top of a menu, `width` wide, the search icon at
@@ -582,6 +582,18 @@ const MENU_SEARCH_HEIGHT: f32 = 32.0;
 /// while it has the keyboard.
 pub(crate) fn menu_search(
     ui: &mut Ui,
+    text: &mut String,
+    id: egui::Id,
+    hint: &str,
+    width: f32,
+) -> egui::Response {
+    menu_field(ui, Icon::Search, text, id, hint, width)
+}
+
+/// A field in a menu, `width` wide, with `icon` at its start.
+pub(crate) fn menu_field(
+    ui: &mut Ui,
+    icon: Icon,
     text: &mut String,
     id: egui::Id,
     hint: &str,
@@ -606,7 +618,7 @@ pub(crate) fn menu_search(
             ui.set_height(MENU_SEARCH_HEIGHT);
             ui.with_layout(row_layout(), |ui| {
                 let weak = ui.visuals().weak_text_color();
-                icons::glyph(ui, Icon::Search, 14.0, weak);
+                icons::glyph(ui, icon, 14.0, weak);
                 let field = Field::singleline(text)
                     .id(id)
                     .frame(Frame::NONE)
