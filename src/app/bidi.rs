@@ -305,10 +305,15 @@ struct LinesCacheKey {
     ppp_q: u32,
 }
 
+/// The lines of a text as egui lays them out. The laid out lines themselves
+/// (`Galley`) are never kept from one frame to the next: they say where each
+/// letter is in the font texture, and egui draws that texture again when the
+/// theme changes or the texture is nearly full. egui keeps its own copy of
+/// them, which it drops then.
 struct LinesCacheEntry {
     text: String,
     terms: Vec<String>,
-    galleys: Vec<(Arc<Galley>, bool)>,
+    jobs: Vec<(LayoutJob, bool)>,
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -382,10 +387,10 @@ pub(super) fn lines(
             cache
                 .get(k)
                 .filter(|e| e.text == text && e.terms.as_slice() == terms)
-                .map(|e| e.galleys.clone())
+                .map(|e| e.jobs.clone())
         });
-        if let Some(galleys) = hit {
-            return galleys;
+        if let Some(jobs) = hit {
+            return lay_out(ui, jobs);
         }
     }
     let plain = TextFormat {
@@ -440,7 +445,7 @@ pub(super) fn lines(
             last.push('…');
         }
     }
-    let result: Vec<(Arc<Galley>, bool)> = out
+    let jobs: Vec<(LayoutJob, bool)> = out
         .into_iter()
         .map(|(l, rtl)| {
             let marks = crate::search::find_words(&l, terms);
@@ -450,7 +455,7 @@ pub(super) fn lines(
                 max_width: f32::INFINITY,
                 ..Default::default()
             };
-            (ui.fonts_mut(|f| f.layout_job(job)), rtl)
+            (job, rtl)
         })
         .collect();
     if let Some(k) = key {
@@ -464,12 +469,21 @@ pub(super) fn lines(
                 LinesCacheEntry {
                     text: text.to_string(),
                     terms: terms.to_vec(),
-                    galleys: result.clone(),
+                    jobs: jobs.clone(),
                 },
             );
         });
     }
-    result
+    lay_out(ui, jobs)
+}
+
+/// Each of `jobs` laid out, with its direction.
+fn lay_out(ui: &Ui, jobs: Vec<(LayoutJob, bool)>) -> Vec<(Arc<Galley>, bool)> {
+    ui.fonts_mut(|f| {
+        jobs.into_iter()
+            .map(|(job, rtl)| (f.layout_job(job), rtl))
+            .collect()
+    })
 }
 
 /// Paints lines from `lines` from the top of `rect`, each against its own edge
@@ -744,6 +758,67 @@ mod tests {
             .flatten()
             .map(str::to_string)
             .collect()
+    }
+
+    /// Where each letter of `text`'s lines is in the font texture: as `lines`
+    /// gives them, and as egui has them now.
+    fn letters_in_texture(ui: &Ui, text: &str) -> [Vec<egui::epaint::text::UvRect>; 2] {
+        let font = FontId::proportional(size::SMALL);
+        let (color, none) = (Color32::GRAY, Color32::TRANSPARENT);
+        let laid_out = lines(ui, text, &[], font, color, none, 200.0, usize::MAX, None);
+        let places = |galley: &Galley| -> Vec<_> {
+            let rows = galley.rows.iter();
+            rows.flat_map(|row| row.glyphs.iter().map(|glyph| glyph.uv_rect))
+                .collect()
+        };
+        let given = laid_out.iter().flat_map(|(line, _)| places(line));
+        let now = laid_out
+            .iter()
+            .flat_map(|(line, _)| places(&ui.fonts_mut(|f| f.layout_job((*line.job).clone()))));
+        [given.collect(), now.collect()]
+    }
+
+    /// egui draws its letters again, in other places of the font texture,
+    /// when the theme changes and when the texture is nearly full. Lines
+    /// kept from before then showed pieces of other letters.
+    #[test]
+    fn lines_follow_the_letters_in_the_font_texture() {
+        const TEXT: &str = "The theme changes at once, here and in the popup.";
+        const OTHERS: &str = "ZYXWVUTSRQPONMLKJIHGFEDCBA0123456789";
+        let input = || egui::RawInput {
+            max_texture_side: Some(1024),
+            ..Default::default()
+        };
+        let write = |ui: &Ui, size: f32| {
+            let font = FontId::proportional(size);
+            ui.fonts_mut(|f| f.layout_no_wrap(OTHERS.to_string(), font, Color32::GRAY));
+        };
+        let check = |ctx: &egui::Context, when: &str| {
+            let mut letters = [Vec::new(), Vec::new()];
+            let _ = crate::test_ui::frame(ctx, input(), |ui| {
+                letters = letters_in_texture(ui, TEXT);
+            });
+            let [given, now] = letters;
+            assert!(!given.is_empty(), "{when}: no letters");
+            assert_eq!(given, now, "{when}");
+        };
+        let ctx = crate::test_ui::window();
+        ctx.set_theme(egui::Theme::Dark);
+        let _ = crate::test_ui::frame(&ctx, input(), |ui| write(ui, size::BODY));
+        check(&ctx, "at first");
+
+        ctx.set_theme(egui::Theme::Light);
+        check(&ctx, "in the other theme");
+        ctx.set_theme(egui::Theme::Dark);
+        let _ = crate::test_ui::frame(&ctx, input(), |ui| write(ui, size::TITLE));
+        check(&ctx, "back in the first theme");
+
+        let _ = crate::test_ui::frame(&ctx, input(), |ui| {
+            for size in 80..90 {
+                write(ui, size as f32);
+            }
+        });
+        check(&ctx, "after the texture was full");
     }
 
     #[test]
