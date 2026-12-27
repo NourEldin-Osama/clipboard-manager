@@ -609,88 +609,124 @@ pub(crate) fn kind_color(k: Kind) -> Color32 {
     }
 }
 
-/// Expressive per-action semantic icon colors so every action in the
-/// `Copy ▾` menu and Quick Pills has a meaningful, scannable color instead
-/// of washing an entire group in one flat color.
+/// The colours of the symbols in the menu beside Copy.
+mod symbols {
+    use eframe::egui::Color32;
+    pub(super) const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
+    pub(super) const TEAL: Color32 = Color32::from_rgb(13, 148, 136);
+    pub(super) const GREEN: Color32 = Color32::from_rgb(22, 150, 70);
+    pub(super) const AMBER: Color32 = Color32::from_rgb(214, 125, 0);
+    pub(super) const ORANGE: Color32 = Color32::from_rgb(234, 88, 12);
+    pub(super) const ROSE: Color32 = Color32::from_rgb(225, 29, 90);
+    pub(super) const VIOLET: Color32 = Color32::from_rgb(130, 70, 235);
+}
+
+/// The colour of an action's symbol, by what the action does.
 pub(crate) fn action_color(action: super::MenuAction) -> Color32 {
     use super::{ClipTransform as T, FileAction as F, ImageAction as I, MenuAction as M};
-    const INDIGO: Color32 = Color32::from_rgb(88, 101, 242);
-    const SKY: Color32 = Color32::from_rgb(14, 140, 214);
-    const EMERALD: Color32 = Color32::from_rgb(16, 150, 110);
-    const AMBER_GOLD: Color32 = Color32::from_rgb(200, 120, 10);
-    const CORAL: Color32 = Color32::from_rgb(215, 95, 45);
-    const ROSE: Color32 = Color32::from_rgb(210, 60, 120);
-    const VIOLET: Color32 = Color32::from_rgb(130, 90, 210);
-    const TEAL: Color32 = Color32::from_rgb(20, 150, 170);
-
+    use symbols::*;
     match action {
-        M::OpenLink => SKY,
-        M::OpenLinkPrivate => ROSE,
-        M::ShowQrCode => INDIGO,
-        M::PasteAsKeystrokes => AMBER_GOLD,
-        M::AppendToNewest => TEAL,
-        M::CopyImageText => SKY,
-        M::Image(img) => match img {
-            I::CopyAsFile => SKY,
-            I::CopyBase64DataUrl => VIOLET,
-            I::CopyMarkdownDataUrl => INDIGO,
-            I::CopyCompressedJpeg => CORAL,
-            I::CopyCompressedWebp => EMERALD,
-            I::CopyResized => AMBER_GOLD,
+        M::OpenLink => BLUE,
+        M::OpenLinkPrivate => VIOLET,
+        M::ShowQrCode => TEAL,
+        M::PasteAsKeystrokes => GREEN,
+        M::AppendToNewest => GREEN,
+        M::CopyImageText => BLUE,
+        M::Image(action) => match action {
+            I::CopyAsFile => AMBER,
+            I::CopyBase64DataUrl => BLUE,
+            I::CopyMarkdownDataUrl => VIOLET,
+            I::CopyCompressedJpeg => ORANGE,
+            I::CopyCompressedWebp => GREEN,
+            I::CopyResized => BLUE,
             I::CopyRotated90 => TEAL,
-            I::CopyTrimmedBorders => SKY,
+            I::CopyTrimmedBorders => AMBER,
             I::CopyStrippedPng => ROSE,
-            I::ReadTextAgain => AMBER_GOLD,
+            I::ReadTextAgain => VIOLET,
         },
-        M::File(f) => match f {
-            F::RevealInExplorer => AMBER_GOLD,
-            F::OpenFile => EMERALD,
-            F::OpenInEditor => SKY,
-            F::OpenInTerminal => EMERALD,
-            F::CopyContents => SKY,
-            F::CopyFileHash => VIOLET,
-            F::CopyFileMeta => CORAL,
+        M::File(action) => match action {
+            F::RevealInExplorer => AMBER,
+            F::OpenFile => BLUE,
+            F::OpenInEditor => BLUE,
+            F::OpenInTerminal => GREEN,
+            F::CopyContents => VIOLET,
+            F::CopyFileHash => TEAL,
+            F::CopyFileMeta => ORANGE,
         },
-        M::Transform(tr) => match tr {
-            // Cleanup & stripping
-            T::Trim | T::CollapseSpaces | T::RemoveEmptyLines => TEAL,
-            T::StripMarkdown | T::StripHtml => CORAL,
+        M::Transform(transform) => match transform {
+            T::Trim => TEAL,
+            T::CollapseSpaces => BLUE,
+            T::RemoveEmptyLines => AMBER,
+            T::StripMarkdown => VIOLET,
+            T::StripHtml => ORANGE,
             T::MaskSecrets => ROSE,
-            // Arabic
-            T::NormalizeArabic | T::ArabicToLatinDigits => SKY,
-            T::RemoveTashkeel | T::LatinToArabicDigits => TEAL,
-            // Lines & lists
-            T::DeduplicateLines | T::SortLines | T::ReverseLines | T::CountDuplicates => TEAL,
-            T::BulletList | T::NumberedList => INDIGO,
-            T::JoinComma | T::QuoteLines | T::OneLine => EMERALD,
-            // Case conversions
-            T::TitleCase | T::CamelCase | T::SnakeCase | T::KebabCase => INDIGO,
-            T::UpperCase | T::LowerCase => VIOLET,
-            // JSON / Code / Tables
-            T::TidyJson | T::MinifyJson | T::JsonToYaml => EMERALD,
-            T::MarkdownCodeBlock | T::TableToMarkdown => INDIGO,
-            T::TableToJson | T::CurlToJson => EMERALD,
-            T::EscapeJsonString | T::UnescapeJsonString => CORAL,
-            // Smart detected & Crypto
-            T::DecodeJwt | T::ColorToHsl | T::ExtractEmails => ROSE,
-            T::DecodeBase64 | T::EncodeBase64 | T::HashSha256 | T::InspectUuid => VIOLET,
-            T::UnixTimestampToDate | T::ExplainCron => AMBER_GOLD,
-            T::ExtractUrls => SKY,
-            // Link transforms
-            T::CleanUrl | T::UrlToCurl => EMERALD,
-            T::UrlWithoutQuery | T::UrlDomain | T::UrlQueryToJson => TEAL,
-            T::UrlDecode | T::UrlPath => SKY,
-            T::UrlToMarkdown => INDIGO,
-            T::UrlToHtml => CORAL,
-            T::UrlDefang | T::UrlRefang => ROSE,
-            // File path text transforms
-            T::FileFullPaths => SKY,
-            T::FileQuotedPaths => INDIGO,
-            T::FileForwardSlashes => TEAL,
-            T::FileWslPath => EMERALD,
-            T::FileNamesOnly => AMBER_GOLD,
+            T::NormalizeArabic => GREEN,
+            T::RemoveTashkeel => ROSE,
+            T::ArabicToLatinDigits => BLUE,
+            T::LatinToArabicDigits => BLUE,
+            T::OneLine => TEAL,
+            T::DeduplicateLines => ROSE,
+            T::CountDuplicates => VIOLET,
+            T::SortLines => AMBER,
+            T::ReverseLines => ORANGE,
+            T::BulletList => BLUE,
+            T::NumberedList => BLUE,
+            T::JoinComma => GREEN,
+            T::QuoteLines => GREEN,
+            T::TitleCase => VIOLET,
+            T::UpperCase => VIOLET,
+            T::LowerCase => VIOLET,
+            T::CamelCase => TEAL,
+            T::SnakeCase => TEAL,
+            T::KebabCase => TEAL,
+            T::TidyJson => GREEN,
+            T::MinifyJson => AMBER,
+            T::JsonToYaml => ROSE,
+            T::MarkdownCodeBlock => VIOLET,
+            T::TableToMarkdown => BLUE,
+            T::TableToJson => GREEN,
+            T::CurlToJson => ORANGE,
+            T::EscapeJsonString => ORANGE,
+            T::UnescapeJsonString => ORANGE,
+            T::DecodeJwt => AMBER,
+            T::DecodeBase64 => VIOLET,
+            T::EncodeBase64 => BLUE,
+            T::HashSha256 => TEAL,
+            T::InspectUuid => TEAL,
+            T::UnixTimestampToDate => AMBER,
+            T::ExplainCron => AMBER,
+            T::ColorToHsl => ROSE,
+            T::ExtractUrls => BLUE,
+            T::ExtractEmails => ROSE,
+            T::CleanUrl => TEAL,
+            T::UrlWithoutQuery => ROSE,
+            T::UrlDecode => VIOLET,
+            T::UrlDomain => BLUE,
+            T::UrlPath => AMBER,
+            T::UrlToMarkdown => VIOLET,
+            T::UrlToHtml => ORANGE,
+            T::UrlToCurl => GREEN,
+            T::UrlDefang => ROSE,
+            T::UrlRefang => BLUE,
+            T::UrlQueryToJson => GREEN,
+            T::FileFullPaths => BLUE,
+            T::FileQuotedPaths => VIOLET,
+            T::FileForwardSlashes => ORANGE,
+            T::FileWslPath => GREEN,
+            T::FileNamesOnly => AMBER,
         },
     }
+}
+
+/// `color` for a symbol on its own: 3 to 1 on the menu and on a lit row,
+/// the WCAG minimum for graphics, so it stays livelier than text.
+pub(crate) fn symbol_shade(color: Color32, dark: bool) -> Color32 {
+    let background = Color32::from_gray(if dark { 62 } else { 228 });
+    let toward = if dark { Color32::WHITE } else { Color32::BLACK };
+    (0..=50)
+        .map(|step| color.lerp_to_gamma(toward, step as f32 / 50.0))
+        .find(|c| contrast(*c, background) >= 3.0)
+        .unwrap_or(toward)
 }
 
 /// Expressive icon color for the main copy/paste modes in the `Copy ▾` menu.
@@ -1614,6 +1650,38 @@ mod tests {
         }
     }
 
+    /// The symbols in the menu beside Copy and on the quick buttons: 3 to 1,
+    /// the WCAG minimum for graphics, wherever they are drawn.
+    #[test]
+    fn an_actions_symbol_stands_out_wherever_it_is() {
+        use symbols::*;
+        for (ctx, theme) in styled() {
+            let v = ctx.style_of(theme).visuals.clone();
+            let dark = v.dark_mode;
+            let colors = [BLUE, TEAL, GREEN, AMBER, ORANGE, ROSE, VIOLET];
+            for color in colors.into_iter().chain(ACCENTS) {
+                let shade = symbol_shade(color, dark);
+                for lit_with in ACCENTS {
+                    for (place, under) in [
+                        ("the menu", v.window_fill),
+                        (
+                            "the lit row",
+                            over(selected_row(lit_with, dark), v.window_fill),
+                        ),
+                        ("the details", v.extreme_bg_color),
+                        ("the popup", v.panel_fill),
+                    ] {
+                        let ratio = contrast(shade, under);
+                        assert!(
+                            ratio >= 3.0,
+                            "{theme:?}: {color:?} on {place}, {ratio:.2} to 1"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn colored_text_is_readable_on_every_background() {
         for (ctx, theme) in styled() {
@@ -1636,32 +1704,6 @@ mod tests {
                     ("card chip", over(chip_fill(c, dark), content)),
                 ] {
                     cases.push((format!("{c:?} on {place}"), text, background));
-                }
-            }
-            let action_samples = [
-                super::MenuAction::OpenLink,
-                super::MenuAction::OpenLinkPrivate,
-                super::MenuAction::ShowQrCode,
-                super::MenuAction::PasteAsKeystrokes,
-                super::MenuAction::AppendToNewest,
-                super::MenuAction::File(super::FileAction::RevealInExplorer),
-                super::MenuAction::File(super::FileAction::OpenInTerminal),
-                super::MenuAction::File(super::FileAction::CopyFileHash),
-                super::MenuAction::File(super::FileAction::CopyFileMeta),
-                super::MenuAction::Image(super::ImageAction::CopyCompressedJpeg),
-            ];
-            for act in action_samples {
-                let c = action_color(act);
-                let text = tag_shade(c, dark);
-                for (place, background) in [
-                    ("action icon badge", over(faint_tint(c), base.window_fill)),
-                    (
-                        "action hovered row",
-                        over(selected_row(c, dark), base.window_fill),
-                    ),
-                    ("action quick pill", over(chosen_pill(c, dark), content)),
-                ] {
-                    cases.push((format!("{act:?} on {place}"), text, background));
                 }
             }
             for c in TAG_COLORS {

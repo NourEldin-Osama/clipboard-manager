@@ -18,6 +18,7 @@ use crate::config::{CardHeight, Density};
 mod checklist;
 mod chrome;
 mod code;
+mod copy_menu;
 mod details;
 mod field;
 mod grid;

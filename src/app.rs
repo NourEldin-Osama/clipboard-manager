@@ -2385,7 +2385,7 @@ use server_lists::*;
 use settings::{PendingSend, ServerEditor, SettingsPage};
 use text_shapes::{
     apply_chain, ClipTransform, FileAction, ImageAction, ItemActions, MenuAction, QuickPill,
-    ShapeGroup, TextShape,
+    TextShape,
 };
 use toasts::*;
 use undo::UndoHistory;

@@ -258,53 +258,66 @@ impl ClipTransform {
 
     pub(super) fn icon(self) -> Icon {
         match self {
-            ClipTransform::OneLine
-            | ClipTransform::DeduplicateLines
-            | ClipTransform::SortLines
-            | ClipTransform::ReverseLines
-            | ClipTransform::CountDuplicates
-            | ClipTransform::BulletList
-            | ClipTransform::NumberedList
-            | ClipTransform::JoinComma
-            | ClipTransform::QuoteLines => Icon::List,
-            ClipTransform::TidyJson
-            | ClipTransform::MinifyJson
-            | ClipTransform::JsonToYaml
-            | ClipTransform::MarkdownCodeBlock
-            | ClipTransform::EscapeJsonString
-            | ClipTransform::UnescapeJsonString
-            | ClipTransform::DecodeJwt
-            | ClipTransform::DecodeBase64
-            | ClipTransform::EncodeBase64
-            | ClipTransform::CurlToJson
-            | ClipTransform::TableToJson
-            | ClipTransform::UrlToCurl
-            | ClipTransform::UrlQueryToJson => Icon::Code,
-            ClipTransform::TableToMarkdown => Icon::Grid,
-            ClipTransform::HashSha256 | ClipTransform::MaskSecrets | ClipTransform::UrlDefang => {
-                Icon::Lock
-            }
-            ClipTransform::InspectUuid => Icon::Info,
-            ClipTransform::CleanUrl | ClipTransform::UrlRefang => Icon::Sparkle,
-            ClipTransform::UrlWithoutQuery
-            | ClipTransform::UrlDecode
-            | ClipTransform::UrlDomain
-            | ClipTransform::UrlPath
-            | ClipTransform::UrlToMarkdown
-            | ClipTransform::UrlToHtml
-            | ClipTransform::ExtractUrls => Icon::Link,
-            ClipTransform::UnixTimestampToDate | ClipTransform::ExplainCron => Icon::Time,
+            ClipTransform::Trim => Icon::Broom,
+            ClipTransform::CollapseSpaces => Icon::Spacebar,
+            ClipTransform::RemoveEmptyLines => Icon::TextLineSpacing,
+            ClipTransform::StripMarkdown => Icon::TextClearFormatting,
+            ClipTransform::StripHtml => Icon::CodeOff,
+            ClipTransform::MaskSecrets => Icon::EyeOff,
+            ClipTransform::NormalizeArabic => Icon::Language,
+            ClipTransform::RemoveTashkeel => Icon::Eraser,
+            ClipTransform::ArabicToLatinDigits => Icon::NumberSymbol,
+            ClipTransform::LatinToArabicDigits => Icon::NumberSymbol,
+            ClipTransform::OneLine => Icon::TextContinuous,
+            ClipTransform::DeduplicateLines => Icon::LayerDiagonal,
+            ClipTransform::CountDuplicates => Icon::NumberRow,
+            ClipTransform::SortLines => Icon::TextSortAscending,
+            ClipTransform::ReverseLines => Icon::ArrowSort,
+            ClipTransform::BulletList => Icon::List,
+            ClipTransform::NumberedList => Icon::TextNumberListLtr,
+            ClipTransform::JoinComma => Icon::Comma,
+            ClipTransform::QuoteLines => Icon::TextQuote,
+            ClipTransform::TitleCase => Icon::TextCaseTitle,
+            ClipTransform::UpperCase => Icon::TextCaseUppercase,
+            ClipTransform::LowerCase => Icon::TextCaseLowercase,
+            ClipTransform::CamelCase => Icon::TextChangeCase,
+            ClipTransform::SnakeCase => Icon::TextUnderline,
+            ClipTransform::KebabCase => Icon::Subtract,
+            ClipTransform::TidyJson => Icon::Braces,
+            ClipTransform::MinifyJson => Icon::ArrowMinimize,
+            ClipTransform::JsonToYaml => Icon::DocumentYml,
+            ClipTransform::MarkdownCodeBlock => Icon::CodeBlock,
+            ClipTransform::TableToMarkdown => Icon::Table,
+            ClipTransform::TableToJson => Icon::BracesVariable,
+            ClipTransform::CurlToJson => Icon::WindowConsole,
+            ClipTransform::EscapeJsonString => Icon::SlashForward,
+            ClipTransform::UnescapeJsonString => Icon::SlashForward,
+            ClipTransform::DecodeJwt => Icon::Key,
+            ClipTransform::DecodeBase64 => Icon::LockOpen,
+            ClipTransform::EncodeBase64 => Icon::TextNumberFormat,
+            ClipTransform::HashSha256 => Icon::Fingerprint,
+            ClipTransform::InspectUuid => Icon::BarcodeScanner,
+            ClipTransform::UnixTimestampToDate => Icon::Time,
+            ClipTransform::ExplainCron => Icon::CalendarClock,
             ClipTransform::ColorToHsl => Icon::Palette,
-            ClipTransform::NormalizeArabic
-            | ClipTransform::RemoveTashkeel
-            | ClipTransform::ArabicToLatinDigits
-            | ClipTransform::LatinToArabicDigits => Icon::Language,
-            ClipTransform::FileFullPaths
-            | ClipTransform::FileQuotedPaths
-            | ClipTransform::FileForwardSlashes
-            | ClipTransform::FileWslPath
-            | ClipTransform::FileNamesOnly => Icon::File,
-            _ => Icon::Text,
+            ClipTransform::ExtractUrls => Icon::LinkMultiple,
+            ClipTransform::ExtractEmails => Icon::Mail,
+            ClipTransform::CleanUrl => Icon::BroomSparkle,
+            ClipTransform::UrlWithoutQuery => Icon::LinkDismiss,
+            ClipTransform::UrlDecode => Icon::TextPercent,
+            ClipTransform::UrlDomain => Icon::Globe,
+            ClipTransform::UrlPath => Icon::SlashForward,
+            ClipTransform::UrlToMarkdown => Icon::Markdown,
+            ClipTransform::UrlToHtml => Icon::Code,
+            ClipTransform::UrlToCurl => Icon::WindowConsole,
+            ClipTransform::UrlDefang => Icon::Shield,
+            ClipTransform::UrlRefang => Icon::Link,
+            ClipTransform::UrlQueryToJson => Icon::Braces,
+            ClipTransform::FileFullPaths => Icon::Copy,
+            ClipTransform::FileQuotedPaths => Icon::TextQuote,
+            ClipTransform::FileForwardSlashes => Icon::SlashForward,
+            ClipTransform::FileWslPath => Icon::WindowConsole,
+            ClipTransform::FileNamesOnly => Icon::Rename,
         }
     }
 
@@ -548,14 +561,15 @@ impl ImageAction {
     pub(super) fn icon(self) -> Icon {
         match self {
             ImageAction::CopyAsFile => Icon::File,
-            ImageAction::CopyBase64DataUrl => Icon::Code,
-            ImageAction::CopyMarkdownDataUrl => Icon::Text,
-            ImageAction::CopyCompressedJpeg
-            | ImageAction::CopyCompressedWebp
-            | ImageAction::CopyResized => Icon::Image,
-            ImageAction::CopyTrimmedBorders => Icon::Edit,
-            ImageAction::CopyStrippedPng => Icon::Lock,
-            ImageAction::CopyRotated90 | ImageAction::ReadTextAgain => Icon::Refresh,
+            ImageAction::CopyBase64DataUrl => Icon::TextNumberFormat,
+            ImageAction::CopyMarkdownDataUrl => Icon::Markdown,
+            ImageAction::CopyCompressedJpeg => Icon::Image,
+            ImageAction::CopyCompressedWebp => Icon::ImageGlobe,
+            ImageAction::CopyResized => Icon::ResizeImage,
+            ImageAction::CopyRotated90 => Icon::RotateRight,
+            ImageAction::CopyTrimmedBorders => Icon::Crop,
+            ImageAction::CopyStrippedPng => Icon::LocationOff,
+            ImageAction::ReadTextAgain => Icon::Refresh,
         }
     }
 }
@@ -575,11 +589,12 @@ pub(crate) enum FileAction {
 impl FileAction {
     pub(super) fn icon(self) -> Icon {
         match self {
-            FileAction::RevealInExplorer => Icon::Folder,
+            FileAction::RevealInExplorer => Icon::FolderOpen,
             FileAction::OpenFile => Icon::Open,
-            FileAction::OpenInEditor | FileAction::OpenInTerminal => Icon::Code,
+            FileAction::OpenInEditor => Icon::Code,
+            FileAction::OpenInTerminal => Icon::WindowConsole,
             FileAction::CopyContents => Icon::Text,
-            FileAction::CopyFileHash => Icon::Lock,
+            FileAction::CopyFileHash => Icon::Fingerprint,
             FileAction::CopyFileMeta => Icon::Info,
         }
     }
@@ -606,11 +621,11 @@ impl MenuAction {
             MenuAction::Image(a) => a.icon(),
             MenuAction::File(a) => a.icon(),
             MenuAction::OpenLink => Icon::Browser,
-            MenuAction::OpenLinkPrivate => Icon::Lock,
-            MenuAction::ShowQrCode => Icon::Grid,
+            MenuAction::OpenLinkPrivate => Icon::Incognito,
+            MenuAction::ShowQrCode => Icon::QrCode,
             MenuAction::PasteAsKeystrokes => Icon::Keyboard,
-            MenuAction::AppendToNewest => Icon::Add,
-            MenuAction::CopyImageText => Icon::Text,
+            MenuAction::AppendToNewest => Icon::CopyAdd,
+            MenuAction::CopyImageText => Icon::ScanText,
         }
     }
 }
@@ -621,8 +636,6 @@ pub(super) struct TextShape {
     pub(super) group: ShapeGroup,
     pub(super) action: MenuAction,
     pub(super) name: String,
-    /// Short preview of the output, shown quietly at the far end.
-    pub(super) preview: String,
 }
 
 /// One quick 1-click pill shown above the preview divider (at most 2).
@@ -631,8 +644,6 @@ pub(super) struct QuickPill {
     pub(super) group: ShapeGroup,
     pub(super) action: MenuAction,
     pub(super) label: String,
-    /// Emphasised with the group's accent tint for the #1 contextual action.
-    pub(super) primary: bool,
 }
 
 /// Cached contextual menu and quick pills for one selected item.
@@ -1526,19 +1537,7 @@ fn read_text_file_contents(path: &Path) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-// ----- Preview string helper ---------------------------------------------------
-
-/// The first letters of `text`, on one line, for a menu entry's quiet preview.
-fn start_of(text: &str) -> String {
-    const LETTERS: usize = 16;
-    let start: String = text.chars().take(200).collect();
-    let start = one_line(&start);
-    if start.chars().count() <= LETTERS {
-        return start;
-    }
-    let cut: String = start.chars().take(LETTERS).collect();
-    format!("{}…", cut.trim_end())
-}
+// ----- Images -----------------------------------------------------------------
 
 /// Blends an RGBA image onto an opaque white background so saving/exporting
 /// as JPEG never turns transparent pixels black.
@@ -1570,22 +1569,19 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
     let mut shapes = Vec::new();
     let mut pills: Vec<QuickPill> = Vec::new();
 
-    let mut offer = |group: ShapeGroup, action: MenuAction, name: String, preview: String| {
+    let mut offer = |group: ShapeGroup, action: MenuAction, name: String| {
         shapes.push(TextShape {
             group,
             action,
             name,
-            preview,
         });
     };
     let mut add_pill = |group: ShapeGroup, action: MenuAction, label: String| {
         if pills.len() < 2 && !pills.iter().any(|p| p.action == action) {
-            let primary = pills.is_empty();
             pills.push(QuickPill {
                 group,
                 action,
                 label,
-                primary,
             });
         }
     };
@@ -1636,28 +1632,24 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::RevealInExplorer),
                     reveal_label,
-                    String::new(),
                 );
                 if !is_dir {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::OpenFile),
                         t!("item-file-open"),
-                        String::new(),
                     );
                 }
                 offer(
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::OpenInTerminal),
                     t!("item-file-open-terminal"),
-                    String::new(),
                 );
                 if let Some((editor_name, _)) = extra::detected_editor() {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::OpenInEditor),
                         t!("item-file-open-editor", editor = *editor_name),
-                        String::new(),
                     );
                 }
                 if !is_dir && has_text_file_ext(path) {
@@ -1665,7 +1657,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyContents),
                         t!("item-file-copy-contents"),
-                        String::new(),
                     );
                 }
                 if !is_dir {
@@ -1673,36 +1664,31 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyFileHash),
                         t!("item-file-copy-hash"),
-                        "SHA-256".into(),
                     );
                 }
                 offer(
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::CopyFileMeta),
                     t!("item-file-copy-meta"),
-                    String::new(),
                 );
                 if trimmed.contains('\\') {
                     offer(
                         ShapeGroup::FilePaths,
                         MenuAction::Transform(ClipTransform::FileForwardSlashes),
                         t!("item-file-copy-slashes"),
-                        "/".into(),
                     );
                 }
-                if let Some(wsl) = extra::file_wsl_path(text) {
+                if extra::file_wsl_path(text).is_some() {
                     offer(
                         ShapeGroup::FilePaths,
                         MenuAction::Transform(ClipTransform::FileWslPath),
                         t!("item-file-copy-wsl"),
-                        start_of(&wsl),
                     );
                 }
                 offer(
                     ShapeGroup::FilePaths,
                     MenuAction::Transform(ClipTransform::FileQuotedPaths),
                     t!("item-file-copy-quoted"),
-                    start_of(&file_quoted_paths(text)),
                 );
                 let name_only = file_names_only(text);
                 if name_only != trimmed {
@@ -1710,7 +1696,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FilePaths,
                         MenuAction::Transform(ClipTransform::FileNamesOnly),
                         t!("item-file-copy-names", count = 1),
-                        start_of(&name_only),
                     );
                 }
                 if has_outer_space {
@@ -1718,7 +1703,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::Trim),
                         t!("item-trim-whitespace"),
-                        String::new(),
                     );
                 }
                 return (shapes, pills);
@@ -1737,13 +1721,10 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 // Strictly JSON & Code options — no UPPERCASE/lowercase/Arabic noise.
                 if let Some(tidied) = tidied_json.as_deref() {
                     if tidied != trimmed {
-                        let count = tidied.lines().count();
-                        let preview = t!("item-shape-lines", count = count);
                         offer(
                             ShapeGroup::FormatConvert,
                             MenuAction::Transform(ClipTransform::TidyJson),
                             t!("item-shape-json"),
-                            preview,
                         );
                         add_pill(
                             ShapeGroup::FormatConvert,
@@ -1758,7 +1739,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::FormatConvert,
                             MenuAction::Transform(ClipTransform::MinifyJson),
                             t!("item-shape-minify-json"),
-                            start_of(&minified),
                         );
                         add_pill(
                             ShapeGroup::FormatConvert,
@@ -1767,19 +1747,17 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         );
                     }
                 }
-                if let Some(yaml) = crate::json::to_yaml(text) {
+                if crate::json::to_yaml(text).is_some() {
                     offer(
                         ShapeGroup::FormatConvert,
                         MenuAction::Transform(ClipTransform::JsonToYaml),
                         t!("item-shape-json-yaml"),
-                        start_of(&yaml),
                     );
                 }
                 offer(
                     ShapeGroup::FormatConvert,
                     MenuAction::Transform(ClipTransform::MarkdownCodeBlock),
                     t!("item-shape-code-block"),
-                    "```json".into(),
                 );
                 add_pill(
                     ShapeGroup::FormatConvert,
@@ -1791,36 +1769,30 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::Trim),
                         t!("item-trim-whitespace"),
-                        String::new(),
                     );
                 }
-                if let Some(masked) = extra::mask_secrets(text) {
+                if extra::mask_secrets(text).is_some() {
                     offer(
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::MaskSecrets),
                         t!("item-shape-mask-secrets"),
-                        start_of(&masked),
                     );
                 }
                 offer(
                     ShapeGroup::Developer,
                     MenuAction::Transform(ClipTransform::EscapeJsonString),
                     t!("item-shape-escape-json"),
-                    start_of(&crate::json::escape_string(text)),
                 );
                 if text.len() <= 4096 {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::EncodeBase64),
                         t!("item-shape-encode-base64"),
-                        start_of(&b64),
                     );
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::HashSha256),
                         t!("item-shape-sha256"),
-                        start_of(&extra::sha256_hex(text.as_bytes())),
                     );
                 }
                 if trimmed.chars().count() <= crate::paste::MAX_KEYSTROKE_CHARS {
@@ -1828,7 +1800,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Developer,
                         MenuAction::PasteAsKeystrokes,
                         t!("item-paste-keystrokes"),
-                        String::new(),
                     );
                 }
             } else if is_code_clip {
@@ -1837,7 +1808,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 let lang = crate::code_colors::language_label(text)
                     .map(|l| l.to_ascii_lowercase())
                     .unwrap_or_else(|| "code".into());
-                if let Some(curl_json) = extra::curl_to_json(text) {
+                if extra::curl_to_json(text).is_some() {
                     add_pill(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::CurlToJson),
@@ -1847,24 +1818,21 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::CurlToJson),
                         t!("item-shape-curl-json"),
-                        t!("item-shape-lines", count = curl_json.lines().count()),
                     );
                 }
                 offer(
                     ShapeGroup::FormatConvert,
                     MenuAction::Transform(ClipTransform::MarkdownCodeBlock),
                     t!("item-shape-code-block"),
-                    format!("```{lang}"),
                 );
-                if let Some(masked) = extra::mask_secrets(text) {
+                if extra::mask_secrets(text).is_some() {
                     offer(
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::MaskSecrets),
                         t!("item-shape-mask-secrets"),
-                        start_of(&masked),
                     );
                 }
-                if let Some(plain) = &html_plain {
+                if html_plain.is_some() {
                     add_pill(
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::StripHtml),
@@ -1874,7 +1842,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::StripHtml),
                         t!("item-shape-strip-html"),
-                        start_of(plain),
                     );
                 }
                 if has_md {
@@ -1887,7 +1854,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::StripMarkdown),
                         t!("item-strip-markdown"),
-                        start_of(&md_plain),
                     );
                 }
                 add_pill(
@@ -1900,7 +1866,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::Trim),
                         t!("item-trim-whitespace"),
-                        String::new(),
                     );
                     add_pill(
                         ShapeGroup::Cleanup,
@@ -1909,12 +1874,10 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     );
                 }
                 if trimmed.contains('\n') && text.lines().any(|l| l.trim().is_empty()) {
-                    let no_empty = remove_empty_lines(text);
                     offer(
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::RemoveEmptyLines),
                         t!("item-shape-remove-empty"),
-                        t!("item-shape-lines", count = no_empty.lines().count()),
                     );
                 }
                 let joined = one_line(text);
@@ -1923,36 +1886,30 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FormatConvert,
                         MenuAction::Transform(ClipTransform::OneLine),
                         t!("item-shape-one-line"),
-                        start_of(&joined),
                     );
                 }
-                if let Some(unescaped) = crate::json::unescape_string(text) {
+                if crate::json::unescape_string(text).is_some() {
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::UnescapeJsonString),
                         t!("item-shape-unescape-json"),
-                        start_of(&unescaped),
                     );
                 }
                 offer(
                     ShapeGroup::Developer,
                     MenuAction::Transform(ClipTransform::EscapeJsonString),
                     t!("item-shape-escape-json"),
-                    start_of(&crate::json::escape_string(text)),
                 );
                 if text.len() <= 4096 {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::EncodeBase64),
                         t!("item-shape-encode-base64"),
-                        start_of(&b64),
                     );
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::HashSha256),
                         t!("item-shape-sha256"),
-                        start_of(&extra::sha256_hex(text.as_bytes())),
                     );
                 }
                 if trimmed.chars().count() <= crate::paste::MAX_KEYSTROKE_CHARS {
@@ -1960,7 +1917,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Developer,
                         MenuAction::PasteAsKeystrokes,
                         t!("item-paste-keystrokes"),
-                        String::new(),
                     );
                 }
             } else {
@@ -2065,84 +2021,74 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 }
 
                 // 1) Smart Detected (top priority when detected!)
-                if let Some(payload) = &jwt {
+                if jwt.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::DecodeJwt),
                         t!("item-shape-decode-jwt"),
-                        t!("item-shape-lines", count = payload.lines().count()),
                     );
                 }
-                if let Some(cj) = &curl_json {
+                if curl_json.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::CurlToJson),
                         t!("item-shape-curl-json"),
-                        t!("item-shape-lines", count = cj.lines().count()),
                     );
                 }
-                if let Some(clean_link) = &refanged {
+                if refanged.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::UrlRefang),
                         t!("item-shape-url-refang"),
-                        start_of(clean_link),
                     );
                 }
-                if let Some(info) = &uuid_info {
+                if uuid_info.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::InspectUuid),
                         t!("item-shape-inspect-uuid"),
-                        info.clone(),
                     );
                 }
-                if let Some(desc) = &cron_info {
+                if cron_info.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::ExplainCron),
                         t!("item-shape-explain-cron"),
-                        desc.clone(),
                     );
                 }
-                if let Some(tbl) = &md_table {
+                if md_table.is_some() {
                     offer(
                         ShapeGroup::FormatConvert,
                         MenuAction::Transform(ClipTransform::TableToMarkdown),
                         t!("item-shape-table-md"),
-                        t!("item-shape-lines", count = tbl.lines().count()),
                     );
                 }
-                if let Some(tbl_json) = &json_table {
+                if json_table.is_some() {
                     offer(
                         ShapeGroup::FormatConvert,
                         MenuAction::Transform(ClipTransform::TableToJson),
                         t!("item-shape-table-json"),
-                        t!("item-shape-lines", count = tbl_json.lines().count()),
                     );
                 }
-                if let Some(date) = &ts {
+                if ts.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::UnixTimestampToDate),
                         t!("item-shape-unix-date"),
-                        date.clone(),
                     );
                 }
-                if let Some(decoded) = &b64_dec {
+                if b64_dec.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::DecodeBase64),
                         t!("item-shape-decode-base64"),
-                        start_of(decoded),
                     );
                 }
-                if let Some(hsl_val) = &hsl {
+                if hsl.is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::ColorToHsl),
                         t!("item-shape-color-hsl"),
-                        hsl_val.clone(),
                     );
                 }
                 let urls = extract_urls(text);
@@ -2151,7 +2097,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::ExtractUrls),
                         t!("item-shape-extract-urls"),
-                        t!("item-shape-count", count = urls.len()),
                     );
                 }
                 let emails = extract_emails(text);
@@ -2160,15 +2105,13 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::ExtractEmails),
                         t!("item-shape-extract-emails"),
-                        t!("item-shape-count", count = emails.len()),
                     );
                 }
-                if let Some(masked) = extra::mask_secrets(text) {
+                if extra::mask_secrets(text).is_some() {
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::MaskSecrets),
                         t!("item-shape-mask-secrets"),
-                        start_of(&masked),
                     );
                 }
 
@@ -2178,7 +2121,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::Trim),
                         t!("item-trim-whitespace"),
-                        start_of(trimmed),
                     );
                 }
                 let collapsed = collapse_spaces(text);
@@ -2187,16 +2129,13 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::CollapseSpaces),
                         t!("item-shape-collapse-spaces"),
-                        start_of(&collapsed),
                     );
                 }
                 if trimmed.contains('\n') && text.lines().any(|l| l.trim().is_empty()) {
-                    let no_empty = remove_empty_lines(text);
                     offer(
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::RemoveEmptyLines),
                         t!("item-shape-remove-empty"),
-                        t!("item-shape-lines", count = no_empty.lines().count()),
                     );
                 }
                 if has_md {
@@ -2204,15 +2143,13 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::StripMarkdown),
                         t!("item-strip-markdown"),
-                        start_of(&md_plain),
                     );
                 }
-                if let Some(plain) = html_plain {
+                if html_plain.is_some() {
                     offer(
                         ShapeGroup::Cleanup,
                         MenuAction::Transform(ClipTransform::StripHtml),
                         t!("item-shape-strip-html"),
-                        start_of(&plain),
                     );
                 }
 
@@ -2224,7 +2161,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::Arabic,
                             MenuAction::Transform(ClipTransform::NormalizeArabic),
                             t!("item-shape-normalize-arabic"),
-                            start_of(&norm),
                         );
                         add_pill(
                             ShapeGroup::Arabic,
@@ -2233,12 +2169,10 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         );
                     }
                     if text.chars().any(is_tashkeel) {
-                        let stripped = remove_tashkeel(text);
                         offer(
                             ShapeGroup::Arabic,
                             MenuAction::Transform(ClipTransform::RemoveTashkeel),
                             t!("item-shape-remove-tashkeel"),
-                            start_of(&stripped),
                         );
                     }
                     let latin_d = arabic_to_latin_digits(text);
@@ -2247,7 +2181,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::Arabic,
                             MenuAction::Transform(ClipTransform::ArabicToLatinDigits),
                             t!("item-shape-digits-latin"),
-                            start_of(&latin_d),
                         );
                         add_pill(
                             ShapeGroup::Arabic,
@@ -2261,7 +2194,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::Arabic,
                             MenuAction::Transform(ClipTransform::LatinToArabicDigits),
                             t!("item-shape-digits-arabic"),
-                            start_of(&arabic_d),
                         );
                     }
                 }
@@ -2275,7 +2207,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::OneLine),
                             t!("item-shape-one-line"),
-                            start_of(&joined),
                         );
                     }
                     let deduped = deduplicate_lines(text);
@@ -2284,19 +2215,16 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::DeduplicateLines),
                             t!("item-shape-dedupe-lines"),
-                            t!("item-shape-lines", count = deduped.lines().count()),
                         );
                         add_pill(
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::DeduplicateLines),
                             t!("item-shape-dedupe-lines"),
                         );
-                        let counted = extra::count_duplicates(text);
                         offer(
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::CountDuplicates),
                             t!("item-shape-count-dupes"),
-                            start_of(&counted),
                         );
                     }
                     let sorted = sort_lines(text);
@@ -2305,7 +2233,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::SortLines),
                             t!("item-shape-sort-lines"),
-                            start_of(&sorted),
                         );
                     }
                     let reversed = extra::reverse_lines(text);
@@ -2314,19 +2241,16 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::ReverseLines),
                             t!("item-shape-reverse-lines"),
-                            start_of(&reversed),
                         );
                     }
                     let has_unbulleted = text
                         .lines()
                         .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with("- "));
                     if has_unbulleted {
-                        let bullets = bullet_list(text);
                         offer(
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::BulletList),
                             t!("item-shape-bullet-list"),
-                            start_of(&bullets),
                         );
                     }
                     let numbered = extra::numbered_list(text);
@@ -2335,7 +2259,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::NumberedList),
                             t!("item-shape-numbered-list"),
-                            start_of(&numbered),
                         );
                     }
                     let comma_joined = extra::join_comma(text);
@@ -2344,14 +2267,11 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::JoinComma),
                             t!("item-shape-join-comma"),
-                            start_of(&comma_joined),
                         );
-                        let quoted = extra::quote_lines(text);
                         offer(
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::QuoteLines),
                             t!("item-shape-quote-lines"),
-                            start_of(&quoted),
                         );
                     }
                 }
@@ -2363,7 +2283,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::TitleCase),
                             t!("item-shape-title"),
-                            start_of(&titled),
                         );
                     }
                     if text.chars().any(|c| !c.to_uppercase().eq([c])) {
@@ -2371,7 +2290,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::UpperCase),
                             t!("item-shape-upper"),
-                            start_of(&sample.to_uppercase()),
                         );
                     }
                     if text.chars().any(|c| !c.to_lowercase().eq([c])) {
@@ -2379,7 +2297,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                             ShapeGroup::LinesCase,
                             MenuAction::Transform(ClipTransform::LowerCase),
                             t!("item-shape-lower"),
-                            start_of(&sample.to_lowercase()),
                         );
                     }
                     if is_short_identifier_candidate(text) {
@@ -2389,7 +2306,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                                 ShapeGroup::LinesCase,
                                 MenuAction::Transform(ClipTransform::CamelCase),
                                 t!("item-shape-camel"),
-                                start_of(&camel),
                             );
                         }
                         let snake = to_separated_case(text, '_');
@@ -2398,7 +2314,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                                 ShapeGroup::LinesCase,
                                 MenuAction::Transform(ClipTransform::SnakeCase),
                                 t!("item-shape-snake"),
-                                start_of(&snake),
                             );
                         }
                         let kebab = to_separated_case(text, '-');
@@ -2407,19 +2322,17 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                                 ShapeGroup::LinesCase,
                                 MenuAction::Transform(ClipTransform::KebabCase),
                                 t!("item-shape-kebab"),
-                                start_of(&kebab),
                             );
                         }
                     }
                 }
 
                 // 5) Developer (compact footer, only when useful)
-                if let Some(unescaped) = crate::json::unescape_string(text) {
+                if crate::json::unescape_string(text).is_some() {
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::UnescapeJsonString),
                         t!("item-shape-unescape-json"),
-                        start_of(&unescaped),
                     );
                 }
                 if text.contains(['"', '\\', '\n', '\t']) {
@@ -2427,16 +2340,13 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::EscapeJsonString),
                         t!("item-shape-escape-json"),
-                        start_of(&crate::json::escape_string(text)),
                     );
                 }
                 if jwt.is_none() && b64_dec.is_none() && text.len() <= 4096 {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::EncodeBase64),
                         t!("item-shape-encode-base64"),
-                        start_of(&b64),
                     );
                 }
                 if text.len() <= 4096 {
@@ -2444,7 +2354,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::HashSha256),
                         t!("item-shape-sha256"),
-                        start_of(&extra::sha256_hex(text.as_bytes())),
                     );
                 }
                 if !trimmed.is_empty() && !trimmed.contains('\n') && trimmed.len() <= 271 {
@@ -2452,7 +2361,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Developer,
                         MenuAction::ShowQrCode,
                         t!("item-show-qr"),
-                        String::new(),
                     );
                 }
                 if !trimmed.is_empty()
@@ -2462,7 +2370,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::Developer,
                         MenuAction::PasteAsKeystrokes,
                         t!("item-paste-keystrokes"),
-                        String::new(),
                     );
                 }
             }
@@ -2476,7 +2383,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkClean,
                     MenuAction::Transform(ClipTransform::CleanUrl),
                     t!("item-shape-clean-url"),
-                    start_of(&cleaned),
                 );
                 add_pill(
                     ShapeGroup::LinkClean,
@@ -2490,7 +2396,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkClean,
                     MenuAction::Transform(ClipTransform::UrlWithoutQuery),
                     t!("item-shape-url-no-query"),
-                    start_of(&no_query),
                 );
             }
             let decoded = percent_decode(text);
@@ -2499,7 +2404,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkClean,
                     MenuAction::Transform(ClipTransform::UrlDecode),
                     t!("item-shape-url-decode"),
-                    start_of(&decoded),
                 );
                 add_pill(
                     ShapeGroup::LinkClean,
@@ -2512,7 +2416,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkClean,
                     MenuAction::Transform(ClipTransform::Trim),
                     t!("item-trim-whitespace"),
-                    String::new(),
                 );
             }
             if has_private_browser() {
@@ -2520,7 +2423,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkClean,
                     MenuAction::OpenLinkPrivate,
                     t!("item-open-link-private"),
-                    String::new(),
                 );
             }
             if trimmed.len() <= 271 {
@@ -2528,7 +2430,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkClean,
                     MenuAction::ShowQrCode,
                     t!("item-show-qr"),
-                    String::new(),
                 );
             }
             add_pill(
@@ -2543,47 +2444,40 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkCopyAs,
                     MenuAction::Transform(ClipTransform::UrlDomain),
                     t!("item-shape-url-domain"),
-                    start_of(&dom),
                 );
             }
-            if let Some(path) = extra::url_path(text) {
+            if extra::url_path(text).is_some() {
                 offer(
                     ShapeGroup::LinkCopyAs,
                     MenuAction::Transform(ClipTransform::UrlPath),
                     t!("item-shape-url-path"),
-                    start_of(&path),
                 );
             }
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlToMarkdown),
                 t!("item-shape-url-markdown"),
-                start_of(&url_to_markdown(text)),
             );
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlToHtml),
                 t!("item-shape-url-html"),
-                start_of(&url_to_html(text)),
             );
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlToCurl),
                 t!("item-shape-url-curl"),
-                "curl -i".into(),
             );
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlDefang),
                 t!("item-shape-url-defang"),
-                start_of(&extra::url_defang(text)),
             );
-            if let Some(qjson) = url_query_to_json(text) {
+            if url_query_to_json(text).is_some() {
                 offer(
                     ShapeGroup::LinkCopyAs,
                     MenuAction::Transform(ClipTransform::UrlQueryToJson),
                     t!("item-shape-url-query-json"),
-                    t!("item-shape-lines", count = qjson.lines().count()),
                 );
             }
             if trimmed.chars().count() <= crate::paste::MAX_KEYSTROKE_CHARS {
@@ -2591,7 +2485,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     ShapeGroup::LinkCopyAs,
                     MenuAction::PasteAsKeystrokes,
                     t!("item-paste-keystrokes"),
-                    String::new(),
                 );
             }
         }
@@ -2617,61 +2510,51 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 ShapeGroup::ImageCopy,
                 MenuAction::Image(ImageAction::CopyAsFile),
                 t!("item-image-copy-file"),
-                ".png".into(),
             );
             offer(
                 ShapeGroup::ImageCopy,
                 MenuAction::Image(ImageAction::CopyBase64DataUrl),
                 t!("item-image-copy-base64"),
-                "data:image/png".into(),
             );
             offer(
                 ShapeGroup::ImageCopy,
                 MenuAction::Image(ImageAction::CopyMarkdownDataUrl),
                 t!("item-image-copy-markdown"),
-                "![](data:…)".into(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyCompressedJpeg),
                 t!("item-image-copy-jpeg"),
-                ".jpg".into(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyCompressedWebp),
                 t!("item-image-copy-webp"),
-                ".webp".into(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyResized),
                 t!("item-image-copy-resized"),
-                "≤1280px".into(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyRotated90),
                 t!("item-image-rotate-90"),
-                "90°".into(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyTrimmedBorders),
                 t!("item-image-trim-borders"),
-                String::new(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyStrippedPng),
                 t!("item-image-strip-exif"),
-                ".png".into(),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::ReadTextAgain),
                 t!("item-image-read-again"),
-                String::new(),
             );
         }
         Kind::Files => {
@@ -2725,49 +2608,42 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 ShapeGroup::FilePaths,
                 MenuAction::Transform(ClipTransform::FileFullPaths),
                 path_label,
-                start_of(&it.text),
             );
             offer(
                 ShapeGroup::FilePaths,
                 MenuAction::Transform(ClipTransform::FileQuotedPaths),
                 t!("item-file-copy-quoted"),
-                start_of(&file_quoted_paths(&it.text)),
             );
             if it.text.contains('\\') {
                 offer(
                     ShapeGroup::FilePaths,
                     MenuAction::Transform(ClipTransform::FileForwardSlashes),
                     t!("item-file-copy-slashes"),
-                    "/".into(),
                 );
             }
-            if let Some(wsl) = extra::file_wsl_path(&it.text) {
+            if extra::file_wsl_path(&it.text).is_some() {
                 offer(
                     ShapeGroup::FilePaths,
                     MenuAction::Transform(ClipTransform::FileWslPath),
                     t!("item-file-copy-wsl"),
-                    start_of(&wsl),
                 );
             }
             offer(
                 ShapeGroup::FilePaths,
                 MenuAction::Transform(ClipTransform::FileNamesOnly),
                 t!("item-file-copy-names", count = paths_count),
-                start_of(&file_names_only(&it.text)),
             );
             if first.is_some() {
                 offer(
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::RevealInExplorer),
                     reveal_label,
-                    String::new(),
                 );
                 if !is_single_dir {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::OpenFile),
                         t!("item-file-open"),
-                        String::new(),
                     );
                 }
                 if let Some((editor_name, _)) = extra::detected_editor() {
@@ -2775,21 +2651,18 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::OpenInEditor),
                         t!("item-file-open-editor", editor = *editor_name),
-                        String::new(),
                     );
                 }
                 offer(
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::OpenInTerminal),
                     t!("item-file-open-terminal"),
-                    String::new(),
                 );
                 if is_single_text {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyContents),
                         t!("item-file-copy-contents"),
-                        String::new(),
                     );
                 }
                 if paths_count == 1 && !is_single_dir {
@@ -2797,7 +2670,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyFileHash),
                         t!("item-file-copy-hash"),
-                        "SHA-256".into(),
                     );
                 }
                 if paths_count == 1 {
@@ -2805,7 +2677,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyFileMeta),
                         t!("item-file-copy-meta"),
-                        String::new(),
                     );
                 }
             }
