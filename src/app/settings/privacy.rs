@@ -137,15 +137,36 @@ impl App {
             .collect();
         items.sort_by_key(|it| std::cmp::Reverse(it.created));
         let mut found: Vec<(String, String, Option<TextureHandle>)> = Vec::new();
-        for it in items {
+        let mut tried_paths: std::collections::HashSet<&std::path::Path> = Default::default();
+        for it in &items {
             let Some(app) = it.app.as_deref() else {
                 continue;
             };
-            let taken = found.iter().any(|(a, _, _)| a.eq_ignore_ascii_case(app));
-            if taken || d.rules.iter().any(|r| r.skips_app(app)) {
+            if d.rules.iter().any(|r| r.skips_app(app)) {
                 continue;
             }
-            let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+            if let Some(entry) = found
+                .iter_mut()
+                .find(|(a, _, _)| a.eq_ignore_ascii_case(app))
+            {
+                if entry.2.is_none() {
+                    if let Some(path) = it.program.as_deref() {
+                        if tried_paths.insert(path) {
+                            if let Some(program) = self.programs.get_for(Some(app), Some(path)) {
+                                if let Some(icon) = &program.icon {
+                                    entry.1 = program.name.clone();
+                                    entry.2 = Some(icon.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(path) = it.program.as_deref() {
+                tried_paths.insert(path);
+            }
+            let program = self.programs.get_for(Some(app), it.program.as_deref());
             let name = crate::app::programs::shown_name(app, program);
             let icon = program.and_then(|p| p.icon.clone());
             found.push((app.to_string(), name, icon));

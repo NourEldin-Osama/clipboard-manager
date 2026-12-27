@@ -1365,8 +1365,8 @@ impl App {
     /// The program a copy came from: its own name once it is known, else
     /// its file name.
     fn program_name(&mut self, app: Option<&str>, program: Option<&Path>) -> Option<String> {
-        program
-            .and_then(|p| self.programs.get(p))
+        self.programs
+            .get_for(app, program)
             .map(|p| p.name.clone())
             .or_else(|| app.map(programs::tidy))
     }

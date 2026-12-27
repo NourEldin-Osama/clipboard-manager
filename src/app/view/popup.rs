@@ -25,6 +25,31 @@ const POPUP_EDGE: i8 = space::MEDIUM as i8;
 /// Between two kinds in the popup's bar.
 const KINDS_GAP: f32 = 2.0;
 
+/// Splits the popup preview's `remaining` area into the scrollable content
+/// area, an optional transform strip (`Trim spaces`, `Strip Markdown`)
+/// directly above the divider, and the fixed-position bottom action bar.
+fn popup_preview_rects(remaining: Rect, transform_h: f32) -> (Rect, Option<Rect>, Rect) {
+    let actions_h = space::SMALL + details::BUTTON_HEIGHT;
+    let actions_top = (remaining.bottom() - actions_h).max(remaining.top());
+    let above_bottom = (actions_top - space::SMALL).max(remaining.top());
+    let actions_rect = Rect::from_min_max(Pos2::new(remaining.left(), actions_top), remaining.max);
+    if transform_h > 0.0 {
+        let transform_top = (above_bottom - transform_h).max(remaining.top());
+        let content_bottom = (transform_top - space::SMALL).max(remaining.top());
+        let content_rect =
+            Rect::from_min_max(remaining.min, Pos2::new(remaining.right(), content_bottom));
+        let transform_rect = Rect::from_min_max(
+            Pos2::new(remaining.left(), transform_top),
+            Pos2::new(remaining.right(), above_bottom),
+        );
+        (content_rect, Some(transform_rect), actions_rect)
+    } else {
+        let content_rect =
+            Rect::from_min_max(remaining.min, Pos2::new(remaining.right(), above_bottom));
+        (content_rect, None, actions_rect)
+    }
+}
+
 /// The kind after `chosen` in `kinds`, or before it; the row goes around.
 fn kind_beside(kinds: &[Filter], chosen: Filter, forward: bool) -> Filter {
     let count = kinds.len();
@@ -374,7 +399,7 @@ impl App {
             far(ui, |ui| {
                 lbl(ui, &short_when(it.created), size::SMALL, weak);
                 if let Some(app) = it.app.as_deref() {
-                    let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+                    let program = self.programs.get_for(Some(app), it.program.as_deref());
                     let name = crate::app::programs::shown_name(app, program);
                     let room = ui.available_width();
                     ui.with_layout(row_layout(), |ui| {
@@ -384,17 +409,21 @@ impl App {
             });
         });
         ui.add_space(space::SMALL);
-        let bottom_h_id = ui.scope_id().with("popup-preview-bottom-h");
-        let bottom_h = ui
-            .ctx()
-            .data(|d| d.get_temp::<f32>(bottom_h_id))
-            .unwrap_or(56.0);
-        let content_h = (ui.available_height() - bottom_h - space::SMALL).max(60.0);
+        // Pin the bottom action bar to a fixed height so Copy and the quiet
+        // buttons never jump vertically when an item shows transform chips
+        // (`Trim spaces`, `Strip Markdown`). Transform chips sit above the
+        // divider line instead.
+        let remaining = ui.available_rect_before_wrap();
+        let transforms = self.clip_transforms(&it);
+        let transform_h = self.clip_transform_bar_height(ui, transforms, remaining.width());
+        let (content_rect, transform_rect, actions_rect) =
+            popup_preview_rects(remaining, transform_h);
+        let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
         egui::ScrollArea::vertical()
             .id_salt("popup-preview-scroll")
             .auto_shrink([false, false])
-            .max_height(content_h)
-            .show(ui, |ui| {
+            .max_height(content_rect.height())
+            .show(&mut content_ui, |ui| {
                 self.details_content(ui, &it, true);
                 if !it.tags.is_empty() {
                     ui.add_space(space::SMALL);
@@ -416,14 +445,17 @@ impl App {
                     );
                 }
             });
-        ui.add_space(space::SMALL);
-        let bottom_start = ui.cursor().top();
-        ui.painter().hline(
-            ui.available_rect_before_wrap().x_range(),
-            ui.cursor().top(),
+        if let Some(transform_rect) = transform_rect {
+            let mut transform_ui = ui.new_child(egui::UiBuilder::new().max_rect(transform_rect));
+            self.clip_transform_bar_with(&mut transform_ui, &it, transforms);
+        }
+        let mut actions_ui = ui.new_child(egui::UiBuilder::new().max_rect(actions_rect));
+        actions_ui.painter().hline(
+            actions_rect.x_range(),
+            actions_rect.top(),
             Stroke::new(1.0, line_color(dark)),
         );
-        ui.add_space(space::SMALL);
+        actions_ui.add_space(space::SMALL);
         // The same main button as the full window, with its key and the
         // other ways to copy, then the quiet ones; Delete last.
         let mut ways = self.ways_to_copy(&it);
@@ -438,7 +470,7 @@ impl App {
         let mut start_edit = false;
         let mut delete = false;
         let can_edit = matches!(it.kind, Kind::Text | Kind::Link);
-        row_of(ui, details::BUTTON_HEIGHT, |ui| {
+        row_of(&mut actions_ui, details::BUTTON_HEIGHT, |ui| {
             let gap = space::TINY;
             ui.spacing_mut().item_spacing.x = gap;
             let quiet_buttons = if can_edit { 3.0 } else { 2.0 };
@@ -463,11 +495,7 @@ impl App {
             };
             delete = quiet(Icon::Delete, &hint(&t!("item-delete"), &keys.delete), None);
         });
-        self.clip_transform_bar(ui, &it);
-        let used = ui.cursor().top() - bottom_start;
-        if (used - bottom_h).abs() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(bottom_h_id, used));
-        }
+        ui.advance_cursor_after_rect(remaining);
         if let Some(picked) = copy_action {
             self.put_back(it.id, picked);
         }
@@ -907,4 +935,24 @@ mod tests {
         the_quick_paste_hint_reads_in_order_in_arabic,
         check_quick_paste_order
     );
+
+    /// The popup preview's bottom action bar stays at the exact same vertical
+    /// position whether or not transform chips (`Trim spaces`, `Strip Markdown`)
+    /// are shown, and the transform strip sits cleanly above the divider.
+    #[test]
+    fn the_popup_preview_actions_never_jump_when_transforms_appear() {
+        let remaining = Rect::from_min_size(Pos2::new(12.0, 48.0), Vec2::new(296.0, 360.0));
+        let (c0, t0, a0) = popup_preview_rects(remaining, 0.0);
+        let (c1, t1, a1) = popup_preview_rects(remaining, 26.0);
+        let (c2, t2, a2) = popup_preview_rects(remaining, 56.0);
+        assert!(t0.is_none());
+        assert_eq!(a0, a1);
+        assert_eq!(a0, a2);
+        for (content, transform, actions) in [(c1, t1.unwrap(), a1), (c2, t2.unwrap(), a2)] {
+            assert!(content.bottom() < transform.top());
+            assert!(transform.bottom() < actions.top());
+            assert_eq!(actions.bottom(), remaining.bottom());
+        }
+        assert!(c0.bottom() < a0.top());
+    }
 }

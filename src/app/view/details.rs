@@ -1119,13 +1119,60 @@ impl App {
         self.run(Command::CopyTransformed(id, paste, transform));
     }
 
+    /// Which quick transform chips apply to `it`: `(strip_markdown, trim_spaces)`.
+    pub(super) fn clip_transforms(&self, it: &Item) -> (bool, bool) {
+        let can_strip_md = it.kind == Kind::Text
+            && crate::markdown::plain(&it.text, &self.cfg.markdown_marks) != *it.text;
+        let can_trim = matches!(it.kind, Kind::Text | Kind::Link) && *it.text.trim() != *it.text;
+        (can_strip_md, can_trim)
+    }
+
+    /// How tall `clip_transform_bar_with` is for `transforms` in a strip
+    /// `width` wide; zero when no transform chip applies.
+    pub(super) fn clip_transform_bar_height(
+        &self,
+        ui: &Ui,
+        (can_strip_md, can_trim): (bool, bool),
+        width: f32,
+    ) -> f32 {
+        if !can_strip_md && !can_trim {
+            return 0.0;
+        }
+        let text_h = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size::SMALL)));
+        let row_h = icons::pill_height(text_h);
+        if can_strip_md && can_trim {
+            let fg = ui.visuals().text_color();
+            let md_w = icons::pill_width(
+                ui,
+                pill_job(&t!("details-strip-markdown"), size::SMALL, fg, None),
+            );
+            let trim_w = icons::pill_width(
+                ui,
+                pill_job(&t!("details-trim-whitespace"), size::SMALL, fg, None),
+            );
+            if md_w + TAG_GAP + trim_w > width {
+                return 2.0 * row_h + TAG_GAP;
+            }
+        }
+        row_h
+    }
+
     /// Quick one-click transform chips (`Strip Markdown`, `Trim spaces`)
     /// when applicable to `it`. Color conversion lives beside the swatch in
     /// `details_content`.
     pub(super) fn clip_transform_bar(&mut self, ui: &mut Ui, it: &Item) {
-        let can_strip_md = it.kind == Kind::Text
-            && crate::markdown::plain(&it.text, &self.cfg.markdown_marks) != *it.text;
-        let can_trim = matches!(it.kind, Kind::Text | Kind::Link) && *it.text.trim() != *it.text;
+        let transforms = self.clip_transforms(it);
+        self.clip_transform_bar_with(ui, it, transforms);
+    }
+
+    /// Draws `clip_transform_bar` using precomputed `transforms` so callers
+    /// that measure its height first don't scan `it.text` twice.
+    pub(super) fn clip_transform_bar_with(
+        &mut self,
+        ui: &mut Ui,
+        it: &Item,
+        (can_strip_md, can_trim): (bool, bool),
+    ) {
         if !can_strip_md && !can_trim {
             return;
         }
@@ -1245,7 +1292,7 @@ impl App {
         let mut facts = vec![parts.remove(0)];
         if let Some(app) = &it.app {
             // The program's own name once it is known, else its file name.
-            let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+            let program = self.programs.get_for(Some(app), it.program.as_deref());
             let name = crate::app::programs::shown_name(app, program);
             facts.push(t!("details-copied-from", app = bidi::isolate(&name)));
         }

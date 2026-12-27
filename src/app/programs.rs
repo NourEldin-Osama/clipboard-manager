@@ -27,6 +27,10 @@ pub(super) struct Programs {
     answers: Receiver<(PathBuf, Description)>,
     /// `None` while it is being read.
     known: HashMap<PathBuf, Option<Program>>,
+    /// The latest loaded path with an icon for each lower-cased file name
+    /// (e.g. `ms-teams.exe`), so older items whose MSIX version folder was
+    /// replaced still show the program's icon.
+    by_file: HashMap<String, PathBuf>,
 }
 
 impl Programs {
@@ -61,25 +65,84 @@ impl Programs {
             ask,
             answers,
             known: HashMap::new(),
+            by_file: HashMap::new(),
+        }
+    }
+
+    fn drain(&mut self) {
+        for (path, description) in self.answers.try_iter() {
+            let icon = description.icon.map(|image| {
+                let name = format!("program:{}", path.display());
+                self.ctx.load_texture(name, image, TextureOptions::LINEAR)
+            });
+            if icon.is_some() {
+                if let Some(file) = path.file_name().and_then(|f| f.to_str()) {
+                    self.by_file.insert(file.to_lowercase(), path.clone());
+                }
+            }
+            let name = description.name;
+            self.known.insert(path, Some(Program { name, icon }));
         }
     }
 
     /// The program at `path`, once it has been read. The first time it is
     /// asked for, it is read in the background.
     pub(super) fn get(&mut self, path: &Path) -> Option<&Program> {
-        for (path, description) in self.answers.try_iter() {
-            let icon = description.icon.map(|image| {
-                let name = format!("program:{}", path.display());
-                self.ctx.load_texture(name, image, TextureOptions::LINEAR)
-            });
-            let name = description.name;
-            self.known.insert(path, Some(Program { name, icon }));
-        }
+        self.drain();
         if !self.known.contains_key(path) {
             self.known.insert(path.to_path_buf(), None);
             let _ = self.ask.send(path.to_path_buf());
         }
         self.known.get(path)?.as_ref()
+    }
+
+    /// A loaded program with an icon for a lower-cased `program_key`
+    /// (`file_name` in lower case), in O(1) without scanning the history.
+    pub(super) fn get_by_file(&mut self, key: &str) -> Option<&Program> {
+        if key.is_empty() {
+            return None;
+        }
+        self.drain();
+        let path = self.by_file.get(key)?;
+        self.known.get(path)?.as_ref()
+    }
+
+    /// The program at `path`, falling back to a loaded program with the same
+    /// file name (`app`) when `path` is missing or its icon could not be read
+    /// (for example, an older Store/MSIX version path after an update).
+    pub(super) fn get_for(&mut self, app: Option<&str>, path: Option<&Path>) -> Option<&Program> {
+        if app.is_none() && path.is_none() {
+            return None;
+        }
+        self.drain();
+        let mut without_icon = false;
+        if let Some(p) = path {
+            if !self.known.contains_key(p) {
+                self.known.insert(p.to_path_buf(), None);
+                let _ = self.ask.send(p.to_path_buf());
+            } else if let Some(Some(program)) = self.known.get(p) {
+                if program.icon.is_some() {
+                    return Some(program);
+                }
+                without_icon = true;
+            }
+        }
+        if !self.by_file.is_empty() {
+            let file = app
+                .filter(|a| !a.is_empty())
+                .or_else(|| path.and_then(|p| p.file_name()?.to_str()));
+            if let Some(file) = file {
+                if let Some(fallback) = self.by_file.get(&file.to_lowercase()) {
+                    if let Some(Some(program)) = self.known.get(fallback) {
+                        return Some(program);
+                    }
+                }
+            }
+        }
+        if without_icon {
+            return path.and_then(|p| self.known.get(p)?.as_ref());
+        }
+        None
     }
 }
 
@@ -351,6 +414,46 @@ mod name_tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(files, sorted);
+    }
+
+    #[test]
+    fn missing_or_stale_path_falls_back_to_loaded_icon_for_same_file_name() {
+        let ctx = egui::Context::default();
+        let mut programs = Programs::new(ctx.clone());
+        let old = PathBuf::from(r"C:\Program Files\WindowsApps\MSTeams_old\ms-teams.exe");
+        let current = PathBuf::from(r"C:\Program Files\WindowsApps\MSTeams_new\ms-teams.exe");
+        let tex = ctx.load_texture(
+            "test-teams-icon",
+            ColorImage::new([2, 2], vec![egui::Color32::BLUE; 4]),
+            TextureOptions::LINEAR,
+        );
+        programs.known.insert(
+            old.clone(),
+            Some(Program {
+                name: "Microsoft Teams".into(),
+                icon: None,
+            }),
+        );
+        programs.known.insert(
+            current.clone(),
+            Some(Program {
+                name: "Microsoft Teams".into(),
+                icon: Some(tex),
+            }),
+        );
+        programs
+            .by_file
+            .insert("ms-teams.exe".into(), current.clone());
+        // Old MSIX path without an icon falls back to the loaded one.
+        let from_old = programs
+            .get_for(Some("ms-teams.exe"), Some(&old))
+            .expect("fallback program");
+        assert!(from_old.icon.is_some());
+        // Missing path also falls back via the app file name.
+        let from_none = programs
+            .get_for(Some("MS-TEAMS.EXE"), None)
+            .expect("fallback program without path");
+        assert!(from_none.icon.is_some());
     }
 }
 

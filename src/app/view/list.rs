@@ -657,7 +657,7 @@ impl App {
                             continue;
                         };
                         let thumb = thumb_for(it, thumbs, loader, (&mut *seen, frame));
-                        let program = it.program.as_deref().and_then(|p| programs.get(p));
+                        let program = programs.get_for(it.app.as_deref(), it.program.as_deref());
                         let resp =
                             ui.interact(rect, egui::Id::unique(("row", it.id)), Sense::CLICK);
                         let chosen = Some(it.id) == selected;

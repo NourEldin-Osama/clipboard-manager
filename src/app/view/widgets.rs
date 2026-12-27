@@ -665,7 +665,9 @@ pub(crate) fn steady_list<R>(
         true => None,
         false => ui.data(|d| d.get_temp::<f32>(id)),
     };
-    let area = egui::ScrollArea::vertical().max_height(kept.unwrap_or(max_height));
+    let area = egui::ScrollArea::vertical()
+        .max_height(kept.unwrap_or(max_height))
+        .min_scrolled_height(0.0);
     let area = match kept {
         Some(_) => area.auto_shrink([false, false]),
         None => area,
@@ -1220,9 +1222,15 @@ mod tests {
         list_height(&ctx, false, 9);
         assert_eq!(list_height(&ctx, false, 9), 100.0, "a longer list");
         assert_eq!(list_height(&ctx, false, 2), 100.0, "narrowed again");
+        let one = list_height(&ctx, true, 1);
         assert!(
-            list_height(&ctx, true, 1) < full,
-            "opened again with one row"
+            (20.0..30.0).contains(&one),
+            "opened again with one row: {one}"
+        );
+        assert_eq!(
+            list_height(&ctx, false, 1),
+            one,
+            "stays one row tall on later frames"
         );
     }
 }

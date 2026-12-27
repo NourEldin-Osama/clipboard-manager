@@ -4,6 +4,17 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.16.1
+
+- Keep the "+N tags" button on the same row as the tag pills by fitting as
+  many tags as fit on one line, and size its dropdown to the tags it holds
+  (up to four rows before scrolling).
+- Keep the quick popup's Copy/Paste action bar steady at the bottom of the
+  preview pane; Trim spaces and Strip Markdown now sit above the divider.
+- Show up-to-date program icons in the Programs filter menu, button and
+  older copies when Store/MSIX apps such as Microsoft Teams or Snipping
+  Tool update their install folder.
+
 ## 0.16.0
 
 - Name any item with F2 or with Add a name in its details, and find it by

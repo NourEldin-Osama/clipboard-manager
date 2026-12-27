@@ -548,14 +548,42 @@ impl App {
         let folded = self.weaker_folded();
         let mut found: Vec<ProgramChoice> = Vec::new();
         let mut at: std::collections::HashMap<String, usize> = Default::default();
-        for it in self.library.items() {
+        let mut tried_paths: std::collections::HashSet<&std::path::Path> = Default::default();
+        // Walk newest-first so updated Store/MSIX apps pick their current
+        // executable path first, and keep checking distinct paths on older
+        // copies only while an entry still lacks an icon.
+        for it in self.library.items().iter().rev() {
             let key = crate::search::program_key(it);
             if let Some(&index) = at.get(&key) {
                 found[index].count += 1;
+                if found[index].icon.is_none() {
+                    if let Some(path) = it.program.as_deref() {
+                        if tried_paths.insert(path) {
+                            if let Some(program) =
+                                self.programs.get_for(it.app.as_deref(), Some(path))
+                            {
+                                if let Some(icon) = &program.icon {
+                                    found[index].icon = Some(icon.clone());
+                                    if !found[index].file.is_empty() {
+                                        found[index].name = program.name.clone();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let file = it.app.clone().unwrap_or_default();
-            let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+            if let Some(path) = it.program.as_deref() {
+                tried_paths.insert(path);
+            }
+            let program = if file.is_empty() {
+                None
+            } else {
+                self.programs
+                    .get_for(it.app.as_deref(), it.program.as_deref())
+            };
             let name = if file.is_empty() {
                 t!("filter-program-none")
             } else {
@@ -583,40 +611,67 @@ impl App {
     /// The own name and icon of the program `key` (a `program_key`), for the
     /// menu's button while it is the only one picked.
     fn program_name_and_icon(&mut self, key: &str) -> (String, Option<TextureHandle>) {
-        let item = self
-            .library
-            .items()
-            .iter()
-            .find(|it| crate::search::program_key(it) == key)
-            .cloned();
-        let Some(app) = item.as_ref().and_then(|it| it.app.as_deref()) else {
+        if key.is_empty() {
             return (t!("filter-program-none"), None);
-        };
-        let program = item
-            .as_ref()
-            .and_then(|it| it.program.as_deref())
-            .and_then(|p| self.programs.get(p));
-        let name = crate::app::programs::shown_name(app, program);
-        (name, program.and_then(|p| p.icon.clone()))
+        }
+        // Fast path: once an icon is loaded for this program key, return in
+        // O(1) without scanning the history on every frame.
+        if let Some(program) = self.programs.get_by_file(key) {
+            return (program.name.clone(), program.icon.clone());
+        }
+        let mut fallback_app: Option<String> = None;
+        let mut fallback_name: Option<String> = None;
+        let mut tried_paths: std::collections::HashSet<&std::path::Path> = Default::default();
+        for it in self.library.items().iter().rev() {
+            let Some(app) = it.app.as_deref() else {
+                continue;
+            };
+            let matches_key = if app.is_ascii() && key.is_ascii() {
+                app.eq_ignore_ascii_case(key)
+            } else {
+                app.to_lowercase() == key
+            };
+            if !matches_key {
+                continue;
+            }
+            if fallback_app.is_none() {
+                fallback_app = Some(app.to_string());
+            }
+            let Some(path) = it.program.as_deref() else {
+                continue;
+            };
+            if !tried_paths.insert(path) {
+                continue;
+            }
+            if let Some(program) = self.programs.get_for(Some(app), Some(path)) {
+                if let Some(icon) = program.icon.clone() {
+                    return (program.name.clone(), Some(icon));
+                }
+                if fallback_name.is_none() {
+                    fallback_name = Some(program.name.clone());
+                }
+            }
+        }
+        let name = fallback_name.unwrap_or_else(|| match fallback_app.as_deref() {
+            Some(app) => crate::app::programs::tidy(app),
+            None => t!("filter-program-none"),
+        });
+        (name, None)
     }
 
-    /// The most used tags as filters after the kind chips; the rest in a menu.
+    /// The most used tags as filters after the kind chips; as many as fit on
+    /// one row alongside "+N tags", and the rest in that menu.
     pub(super) fn tag_chips(&mut self, ui: &mut Ui) {
         const DIMMED: f32 = 0.45;
         let tags = self.library.all_tags();
         if tags.is_empty() {
             return;
         }
-        const SHOWN: usize = 6;
         let mut clicked: Option<String> = None;
         let mut delete: Option<String> = None;
         let active = self.list.tag_filter.clone();
         let is_active = |t: &str| active.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(t));
-        // The active tag always shows, even when it isn't among the most used.
-        let mut shown: Vec<&(String, usize)> = tags.iter().take(SHOWN).collect();
-        if let Some(a) = tags.iter().skip(SHOWN).find(|(t, _)| is_active(t)) {
-            shown.push(a);
-        }
+        let active_idx = tags.iter().position(|(t, _)| is_active(t));
         // A tag counts what choosing it would show (D96).
         let folded = self.weaker_folded();
         let counts = self.filter_counts.as_ref();
@@ -636,11 +691,37 @@ impl App {
                 n,
             )
         };
-        let first_width = shown
-            .first()
-            .map_or(0.0, |(t, all)| icons::pill_width(ui, tag_job(t, *all).0));
-        tags_divider(ui, first_width);
-        for (t, all) in &shown {
+        let gap = ui.spacing().item_spacing.x;
+        let mut cached_widths: Vec<Option<f32>> = vec![None; tags.len()];
+        let min_width = tags_min_row_width(
+            tags.len(),
+            active_idx,
+            gap,
+            &mut |i| {
+                *cached_widths[i].get_or_insert_with(|| {
+                    let (t, all) = &tags[i];
+                    icons::pill_width(ui, tag_job(t, *all).0)
+                })
+            },
+            &|count| more_tags_width(ui, count),
+        );
+        tags_divider(ui, min_width + TAG_WRAP_MARGIN);
+        let room = ui.available_size_before_wrap().x;
+        let (shown_idx, rest_idx) = fit_tags_in_row(
+            tags.len(),
+            active_idx,
+            gap,
+            &mut |i| {
+                *cached_widths[i].get_or_insert_with(|| {
+                    let (t, all) = &tags[i];
+                    icons::pill_width(ui, tag_job(t, *all).0)
+                })
+            },
+            &|count| more_tags_width(ui, count),
+            room,
+        );
+        for i in shown_idx {
+            let (t, all) = &tags[i];
             let sel = is_active(t);
             let (job, n) = tag_job(t, *all);
             let dim = n == 0 && !sel;
@@ -674,13 +755,10 @@ impl App {
                 }
             });
         }
-        let rest: Vec<&(String, usize)> = tags
-            .iter()
-            .skip(SHOWN)
-            .filter(|(t, _)| !is_active(t))
-            .collect();
+        let rest: Vec<&(String, usize)> = rest_idx.into_iter().map(|i| &tags[i]).collect();
         if !rest.is_empty() {
-            let more = mode_button(ui, &t!("tags-more", count = rest.len()), false);
+            let active_in_rest = rest.iter().any(|(t, _)| is_active(t));
+            let more = mode_button(ui, &t!("tags-more", count = rest.len()), active_in_rest);
             let opened = more.clicked();
             // A long list gets a search at its top, as the programs' has; a
             // click in it keeps the menu open.
@@ -689,6 +767,7 @@ impl App {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     ui.set_width(MENU_W);
+                    ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
                     let mut words = Vec::new();
                     if searched {
                         let hint = t!("tags-search");
@@ -730,6 +809,116 @@ impl App {
     }
 }
 
+/// Slight margin kept when fitting tags onto a row so rounding never pushes
+/// the last pill or "+N tags" onto a new line.
+const TAG_WRAP_MARGIN: f32 = 0.5;
+
+/// How wide the "+N tags" menu button is for `count` hidden tags.
+fn more_tags_width(ui: &Ui, count: usize) -> f32 {
+    let label = t!("tags-more", count = count);
+    let g = ui.fonts_mut(|f| {
+        f.layout_job(bidi::job(
+            &label,
+            FontId::proportional(size::CONTROL),
+            Color32::PLACEHOLDER,
+        ))
+    });
+    mode_button_width(g.size().x, false)
+}
+
+/// The least width `count` tags need to share the filters' row: all of them,
+/// or, when that is wider, one tag (the active one if any, else the most
+/// used) alongside "+N tags" for the rest. Measures tags lazily and stops as
+/// soon as their sum reaches the one-tag fallback.
+fn tags_min_row_width(
+    count: usize,
+    active_idx: Option<usize>,
+    gap: f32,
+    tag_width: &mut impl FnMut(usize) -> f32,
+    more_width: &impl Fn(usize) -> f32,
+) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    if count == 1 {
+        return tag_width(0);
+    }
+    let must = active_idx.unwrap_or(0);
+    let one_and_more = tag_width(must) + gap + more_width(count - 1);
+    let mut all = 0.0;
+    for i in 0..count {
+        if i > 0 {
+            all += gap;
+        }
+        all += tag_width(i);
+        if all >= one_and_more {
+            return one_and_more;
+        }
+    }
+    all
+}
+
+/// Splits `count` tags into indices shown inline and indices hidden behind
+/// "+N tags" so every shown pill and the "+N tags" button fit in `room` on
+/// one row. Keeps `active_idx` inline whenever at least one tag fits, and
+/// measures only the prefix that can fit in `room`.
+fn fit_tags_in_row(
+    count: usize,
+    active_idx: Option<usize>,
+    gap: f32,
+    tag_width: &mut impl FnMut(usize) -> f32,
+    more_width: &impl Fn(usize) -> f32,
+    room: f32,
+) -> (Vec<usize>, Vec<usize>) {
+    if count == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let budget = (room - TAG_WRAP_MARGIN).max(0.0);
+    // Measure only the leading tags that could fit in `budget` (plus the
+    // active tag if it lies beyond them).
+    let mut prefix_sums = Vec::with_capacity(count.min(16) + 1);
+    prefix_sums.push(0.0);
+    let mut sum = 0.0;
+    let mut all_fit = true;
+    for i in 0..count {
+        sum += tag_width(i);
+        prefix_sums.push(sum);
+        if sum + gap * i as f32 > budget {
+            all_fit = false;
+            break;
+        }
+    }
+    if all_fit {
+        return ((0..count).collect(), Vec::new());
+    }
+    // `prefix_sums.len() - 1` is the first tag count whose tags alone exceed
+    // `budget`, so no larger count can fit (with or without `active_idx`).
+    let limit = (prefix_sums.len() - 1).min(count - 1);
+    let active_w = active_idx.filter(|&a| a >= limit).map(&mut *tag_width);
+    for shown_count in (1..=limit).rev() {
+        let tags_w = match active_idx {
+            Some(a) if a >= shown_count => {
+                let aw = active_w.unwrap_or_else(|| tag_width(a));
+                prefix_sums[shown_count - 1] + aw
+            }
+            _ => prefix_sums[shown_count],
+        };
+        let rest_count = count - shown_count;
+        let used = tags_w + gap * shown_count as f32 + more_width(rest_count);
+        if used <= budget {
+            let shown: Vec<usize> = match active_idx {
+                Some(a) if a >= shown_count => {
+                    (0..shown_count - 1).chain(std::iter::once(a)).collect()
+                }
+                _ => (0..shown_count).collect(),
+            };
+            let rest = (0..count).filter(|i| !shown.contains(i)).collect();
+            return (shown, rest);
+        }
+    }
+    (Vec::new(), (0..count).collect())
+}
+
 /// The room on each side of the line between the filters and the tags.
 const TAGS_DIVIDER_ROOM: f32 = space::SMALL;
 
@@ -758,8 +947,12 @@ fn tags_divider(ui: &mut Ui, first_width: f32) {
 /// Up to this many tags in the "+N tags" menu, it has no search.
 const TAGS_WITHOUT_SEARCH: usize = 8;
 
+/// How many tags the "+N tags" menu shows at once before it scrolls.
+const TAG_LIST_ROWS: usize = 4;
+
 /// How tall the "+N tags" menu's list grows before it scrolls.
-const TAG_LIST_HEIGHT: f32 = 320.0;
+const TAG_LIST_HEIGHT: f32 =
+    TAG_LIST_ROWS as f32 * menus::ROW + (TAG_LIST_ROWS - 1) as f32 * menus::ROW_GAP;
 
 /// Between two filter chips, and between their rows when they wrap.
 const FILTER_GAP: f32 = 4.0;
@@ -1287,6 +1480,224 @@ mod tests {
         the_tags_line_stays_with_the_first_tag_in_arabic,
         check_tags_divider
     );
+
+    /// Across filter-bar widths and leading filter widths, every shown tag
+    /// pill and the "+N tags" button stay on one row inside the filters'
+    /// room, and an active overflow tag is kept visible on that row.
+    fn check_tags_stay_on_one_row() {
+        let ctx = egui::Context::default();
+        add_fonts(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let tags = [
+            ("API Key", 4usize),
+            ("iSaned", 2),
+            ("OpenRouter", 2),
+            ("Dev Backend", 1),
+            ("email", 1),
+            ("NVIDIA", 1),
+            ("Store", 1),
+        ];
+        for active_idx in [None, Some(6)] {
+            for total_width in (360..=1200).step_by(23).map(|n| n as f32) {
+                let room = Rect::from_min_size(Pos2::new(16.0, 20.0), Vec2::new(total_width, 28.0));
+                let filled = 260.0_f32.min(total_width - 100.0);
+                let mut rects: Vec<Rect> = Vec::new();
+                let mut shown_out: Vec<usize> = Vec::new();
+                let mut rest_out: Vec<usize> = Vec::new();
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let mut row = filter_chips_ui(ui, room);
+                    row.allocate_exact_size(Vec2::new(filled, 28.0), Sense::hover());
+                    let fg = row.visuals().text_color();
+                    let weak = row.visuals().weak_text_color();
+                    let widths: Vec<f32> = tags
+                        .iter()
+                        .map(|(t, n)| {
+                            icons::pill_width(
+                                &row,
+                                pill_job(t, size::CONTROL, fg, Some((n.to_string(), weak))),
+                            )
+                        })
+                        .collect();
+                    let gap = row.spacing().item_spacing.x;
+                    let min_width = tags_min_row_width(
+                        widths.len(),
+                        active_idx,
+                        gap,
+                        &mut |i| widths[i],
+                        &|c| more_tags_width(&row, c),
+                    );
+                    tags_divider(&mut row, min_width + TAG_WRAP_MARGIN);
+                    let avail = row.available_size_before_wrap().x;
+                    let (shown, rest) = fit_tags_in_row(
+                        widths.len(),
+                        active_idx,
+                        gap,
+                        &mut |i| widths[i],
+                        &|c| more_tags_width(&row, c),
+                        avail,
+                    );
+                    for &i in &shown {
+                        let (t, n) = tags[i];
+                        let job = pill_job(t, size::CONTROL, fg, Some((n.to_string(), weak)));
+                        let r = icons::pill(
+                            &mut row,
+                            Icon::Tag,
+                            job,
+                            tag_color(t),
+                            active_idx == Some(i),
+                        );
+                        rects.push(r.rect);
+                    }
+                    if !rest.is_empty() {
+                        let r = mode_button(&mut row, &t!("tags-more", count = rest.len()), false);
+                        rects.push(r.rect);
+                    }
+                    shown_out = shown;
+                    rest_out = rest;
+                });
+                output.textures_delta.clear();
+                let at = format!(
+                    "rtl {}, active {active_idx:?}, width {total_width}: shown {shown_out:?}, rest {rest_out:?}, rects {rects:?}",
+                    i18n::rtl()
+                );
+                assert_eq!(shown_out.len() + rest_out.len(), tags.len(), "{at}");
+                assert!(!rects.is_empty(), "{at}");
+                let y = rects[0].center().y;
+                for r in &rects {
+                    assert!(
+                        (r.center().y - y).abs() < 0.5,
+                        "wrapped onto another row: {at}"
+                    );
+                    assert!(
+                        r.left() >= room.left() - 0.5 && r.right() <= room.right() + 0.5,
+                        "outside filters room: {at}"
+                    );
+                }
+                if let Some(a) = active_idx {
+                    if !shown_out.is_empty() {
+                        assert!(shown_out.contains(&a), "active tag hidden: {at}");
+                    }
+                }
+            }
+        }
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        the_tags_and_more_button_stay_on_one_row,
+        the_tags_and_more_button_stay_on_one_row_right_to_left,
+        the_tags_and_more_button_stay_on_one_row_in_arabic,
+        check_tags_stay_on_one_row
+    );
+
+    #[test]
+    fn fitting_many_tags_only_measures_the_visible_prefix() {
+        let mut measured = 0usize;
+        let more_calls = std::cell::Cell::new(0usize);
+        let (shown, rest) = fit_tags_in_row(
+            200,
+            Some(150),
+            4.0,
+            &mut |_| {
+                measured += 1;
+                80.0
+            },
+            &|_| {
+                more_calls.set(more_calls.get() + 1);
+                75.0
+            },
+            420.0,
+        );
+        assert_eq!(shown, [0, 1, 2, 150]);
+        assert_eq!(rest.len(), 196);
+        assert!(measured <= 8, "measured {measured} tags out of 200");
+        assert!(
+            more_calls.get() <= 4,
+            "measured +N tags {} times",
+            more_calls.get()
+        );
+    }
+
+    /// The "+N tags" menu's list fits 1 to 4 tags to their exact height with
+    /// no trailing blank space, and caps at 4 rows (scrolling) for more.
+    #[test]
+    fn the_tags_menu_fits_up_to_four_rows_before_scrolling() {
+        let ctx = egui::Context::default();
+        let measure = |rows: usize| -> (f32, f32) {
+            let mut list_h = 0.0;
+            let mut popup_h = 0.0;
+            let id = egui::Id::unique(("tags-menu-btn", rows));
+            for step in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let (_, button) =
+                            ui.allocate_exact_size(Vec2::new(80.0, 28.0), Sense::click());
+                        if step == 0 {
+                            egui::Popup::open_id(ui.ctx(), id);
+                        }
+                        let opened = step == 0;
+                        let resp = egui::Popup::menu(&button)
+                            .id(id)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                ui.set_width(MENU_W);
+                                ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
+                                let list = ui.scope(|ui| {
+                                    steady_list(
+                                        ui,
+                                        id.with("list"),
+                                        opened,
+                                        TAG_LIST_HEIGHT,
+                                        |ui| {
+                                            for i in 0..rows {
+                                                let label = format!("Tag {i}   1");
+                                                icons::menu_item(ui, Icon::Tag, &label);
+                                            }
+                                        },
+                                    );
+                                });
+                                list_h = list.response.rect.height();
+                            });
+                        if let Some(inner) = resp {
+                            popup_h = inner.response.rect.height();
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            (list_h, popup_h)
+        };
+        let (one_list, one_popup) = measure(1);
+        assert!(
+            (one_list - menus::ROW).abs() < 1.0,
+            "1 row list: got {one_list}, expected {}",
+            menus::ROW
+        );
+        assert!(
+            one_popup < menus::ROW + 24.0,
+            "1 row popup has no blank space below it: got {one_popup}"
+        );
+        for rows in 2..=TAG_LIST_ROWS {
+            let expected = rows as f32 * menus::ROW + (rows - 1) as f32 * menus::ROW_GAP;
+            let (list_h, _) = measure(rows);
+            assert!(
+                (list_h - expected).abs() < 1.0,
+                "{rows} rows: got {list_h}, expected {expected}"
+            );
+        }
+        for rows in [TAG_LIST_ROWS + 1, 10] {
+            let (list_h, _) = measure(rows);
+            assert!(
+                (list_h - TAG_LIST_HEIGHT).abs() < 1.0,
+                "{rows} rows: got {list_h}, expected {TAG_LIST_HEIGHT}"
+            );
+        }
+    }
 
     #[test]
     fn the_programs_menu_puts_the_most_copies_first_and_finds_by_either_name() {

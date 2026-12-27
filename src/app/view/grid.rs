@@ -533,7 +533,7 @@ impl App {
                 let chosen = Some(it.id) == selected;
                 // Selected alone or together with others.
                 let lit = chosen || marked.contains(&it.id);
-                let program = it.program.as_deref().and_then(|p| programs.get(p));
+                let program = programs.get_for(it.app.as_deref(), it.program.as_deref());
                 set_item_widget_info(&resp, it, program, hit.by_meaning, lit);
                 let hot = !menu_open && ui.rect_contains_pointer(rect);
                 let relevance = relevance_level(hit);

@@ -448,7 +448,7 @@ impl App {
                 }
             }
             Action::IgnoreApp(app) => {
-                let program = it.program.as_deref().and_then(|p| self.programs.get(p));
+                let program = self.programs.get_for(Some(&app), it.program.as_deref());
                 let name = crate::app::programs::shown_name(&app, program);
                 self.ask_to_ignore_app(&app, &name, in_popup, by_key);
             }
