@@ -4,6 +4,33 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.17.0
+
+- The menu beside Paste and Copy now offers what fits the item, the
+  likely actions first, each with its own colored symbol:
+  - Text: sort, number or join its lines, remove empty or repeated
+    lines, change its case, remove Arabic diacritics, or hide passwords,
+    keys and emails in it.
+  - Code and JSON: tidy or minify JSON, turn it into YAML, encode or
+    decode Base64, or copy it as a Markdown code block.
+  - Links: remove tracking parts, copy only the site, copy as a Markdown
+    or HTML link, open in a private window, or show a QR code.
+  - Images: copy as a file, JPEG or WebP, half the size, turned, or
+    without hidden details such as the place it was taken.
+  - Files and copied paths: open the file, show it in Explorer, open it
+    in Terminal or a code editor, or copy its path in another form.
+- Search in the menu, move with the arrow keys and press Enter. A strip
+  at the bottom shows the result before you copy it.
+- Combine, beside the menu's search, puts several actions together into
+  one result. Save the ones you use often under a name.
+- The one or two likeliest actions also show as buttons under the text.
+- Ctrl+Shift+R repeats the last action on the selected item.
+- Type as keystrokes writes the text into programs that don't let you
+  paste.
+- Find and replace while editing a text.
+- Fixed: after a change of theme, or after long use, some small texts
+  showed pieces of other letters.
+
 ## 0.16.1
 
 - Keep the "+N tags" button on the same row as the tag pills by fitting as
