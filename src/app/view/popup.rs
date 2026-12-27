@@ -130,8 +130,10 @@ impl App {
                 }
                 self.scroll_to_selected = true;
             }
-            // A question the popup asked goes with it, answered no.
+            // A question the popup asked goes with it, answered no, and any
+            // QR modal opened from it closes with it.
             super::messages::close_question(&mut self.messages.list, true);
+            self.qr_modal = None;
         }
     }
 
@@ -410,12 +412,12 @@ impl App {
         });
         ui.add_space(space::SMALL);
         // Pin the bottom action bar to a fixed height so Copy and the quiet
-        // buttons never jump vertically when an item shows transform chips
-        // (`Trim spaces`, `Strip Markdown`). Transform chips sit above the
-        // divider line instead.
+        // buttons never jump vertically when an item shows contextual quick
+        // pills. Quick pills (max 2) sit above the divider line instead.
         let remaining = ui.available_rect_before_wrap();
-        let transforms = self.clip_transforms(&it);
-        let transform_h = self.clip_transform_bar_height(ui, transforms, remaining.width());
+        let actions = self.item_actions(&it);
+        let transform_h =
+            self.quick_pills_height(ui, &actions.quick_pills, remaining.width(), true);
         let (content_rect, transform_rect, actions_rect) =
             popup_preview_rects(remaining, transform_h);
         let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
@@ -447,7 +449,7 @@ impl App {
             });
         if let Some(transform_rect) = transform_rect {
             let mut transform_ui = ui.new_child(egui::UiBuilder::new().max_rect(transform_rect));
-            self.clip_transform_bar_with(&mut transform_ui, &it, transforms);
+            self.quick_pills_bar(&mut transform_ui, &it, &actions.quick_pills, true);
         }
         let mut actions_ui = ui.new_child(egui::UiBuilder::new().max_rect(actions_rect));
         actions_ui.painter().hline(
@@ -463,7 +465,9 @@ impl App {
             // The popup's bar names the program already.
             main.text = t!("item-paste");
         }
-        let shapes = self.text_shapes(&it);
+        let marks = self.cfg.markdown_marks;
+        let presets = self.cfg.combine_presets.clone();
+        let can_append = self.can_append_to_newest(&it);
         let keys = self.cfg.keys.clone();
         let mut copy_action = None;
         let mut toggle_pin = false;
@@ -475,7 +479,16 @@ impl App {
             ui.spacing_mut().item_spacing.x = gap;
             let quiet_buttons = if can_edit { 3.0 } else { 2.0 };
             let quiet_width = quiet_buttons * (details::BUTTON_HEIGHT + gap) - gap;
-            copy_action = details::main_button(ui, &ways, &shapes, quiet_width);
+            copy_action = details::main_button(
+                ui,
+                &it,
+                &ways,
+                &actions.shapes,
+                &presets,
+                can_append,
+                &marks,
+                quiet_width,
+            );
             // At the far end, in reading order, as Tab goes through them.
             ui.add_space((ui.available_width() - quiet_width).max(0.0));
             let mut quiet = |icon: Icon, tip: &str, color: Option<Color32>| {
@@ -497,7 +510,7 @@ impl App {
         });
         ui.advance_cursor_after_rect(remaining);
         if let Some(picked) = copy_action {
-            self.put_back(it.id, picked);
+            self.put_back(ui.ctx(), &it, picked);
         }
         if toggle_pin {
             self.run(Command::Pin(it.id));
@@ -636,6 +649,7 @@ impl App {
             .show(ui, |ui| self.list(ui, true));
         self.toasts(&ctx, true);
         self.keys_sheet(&ctx, true);
+        self.qr_modal_ui(&ctx);
         // Settings opened here, by a link in the empty list, need the full window.
         if !had_settings && self.settings.draft.is_some() {
             self.win.show_full();

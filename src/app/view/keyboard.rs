@@ -409,6 +409,13 @@ impl App {
         if egui::Popup::is_any_open(ctx) {
             return;
         }
+        // QR code modal takes keys while open; Esc closes it.
+        if self.qr_modal.is_some() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                self.qr_modal = None;
+            }
+            return;
+        }
         // What is new takes the keys while it is open; Esc closes it.
         if self.whats_new_open && !in_popup {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -530,6 +537,17 @@ impl App {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A))
         {
             self.mark_all();
+        }
+        // Ctrl+Shift+R repeats the last applied text transform or Combine chain.
+        if !typing
+            && self.last_transform.is_some()
+            && ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::R)
+            })
+        {
+            if let Some(id) = self.list.selected {
+                self.run(Command::RepeatLastTransform(id));
+            }
         }
         // Shift+F10 opens the selected item's menu, as in other programs.
         let menu = !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::F10));

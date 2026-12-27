@@ -414,6 +414,140 @@ item-shape-lines =
         [many] { $count } سطرًا
        *[other] { $count } سطر
     }
+item-shape-count =
+    { $count ->
+        [one] نتيجة واحدة
+        [two] نتيجتان
+        [few] { $count } نتائج
+        [many] { $count } نتيجة
+       *[other] { $count } نتيجة
+    }
+group-format-convert = تنسيق وتحويل
+group-cleanup = تنظيف
+group-arabic = عربي
+group-lines-case = الأسطر وحالة الأحرف
+group-smart = كشف ذكي
+group-developer = أدوات المطورين
+group-link-clean = تنظيف وفتح
+group-link-copy-as = نسخ بصيغة
+group-image-copy = نسخ وتصدير
+group-image-export = تحسين وقراءة
+group-file-paths = نسخ المسارات
+group-file-actions = فتح وقراءة
+combine-toggle = دمج
+combine-select-hint = اختر عدة تحويلات معًا
+combine-shift-hint = Shift+نقرة للدمج
+combine-live-preview = معاينة فورية
+combine-stats = { $lines } · { $chars }
+combine-copy-result = نسخ النتيجة ({ $count })
+combine-paste-result = لصق النتيجة ({ $count })
+combine-empty-result = هذه التحويلات تترك النص فارغًا
+combine-save-preset = حفظ كوصفة
+combine-reset = مسح
+menu-filter-hint = ابحث في الإجراءات…
+menu-filter-empty = لا توجد إجراءات مطابقة
+group-presets = وصفات محفوظة
+preset-steps =
+    { $count ->
+        [one] خطوة واحدة
+        [two] خطوتان
+        [few] { $count } خطوات
+        [many] { $count } خطوة
+       *[other] { $count } خطوة
+    }
+preset-delete = حذف الوصفة
+preset-name-hint = اسم الوصفة…
+item-append-newest = دمج مع أحدث عنصر
+item-paste-keystrokes = كتابة النص كضغطات مفاتيح
+item-show-qr = إظهار رمز QR
+qr-modal-title = امسح رمز QR
+editor-find-replace = بحث واستبدال
+editor-find-hint = بحث عن…
+editor-replace-hint = استبدال بـ…
+editor-regex = تعبير نمطي
+editor-replace-all = استبدال الكل
+item-shape-numbered-list = قائمة مرقّمة (1. 2. 3.)
+item-shape-join-comma = دمج بفاصلة
+item-shape-quote-lines = تنصيص كل سطر
+item-shape-reverse-lines = عكس ترتيب الأسطر
+item-shape-count-dupes = عدّ الأسطر المكررة
+item-shape-sha256 = نسخ بصمة SHA-256
+item-shape-inspect-uuid = تحليل UUID / ULID
+item-shape-explain-cron = شرح جدول Cron
+item-shape-curl-json = تحويل cURL إلى JSON
+item-shape-table-md = تحويل إلى جدول Markdown
+item-shape-table-json = تحويل الجدول إلى JSON
+item-shape-mask-secrets = إخفاء الأسرار والإيميلات
+item-shape-url-path = نسخ المسار فقط
+item-shape-url-curl = نسخ كأمر cURL
+item-shape-url-defang = تعطيل الرابط للمشاركة الآمنة
+item-shape-url-refang = استعادة الرابط المعطّل
+item-image-copy-markdown = نسخ كصورة Markdown
+item-image-copy-webp = نسخ بصيغة WebP
+item-image-trim-borders = قص الهوامش الفارغة
+item-image-strip-exif = إزالة بيانات EXIF
+item-file-copy-wsl = نسخ مسار WSL
+item-file-open-editor = فتح في { $editor }
+item-file-copy-hash = نسخ بصمة SHA-256
+item-file-copy-meta = نسخ معلومات الملف
+item-meta-folder = مجلد
+item-shape-minify-json = ضغط JSON في سطر
+item-shape-json-yaml = نسخ بصيغة YAML
+item-shape-code-block = نسخ كـ Markdown code block
+item-shape-code-block-short = نسخ كـ ```{ $lang }
+item-shape-escape-json = هروب كنص JSON
+item-shape-unescape-json = فك هروب النص
+item-shape-encode-base64 = ترميز Base64
+item-shape-decode-base64 = فك Base64
+item-shape-decode-jwt = فك محتوى JWT
+item-shape-unix-date = تحويل طابع Unix لتاريخ
+item-shape-color-hsl = نسخ بصيغة HSL
+item-shape-extract-urls = استخراج الروابط
+item-shape-extract-emails = استخراج الإيميلات
+item-shape-collapse-spaces = ضغط المسافات الزائدة
+item-shape-remove-empty = حذف الأسطر الفارغة
+item-shape-strip-html = إزالة وسوم HTML
+item-shape-normalize-arabic = توحيد الحروف العربية
+item-shape-remove-tashkeel = إزالة التشكيل
+item-shape-digits-latin = أرقام ١٢٣ ← 123
+item-shape-digits-arabic = أرقام 123 ← ١٢٣
+item-shape-dedupe-lines = حذف الأسطر المكررة
+item-shape-sort-lines = ترتيب الأسطر أبجديًا
+item-shape-bullet-list = قائمة نقطية (- )
+item-shape-title = بداية كل كلمة كبيرة
+item-shape-camel = camelCase
+item-shape-snake = snake_case
+item-shape-kebab = kebab-case
+item-shape-clean-url = حذف معاملات التتبع
+item-shape-clean-url-short = تنظيف الرابط
+item-shape-url-no-query = نسخ بدون الاستعلام
+item-shape-url-decode = فك ترميز الرابط
+item-open-link-private = فتح في نافذة خاصة
+item-shape-url-domain = نسخ النطاق فقط
+item-shape-url-markdown = نسخ كرابط Markdown
+item-shape-url-html = نسخ كرابط HTML
+item-shape-url-query-json = معاملات الرابط كـ JSON
+item-image-copy-file = نسخ كملف
+item-image-copy-base64 = نسخ كـ Base64 Data URL
+item-image-copy-base64-short = نسخ Base64
+item-image-copy-jpeg = نسخ JPEG مضغوط
+item-image-copy-resized = نسخ بنصف الحجم (≤1280px)
+item-image-rotate-90 = نسخ مدوّر 90°
+item-image-read-again = إعادة قراءة النص
+item-file-copy-path = نسخ المسار
+item-file-copy-paths = نسخ المسارات
+item-file-copy-quoted = نسخ المسار بعلامات تنصيص
+item-file-copy-slashes = نسخ بشرطة مائلة /
+item-file-copy-names =
+    { $count ->
+        [one] نسخ اسم الملف
+       *[other] نسخ أسماء الملفات
+    }
+item-file-open = فتح الملف
+item-file-open-terminal = فتح في Terminal
+item-file-copy-contents = نسخ محتوى الملف
+item-path-open-explorer = فتح في File Explorer
+item-path-reveal-explorer = إظهار في File Explorer
 details-code-lines =
     { $count ->
         [one] سطر برمجي واحد
@@ -992,6 +1126,12 @@ error-copying = تعذّر النسخ: { $error }
 error-clipboard-busy = تعذّر النسخ: برنامج آخر يُبقي الحافظة مفتوحة. حاول مرة أخرى.
 error-opening-folder = تعذّر فتح المجلد: { $error }
 error-opening-in-photos = تعذّر فتح الصورة في تطبيق الصور: { $error }
+error-private-browser = تعذّر فتح نافذة خاصة في المتصفح.
+error-not-a-file = هذا المسار ليس ملفًا عاديًا.
+error-file-too-large = حجم الملف أكبر من 256 كيلوبايت.
+error-file-too-large-hash = حجم الملف أكبر من 64 ميجابايت.
+error-no-editor = لم يُعثر على محرر كود مدعوم (VS Code أو Cursor).
+error-no-target-window = افتح برنامجًا آخر أولًا لكتابة النص فيه.
 error-background-crash = توقفت مهمة في الخلفية بسبب خطأ. التفاصيل في ملف السجل.
 error-tray-unavailable = أيقونة علبة النظام غير متاحة: { $error }
 error-start-at-sign-in = تعذّر تغيير «التشغيل عند تسجيل الدخول»: { $error }
@@ -1243,3 +1383,7 @@ item-trim-whitespace = قص المسافات
 card-code = كود
 filter-inline-remove = إزالة الفلتر
 toast-clip-saved = تم تحديث النص
+toast-preset-saved = تم حفظ الوصفة
+toast-transform-empty = هذا التحويل لا ينطبق على هذا العنصر
+toast-type-failed = تعذّرت كتابة النص في تلك النافذة.
+toast-type-admin = ذلك البرنامج يعمل كمسؤول، لذا لا يستطيع التطبيق الكتابة فيه.

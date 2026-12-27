@@ -683,7 +683,7 @@ pub fn copy_text(text: &str) -> anyhow::Result<()> {
     write(|cb| cb.set_text(text))
 }
 
-fn copy_image(img: &image::RgbaImage) -> anyhow::Result<()> {
+pub fn copy_image(img: &image::RgbaImage) -> anyhow::Result<()> {
     write(|cb| {
         cb.set_image(arboard::ImageData {
             width: img.width() as usize,
@@ -693,7 +693,7 @@ fn copy_image(img: &image::RgbaImage) -> anyhow::Result<()> {
     })
 }
 
-fn copy_files(files: &[PathBuf]) -> anyhow::Result<()> {
+pub fn copy_files(files: &[PathBuf]) -> anyhow::Result<()> {
     write(|cb| cb.set().file_list(files))
 }
 

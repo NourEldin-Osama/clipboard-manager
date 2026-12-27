@@ -18,22 +18,29 @@ fn copies_folder() -> PathBuf {
         .join("photos")
 }
 
-/// The name of the `n`th copy of item `id`'s picture: clip-12.png, then
-/// clip-12-2.png and so on while Photos still holds the earlier ones.
-fn copy_name(id: u64, n: u32) -> String {
+/// The name of the `n`th copy of item `id`'s picture with extension `ext`:
+/// clip-12.png, then clip-12-2.png and so on while earlier ones are still open.
+fn copy_name_ext(id: u64, n: u32, ext: &str) -> String {
     if n <= 1 {
-        format!("clip-{id}.png")
+        format!("clip-{id}.{ext}")
     } else {
-        format!("clip-{id}-{n}.png")
+        format!("clip-{id}-{n}.{ext}")
     }
 }
 
-/// Whether `name` is the name of a copy, so only copies are deleted.
+#[cfg(test)]
+fn copy_name(id: u64, n: u32) -> String {
+    copy_name_ext(id, n, "png")
+}
+
+/// Whether `name` is the name of a copy (`.png`, `.jpg`, or `.webp`), so only
+/// our temp copies are deleted.
 fn is_copy_name(name: &str) -> bool {
-    let Some(middle) = name
-        .strip_prefix("clip-")
-        .and_then(|rest| rest.strip_suffix(".png"))
-    else {
+    let Some(middle) = name.strip_prefix("clip-").and_then(|rest| {
+        rest.strip_suffix(".png")
+            .or_else(|| rest.strip_suffix(".jpg"))
+            .or_else(|| rest.strip_suffix(".webp"))
+    }) else {
         return false;
     };
     let numbers: Vec<&str> = middle.split('-').collect();
@@ -44,11 +51,24 @@ fn is_copy_name(name: &str) -> bool {
 }
 
 /// A path in `folder` that no file has yet, for a copy of item `id`.
-fn free_copy_path(folder: &Path, id: u64) -> PathBuf {
+fn free_copy_path_ext(folder: &Path, id: u64, ext: &str) -> PathBuf {
     (1..)
-        .map(|n| folder.join(copy_name(id, n)))
+        .map(|n| folder.join(copy_name_ext(id, n, ext)))
         .find(|path| !path.exists())
         .expect("one of the names is free")
+}
+
+fn free_copy_path(folder: &Path, id: u64) -> PathBuf {
+    free_copy_path_ext(folder, id, "png")
+}
+
+/// Allocates a free temp file path inside the app's cleaned copies folder
+/// for exporting item `id` (e.g. "Copy as file" or "Copy compressed JPEG").
+/// Deleted automatically on next start and on quit by `delete_old_copies`.
+pub(super) fn free_export_path(id: u64, ext: &str) -> anyhow::Result<PathBuf> {
+    let folder = copies_folder();
+    std::fs::create_dir_all(&folder).with_context(|| format!("making {}", folder.display()))?;
+    Ok(free_copy_path_ext(&folder, id, ext))
 }
 
 /// Writes item `id`'s picture, stored at `stored`, as a PNG copy for
@@ -127,7 +147,7 @@ pub(super) fn show(path: &Path) -> std::io::Result<()> {
 /// Asks Windows to open `target`, a file or a link, as a double-click on it
 /// would. With `is_quiet`, a failure shows no message of Windows' own, so
 /// another way can be tried.
-fn shell_open(target: &OsStr, is_quiet: bool) -> std::io::Result<()> {
+pub(super) fn shell_open(target: &OsStr, is_quiet: bool) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -201,7 +221,13 @@ mod tests {
     fn copies_have_names_of_their_own() {
         assert_eq!(copy_name(12, 1), "clip-12.png");
         assert_eq!(copy_name(12, 2), "clip-12-2.png");
-        for name in ["clip-12.png", "clip-12-2.png", "clip-0.png"] {
+        for name in [
+            "clip-12.png",
+            "clip-12-2.png",
+            "clip-0.png",
+            "clip-12.jpg",
+            "clip-12.webp",
+        ] {
             assert!(is_copy_name(name), "{name}");
         }
         let others = [
@@ -210,7 +236,7 @@ mod tests {
             "clip-a.png",
             "clip-1-2-3.png",
             "clip-12.png.part",
-            "clip-12.jpg",
+            "clip-12.bmp",
             "photo.png",
             "notes.txt",
         ];

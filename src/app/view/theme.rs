@@ -609,6 +609,99 @@ pub(crate) fn kind_color(k: Kind) -> Color32 {
     }
 }
 
+/// Expressive per-action semantic icon colors so every action in the
+/// `Copy ▾` menu and Quick Pills has a meaningful, scannable color instead
+/// of washing an entire group in one flat color.
+pub(crate) fn action_color(action: super::MenuAction) -> Color32 {
+    use super::{ClipTransform as T, FileAction as F, ImageAction as I, MenuAction as M};
+    const INDIGO: Color32 = Color32::from_rgb(88, 101, 242);
+    const SKY: Color32 = Color32::from_rgb(14, 140, 214);
+    const EMERALD: Color32 = Color32::from_rgb(16, 150, 110);
+    const AMBER_GOLD: Color32 = Color32::from_rgb(200, 120, 10);
+    const CORAL: Color32 = Color32::from_rgb(215, 95, 45);
+    const ROSE: Color32 = Color32::from_rgb(210, 60, 120);
+    const VIOLET: Color32 = Color32::from_rgb(130, 90, 210);
+    const TEAL: Color32 = Color32::from_rgb(20, 150, 170);
+
+    match action {
+        M::OpenLink => SKY,
+        M::OpenLinkPrivate => ROSE,
+        M::ShowQrCode => INDIGO,
+        M::PasteAsKeystrokes => AMBER_GOLD,
+        M::AppendToNewest => TEAL,
+        M::CopyImageText => SKY,
+        M::Image(img) => match img {
+            I::CopyAsFile => SKY,
+            I::CopyBase64DataUrl => VIOLET,
+            I::CopyMarkdownDataUrl => INDIGO,
+            I::CopyCompressedJpeg => CORAL,
+            I::CopyCompressedWebp => EMERALD,
+            I::CopyResized => AMBER_GOLD,
+            I::CopyRotated90 => TEAL,
+            I::CopyTrimmedBorders => SKY,
+            I::CopyStrippedPng => ROSE,
+            I::ReadTextAgain => AMBER_GOLD,
+        },
+        M::File(f) => match f {
+            F::RevealInExplorer => AMBER_GOLD,
+            F::OpenFile => EMERALD,
+            F::OpenInEditor => SKY,
+            F::OpenInTerminal => EMERALD,
+            F::CopyContents => SKY,
+            F::CopyFileHash => VIOLET,
+            F::CopyFileMeta => CORAL,
+        },
+        M::Transform(tr) => match tr {
+            // Cleanup & stripping
+            T::Trim | T::CollapseSpaces | T::RemoveEmptyLines => TEAL,
+            T::StripMarkdown | T::StripHtml => CORAL,
+            T::MaskSecrets => ROSE,
+            // Arabic
+            T::NormalizeArabic | T::ArabicToLatinDigits => SKY,
+            T::RemoveTashkeel | T::LatinToArabicDigits => TEAL,
+            // Lines & lists
+            T::DeduplicateLines | T::SortLines | T::ReverseLines | T::CountDuplicates => TEAL,
+            T::BulletList | T::NumberedList => INDIGO,
+            T::JoinComma | T::QuoteLines | T::OneLine => EMERALD,
+            // Case conversions
+            T::TitleCase | T::CamelCase | T::SnakeCase | T::KebabCase => INDIGO,
+            T::UpperCase | T::LowerCase => VIOLET,
+            // JSON / Code / Tables
+            T::TidyJson | T::MinifyJson | T::JsonToYaml => EMERALD,
+            T::MarkdownCodeBlock | T::TableToMarkdown => INDIGO,
+            T::TableToJson | T::CurlToJson => EMERALD,
+            T::EscapeJsonString | T::UnescapeJsonString => CORAL,
+            // Smart detected & Crypto
+            T::DecodeJwt | T::ColorToHsl | T::ExtractEmails => ROSE,
+            T::DecodeBase64 | T::EncodeBase64 | T::HashSha256 | T::InspectUuid => VIOLET,
+            T::UnixTimestampToDate | T::ExplainCron => AMBER_GOLD,
+            T::ExtractUrls => SKY,
+            // Link transforms
+            T::CleanUrl | T::UrlToCurl => EMERALD,
+            T::UrlWithoutQuery | T::UrlDomain | T::UrlQueryToJson => TEAL,
+            T::UrlDecode | T::UrlPath => SKY,
+            T::UrlToMarkdown => INDIGO,
+            T::UrlToHtml => CORAL,
+            T::UrlDefang | T::UrlRefang => ROSE,
+            // File path text transforms
+            T::FileFullPaths => SKY,
+            T::FileQuotedPaths => INDIGO,
+            T::FileForwardSlashes => TEAL,
+            T::FileWslPath => EMERALD,
+            T::FileNamesOnly => AMBER_GOLD,
+        },
+    }
+}
+
+/// Expressive icon color for the main copy/paste modes in the `Copy ▾` menu.
+pub(crate) fn paste_way_color(paste: super::Paste) -> Color32 {
+    match paste {
+        super::Paste::Yes => accent(),
+        super::Paste::Plain => Color32::from_rgb(20, 150, 170),
+        super::Paste::No => Color32::from_rgb(14, 140, 214),
+    }
+}
+
 /// The tag colours; `tag_color` picks one for each tag.
 const TAG_COLORS: [Color32; 8] = [
     Color32::from_rgb(88, 101, 242),
@@ -1543,6 +1636,32 @@ mod tests {
                     ("card chip", over(chip_fill(c, dark), content)),
                 ] {
                     cases.push((format!("{c:?} on {place}"), text, background));
+                }
+            }
+            let action_samples = [
+                super::MenuAction::OpenLink,
+                super::MenuAction::OpenLinkPrivate,
+                super::MenuAction::ShowQrCode,
+                super::MenuAction::PasteAsKeystrokes,
+                super::MenuAction::AppendToNewest,
+                super::MenuAction::File(super::FileAction::RevealInExplorer),
+                super::MenuAction::File(super::FileAction::OpenInTerminal),
+                super::MenuAction::File(super::FileAction::CopyFileHash),
+                super::MenuAction::File(super::FileAction::CopyFileMeta),
+                super::MenuAction::Image(super::ImageAction::CopyCompressedJpeg),
+            ];
+            for act in action_samples {
+                let c = action_color(act);
+                let text = tag_shade(c, dark);
+                for (place, background) in [
+                    ("action icon badge", over(faint_tint(c), base.window_fill)),
+                    (
+                        "action hovered row",
+                        over(selected_row(c, dark), base.window_fill),
+                    ),
+                    ("action quick pill", over(chosen_pill(c, dark), content)),
+                ] {
+                    cases.push((format!("{act:?} on {place}"), text, background));
                 }
             }
             for c in TAG_COLORS {

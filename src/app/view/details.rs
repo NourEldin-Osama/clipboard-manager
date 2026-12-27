@@ -5,12 +5,23 @@ use super::*;
 /// Shows a file or folder in the system's file manager.
 pub(crate) fn reveal(p: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
-    let started = if p.is_dir() {
-        std::process::Command::new("explorer").arg(p).spawn()
-    } else {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", p.display()))
-            .spawn()
+    let started = {
+        use std::os::windows::process::CommandExt;
+        let norm = p.display().to_string().replace('/', "\\");
+        let norm_path = std::path::Path::new(&norm);
+        if !norm_path.exists() {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, norm));
+        }
+        let safe = norm.replace('"', "");
+        if norm_path.is_dir() {
+            std::process::Command::new("explorer")
+                .raw_arg(format!("\"{safe}\""))
+                .spawn()
+        } else {
+            std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{safe}\""))
+                .spawn()
+        }
     };
     #[cfg(target_os = "macos")]
     let started = std::process::Command::new("open").arg("-R").arg(p).spawn();
@@ -303,26 +314,136 @@ pub(super) const BUTTON_HEIGHT: f32 = 34.0;
 const LEAST_LABEL: f32 = 60.0;
 
 /// What was picked on the main button or in the menu beside it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug)]
 pub(super) enum PutBack {
     AsItIs(Paste),
-    Shaped(ClipTransform),
+    Action(MenuAction),
+    Combined(Vec<ClipTransform>),
+    SavePreset(String, Vec<ClipTransform>),
+    DeletePreset(usize),
+}
+
+/// Cached live preview computed once whenever the Combine selection or
+/// Markdown marks change, avoiding per-frame allocations and line/char scans.
+#[derive(Clone)]
+struct CombinePreview {
+    lines: usize,
+    chars: usize,
+    snippet: String,
+}
+
+/// Persisted Copy ▾ dropdown state: live type-to-filter query, Combine-mode
+/// selection + cached preview, and inline Save Preset input.
+#[derive(Clone, Default)]
+struct CombineState {
+    item_id: u64,
+    filter: String,
+    active: bool,
+    selected: Vec<ClipTransform>,
+    saving_preset: bool,
+    preset_name: String,
+    cached_for: Vec<ClipTransform>,
+    cached_marks: Option<crate::markdown::Marks>,
+    cached_preview: Option<Option<CombinePreview>>,
+}
+
+impl CombineState {
+    fn fresh(item_id: u64) -> Self {
+        Self {
+            item_id,
+            ..Default::default()
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.saving_preset = false;
+        self.preset_name.clear();
+        self.cached_for.clear();
+        self.cached_preview = None;
+    }
+
+    /// Toggles `tr`, automatically replacing any mutually exclusive transform
+    /// in the same `conflict_group()` (e.g. UPPERCASE vs lowercase, Tidy vs
+    /// Minify JSON, bullet list vs on one line).
+    fn toggle(&mut self, tr: ClipTransform) {
+        if let Some(pos) = self.selected.iter().position(|&x| x == tr) {
+            self.selected.remove(pos);
+        } else {
+            if let Some(group) = tr.conflict_group() {
+                self.selected.retain(|x| x.conflict_group() != Some(group));
+            }
+            self.selected.push(tr);
+        }
+        self.cached_preview = None;
+    }
+
+    /// Returns the cached combined preview metadata, recomputing only when
+    /// selection or Markdown marks changed instead of every 60 fps frame.
+    fn preview_for(
+        &mut self,
+        text: &str,
+        marks: &crate::markdown::Marks,
+    ) -> Option<&CombinePreview> {
+        let stale = self.cached_preview.is_none()
+            || self.cached_for != self.selected
+            || self.cached_marks != Some(*marks);
+        if stale {
+            self.cached_for = self.selected.clone();
+            self.cached_marks = Some(*marks);
+            self.cached_preview = Some(apply_chain(text, &self.selected, marks).map(|out| {
+                let lines = out.lines().count().max(1);
+                let chars = out.chars().count();
+                let snippet = out.lines().take(2).collect::<Vec<_>>().join(" ↵ ");
+                CombinePreview {
+                    lines,
+                    chars,
+                    snippet,
+                }
+            }));
+        }
+        self.cached_preview.as_ref().and_then(|o| o.as_ref())
+    }
 }
 
 /// The details' main button: the main way to put the item back, with its
-/// key, and an arrow to the other ways and the text's other `shapes` when
-/// there are any. It leaves `reserved` of the row's width to the buttons
-/// after it: a long program name is cut short when the row has no room for
-/// it.
+/// key, and an arrow to the other ways, saved presets, type-to-filter palette
+/// and grouped contextual actions (`shapes`) with expressive per-action icons.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn main_button(
     ui: &mut Ui,
+    item: &Item,
     ways: &[CopyWay],
     shapes: &[TextShape],
+    presets: &[crate::config::CombinePreset],
+    can_append: bool,
+    marks: &crate::markdown::Marks,
     reserved: f32,
 ) -> Option<PutBack> {
     let (main, others) = ways.split_first()?;
     let height = BUTTON_HEIGHT;
     let has_menu = !others.is_empty() || !shapes.is_empty();
+    let arrow_id = egui::Id::unique("details-more-ways");
+    let popup_id = arrow_id.with("menu-popup");
+    let state_id = arrow_id.with("combine-state");
+    // Consume Ctrl+Enter BEFORE interacting with the main button, arrow button,
+    // or any menu row/pill: egui treats Enter as a click on whichever widget
+    // currently has keyboard focus (ignoring Ctrl), which would otherwise
+    // toggle a focused Combine checkbox before submitting.
+    let saved_combine = if has_menu {
+        ui.ctx()
+            .data(|d| d.get_temp::<CombineState>(state_id))
+            .unwrap_or_default()
+    } else {
+        CombineState::default()
+    };
+    let ctrl_enter_confirm = has_menu
+        && egui::Popup::is_id_open(ui.ctx(), popup_id)
+        && saved_combine.item_id == item.id
+        && saved_combine.active
+        && !saved_combine.saving_preset
+        && !saved_combine.selected.is_empty()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
     let arrow_w = if has_menu { 30.0 } else { 0.0 };
     let key_color = theme::button_keys();
     let keys = ui.fonts_mut(|f| {
@@ -413,11 +534,7 @@ pub(super) fn main_button(
         .then_some(PutBack::AsItIs(main.paste));
     if has_menu {
         let more = t!("details-more-ways");
-        let arrow = ui.interact(
-            arrow_rect,
-            egui::Id::unique("details-more-ways"),
-            Sense::click(),
-        );
+        let arrow = ui.interact(arrow_rect, arrow_id, Sense::click());
         arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &more));
         lit(&arrow, arrow_round, arrow_rect);
         // A thin line between the two parts.
@@ -441,6 +558,7 @@ pub(super) fn main_button(
             Color32::WHITE,
         );
         let arrow = tip(arrow, &more);
+        let opened = arrow.clicked();
         // Up from the popup's button at its bottom, whatever its height, so
         // it never covers the keys under it.
         let is_low = rect.center().y > ui.ctx().content_rect().center().y;
@@ -449,28 +567,775 @@ pub(super) fn main_button(
         } else {
             egui::RectAlign::BOTTOM_START
         };
-        egui::Popup::menu(&arrow).align(side).show(|ui| {
-            let ways = others.iter().map(|w| (w.text.as_str(), w.keys.as_str()));
-            let names = shapes.iter().map(|s| (s.name.as_str(), s.preview.as_str()));
-            ui.set_width(menu_width(ui, ways.chain(names)));
-            for way in others {
-                let icon = MenuIcon::Glyph(way.paste.icon());
-                if menu_entry(ui, &way.text, &way.keys, None, Some(icon)).clicked() {
-                    chosen = Some(PutBack::AsItIs(way.paste));
+        let combinable_count = shapes
+            .iter()
+            .filter(|s| matches!(s.action, MenuAction::Transform(tr) if tr.combinable()))
+            .count();
+        let can_combine = combinable_count >= 2;
+        let mut combine = if opened {
+            CombineState::fresh(item.id)
+        } else if saved_combine.item_id == item.id {
+            saved_combine
+        } else {
+            CombineState::fresh(item.id)
+        };
+        egui::Popup::menu(&arrow)
+            .id(popup_id)
+            .align(side)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let min_w = if can_combine { 280.0 } else { 248.0 };
+                let max_w = ui.ctx().content_rect().width().min(380.0).max(min_w);
+                let ways_iter = others.iter().map(|w| (w.text.as_str(), w.keys.as_str()));
+                let names_iter = shapes.iter().map(|s| (s.name.as_str(), s.preview.as_str()));
+                let width = (menu_width(ui, ways_iter.chain(names_iter)) + space::LARGE)
+                    .clamp(min_w, max_w);
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
+                let mut close_now = false;
+                let shift_held = ui.input(|i| i.modifiers.shift);
+                let dark = ui.visuals().dark_mode;
+                let weak = ui.visuals().weak_text_color();
+
+                // Command-palette type-to-filter input when the menu has 6+ entries.
+                let show_filter = others.len() + shapes.len() >= 6;
+                let filter_id = arrow.id.with("menu-filter");
+                let mut filter_enter = false;
+                if show_filter {
+                    let filter_focused = ui.memory(|m| m.has_focus(filter_id));
+                    filter_enter = !combine.active
+                        && !combine.filter.trim().is_empty()
+                        && filter_focused
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                    row(ui, |ui| {
+                        let clear_w = if combine.filter.is_empty() {
+                            0.0
+                        } else {
+                            SMALL_CLOSE_BUTTON + space::TINY
+                        };
+                        let field_w = (width - clear_w - space::SMALL).max(120.0);
+                        let f = ui.add(
+                            Field::singleline(&mut combine.filter)
+                                .id(filter_id)
+                                .hint_text(txt(&t!("menu-filter-hint"), size::SMALL, None))
+                                .desired_width(field_w)
+                                .font(FontId::proportional(size::SMALL)),
+                        );
+                        set_name(&f, &t!("menu-filter-hint"));
+                        if opened {
+                            f.request_focus();
+                        }
+                        if !combine.filter.is_empty()
+                            && icon_button_ex(
+                                ui,
+                                Icon::Close,
+                                &t!("search-clear"),
+                                Vec2::splat(SMALL_CLOSE_BUTTON),
+                                SMALL_CLOSE_CROSS,
+                                None,
+                                None,
+                            )
+                            .clicked()
+                        {
+                            combine.filter.clear();
+                        }
+                    });
+                    ui.add_space(space::TINY);
                 }
-            }
-            if !others.is_empty() && !shapes.is_empty() {
-                divider(ui);
-            }
-            for shape in shapes {
-                let icon = MenuIcon::Glyph(shape.transform.icon());
-                if menu_entry(ui, &shape.name, &shape.preview, None, Some(icon)).clicked() {
-                    chosen = Some(PutBack::Shaped(shape.transform));
+
+                // Top Combine toggle header when 2+ combinable transforms apply.
+                if can_combine {
+                    let toggle_label = t!("combine-toggle");
+                    let toggle_fg = text_shade(accent(), dark);
+                    let toggle_job = pill_job(&toggle_label, size::SMALL, toggle_fg, None);
+                    let toggle_w = icons::pill_width(ui, toggle_job.clone());
+                    let hint_lbl = if combine.active {
+                        t!("combine-select-hint")
+                    } else {
+                        t!("combine-shift-hint")
+                    };
+                    let hint_room = (width - toggle_w - space::LARGE - space::MEDIUM).max(40.0);
+                    row(ui, |ui| {
+                        ui.add_space(space::SMALL);
+                        cut_line(ui, &hint_lbl, hint_room, size::SMALL, weak, Sense::hover());
+                        far(ui, |ui| {
+                            let icon = if combine.active {
+                                Icon::Check
+                            } else {
+                                Icon::Sparkle
+                            };
+                            let pill_resp =
+                                icons::pill(ui, icon, toggle_job, accent(), combine.active);
+                            let edge = if combine.active {
+                                chosen_edge(accent())
+                            } else {
+                                line_color(dark)
+                            };
+                            ui.painter().rect_stroke(
+                                pill_resp.rect,
+                                CornerRadius::same(radius::ROUND),
+                                Stroke::new(1.0, edge),
+                                egui::StrokeKind::Inside,
+                            );
+                            if pill_resp.clicked() {
+                                combine.active = !combine.active;
+                                if !combine.active {
+                                    combine.clear_selection();
+                                }
+                            }
+                        });
+                    });
+                    divider(ui);
                 }
-            }
-        });
+
+                let query = combine.filter.trim().to_lowercase();
+                let matches_query = |name: &str, preview: &str, group_lbl: &str| -> bool {
+                    if query.is_empty() {
+                        return true;
+                    }
+                    name.to_lowercase().contains(&query)
+                        || preview.to_lowercase().contains(&query)
+                        || group_lbl.to_lowercase().contains(&query)
+                };
+
+                // Dynamic max height so the menu never clips inside a short popup.
+                let viewport_h = ui.ctx().content_rect().height();
+                let filter_extra = if show_filter { 34.0 } else { 0.0 };
+                let overhead = filter_extra
+                    + if combine.active {
+                        if combine.selected.is_empty() {
+                            152.0
+                        } else if combine.saving_preset {
+                            252.0
+                        } else {
+                            218.0
+                        }
+                    } else {
+                        88.0
+                    };
+                let scroll_max_h = (viewport_h - overhead).clamp(110.0, 300.0);
+                let mut first_filtered_action: Option<PutBack> = None;
+
+                // Scrollable body of copy ways, saved presets + grouped contextual actions.
+                egui::ScrollArea::vertical()
+                    .id_salt(arrow.id.with("menu-scroll"))
+                    .max_height(scroll_max_h)
+                    .min_scrolled_height(0.0)
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing.y = menus::ROW_GAP;
+                        let mut showed_top_section = false;
+                        if !combine.active {
+                            for way in others {
+                                if !matches_query(&way.text, &way.keys, "") {
+                                    continue;
+                                }
+                                showed_top_section = true;
+                                if first_filtered_action.is_none() {
+                                    first_filtered_action = Some(PutBack::AsItIs(way.paste));
+                                }
+                                let way_color = theme::paste_way_color(way.paste);
+                                if action_menu_row(
+                                    ui,
+                                    way.paste.icon(),
+                                    &way.text,
+                                    &way.keys,
+                                    way_color,
+                                    dark,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    chosen = Some(PutBack::AsItIs(way.paste));
+                                    close_now = true;
+                                }
+                            }
+                            if can_append {
+                                let append_lbl = t!("item-append-newest");
+                                if matches_query(&append_lbl, "", "") {
+                                    showed_top_section = true;
+                                    if first_filtered_action.is_none() {
+                                        first_filtered_action =
+                                            Some(PutBack::Action(MenuAction::AppendToNewest));
+                                    }
+                                    if action_menu_row(
+                                        ui,
+                                        MenuAction::AppendToNewest.icon(),
+                                        &append_lbl,
+                                        "",
+                                        theme::action_color(MenuAction::AppendToNewest),
+                                        dark,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen = Some(PutBack::Action(MenuAction::AppendToNewest));
+                                        close_now = true;
+                                    }
+                                }
+                            }
+                            // Saved Combine presets (text/link items only).
+                            if matches!(item.kind, Kind::Text | Kind::Link) && !presets.is_empty() {
+                                let preset_group_lbl = t!("group-presets");
+                                let mut header_drawn = false;
+                                for (idx, preset) in presets.iter().enumerate() {
+                                    let trs: Vec<ClipTransform> = preset
+                                        .transforms
+                                        .iter()
+                                        .filter_map(|id| ClipTransform::from_stable_id(id))
+                                        .collect();
+                                    if trs.is_empty()
+                                        || !matches_query(&preset.name, "", &preset_group_lbl)
+                                    {
+                                        continue;
+                                    }
+                                    if !header_drawn {
+                                        if showed_top_section {
+                                            divider(ui);
+                                        }
+                                        row(ui, |ui| {
+                                            ui.add_space(menus::TEXT_START);
+                                            title_lbl(ui, &preset_group_lbl, size::SMALL, weak);
+                                        });
+                                        header_drawn = true;
+                                        showed_top_section = true;
+                                    }
+                                    if first_filtered_action.is_none() {
+                                        first_filtered_action =
+                                            Some(PutBack::Combined(trs.clone()));
+                                    }
+                                    let steps_lbl = t!("preset-steps", count = trs.len());
+                                    let row_resp = row(ui, |ui| {
+                                        let row_w =
+                                            (width - SMALL_CLOSE_BUTTON - space::TINY).max(120.0);
+                                        let clicked = ui
+                                            .allocate_ui(
+                                                Vec2::new(row_w, menus::ROW + space::TINY / 2.0),
+                                                |ui| {
+                                                    action_menu_row(
+                                                        ui,
+                                                        Icon::Sparkle,
+                                                        &preset.name,
+                                                        &steps_lbl,
+                                                        AMBER,
+                                                        dark,
+                                                        false,
+                                                    )
+                                                    .clicked()
+                                                },
+                                            )
+                                            .inner;
+                                        let del = icon_button_ex(
+                                            ui,
+                                            Icon::Close,
+                                            &t!("preset-delete"),
+                                            Vec2::splat(SMALL_CLOSE_BUTTON),
+                                            SMALL_CLOSE_CROSS,
+                                            None,
+                                            None,
+                                        )
+                                        .clicked();
+                                        (clicked, del)
+                                    });
+                                    if row_resp.1 {
+                                        chosen = Some(PutBack::DeletePreset(idx));
+                                    } else if row_resp.0 {
+                                        chosen = Some(PutBack::Combined(trs));
+                                        close_now = true;
+                                    }
+                                }
+                            }
+                            if showed_top_section && !shapes.is_empty() {
+                                divider(ui);
+                            }
+                        }
+                        let mut last_group: Option<ShapeGroup> = None;
+                        let mut any_shown = showed_top_section;
+                        for shape in shapes {
+                            let combinable_tr = match shape.action {
+                                MenuAction::Transform(tr) if tr.combinable() => Some(tr),
+                                _ => None,
+                            };
+                            if combine.active && combinable_tr.is_none() {
+                                continue;
+                            }
+                            let group_lbl = shape.group.label();
+                            if !matches_query(&shape.name, &shape.preview, &group_lbl) {
+                                continue;
+                            }
+                            any_shown = true;
+                            let act_color = theme::action_color(shape.action);
+                            if last_group != Some(shape.group) {
+                                if last_group.is_some() {
+                                    divider(ui);
+                                }
+                                row(ui, |ui| {
+                                    ui.add_space(menus::TEXT_START);
+                                    title_lbl(ui, &group_lbl, size::SMALL, weak);
+                                });
+                                last_group = Some(shape.group);
+                            }
+                            if combine.active {
+                                if let Some(tr) = combinable_tr {
+                                    let picked = combine.selected.contains(&tr);
+                                    if combine_row(
+                                        ui,
+                                        tr,
+                                        &shape.name,
+                                        &shape.preview,
+                                        picked,
+                                        act_color,
+                                        dark,
+                                    )
+                                    .clicked()
+                                    {
+                                        combine.toggle(tr);
+                                    }
+                                    continue;
+                                }
+                            }
+                            if first_filtered_action.is_none() {
+                                first_filtered_action = Some(PutBack::Action(shape.action));
+                            }
+                            if action_menu_row(
+                                ui,
+                                shape.action.icon(),
+                                &shape.name,
+                                &shape.preview,
+                                act_color,
+                                dark,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                if can_combine && shift_held {
+                                    if let Some(tr) = combinable_tr {
+                                        combine.active = true;
+                                        combine.toggle(tr);
+                                        continue;
+                                    }
+                                }
+                                chosen = Some(PutBack::Action(shape.action));
+                                close_now = true;
+                            }
+                        }
+                        if !any_shown && !query.is_empty() {
+                            row(ui, |ui| {
+                                ui.add_space(menus::TEXT_START);
+                                lbl(ui, &t!("menu-filter-empty"), size::SMALL, weak);
+                            });
+                        }
+                    });
+                if filter_enter && chosen.is_none() {
+                    if let Some(first) = first_filtered_action {
+                        chosen = Some(first);
+                        close_now = true;
+                    }
+                }
+
+                // Live preview footer when Combine mode is active.
+                if combine.active {
+                    divider(ui);
+                    let count = combine.selected.len();
+                    let has_valid_preview = if count > 0 {
+                        let preview = combine.preview_for(&item.text, marks);
+                        let valid = preview.is_some();
+                        let frame_bg = chosen_pill(accent(), dark);
+                        Frame::new()
+                            .fill(frame_bg)
+                            .stroke(Stroke::new(1.0, chosen_edge(accent())))
+                            .corner_radius(CornerRadius::same(radius::MEDIUM))
+                            .inner_margin(Margin::symmetric(space::SMALL as i8, space::TINY as i8))
+                            .show(ui, |ui| {
+                                ui.set_width((width - space::LARGE).max(120.0));
+                                if let Some(preview) = preview {
+                                    row(ui, |ui| {
+                                        title_lbl(
+                                            ui,
+                                            &t!("combine-live-preview"),
+                                            size::SMALL,
+                                            text_shade(accent(), dark),
+                                        );
+                                        far(ui, |ui| {
+                                            let stats = t!(
+                                                "combine-stats",
+                                                lines =
+                                                    t!("item-shape-lines", count = preview.lines),
+                                                chars =
+                                                    t!("details-characters", count = preview.chars)
+                                            );
+                                            lbl(ui, &stats, size::SMALL, weak);
+                                        });
+                                    });
+                                    let room = ui.available_width();
+                                    cut_line(
+                                        ui,
+                                        &preview.snippet,
+                                        room,
+                                        size::SMALL,
+                                        ui.visuals().text_color(),
+                                        Sense::hover(),
+                                    );
+                                } else {
+                                    lbl(
+                                        ui,
+                                        &t!("combine-empty-result"),
+                                        size::SMALL,
+                                        text_shade(AMBER, dark),
+                                    );
+                                }
+                            });
+                        ui.add_space(space::TINY);
+                        valid
+                    } else {
+                        false
+                    };
+                    let enabled = count > 0 && has_valid_preview;
+                    if combine.saving_preset && count >= 2 {
+                        let preset_id = arrow.id.with("preset-name");
+                        let preset_enter = ui.memory(|m| m.has_focus(preset_id))
+                            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                        row(ui, |ui| {
+                            let name_w = (width - 96.0).max(100.0);
+                            let f = ui.add(
+                                Field::singleline(&mut combine.preset_name)
+                                    .id(preset_id)
+                                    .hint_text(txt(&t!("preset-name-hint"), size::SMALL, None))
+                                    .desired_width(name_w)
+                                    .font(FontId::proportional(size::SMALL)),
+                            );
+                            set_name(&f, &t!("preset-name-hint"));
+                            let can_save = !combine.preset_name.trim().is_empty();
+                            let save_clicked = ui
+                                .add_enabled(
+                                    can_save,
+                                    egui::Button::new(txt(
+                                        &t!("details-save"),
+                                        size::SMALL,
+                                        Some(Color32::WHITE),
+                                    ))
+                                    .fill(button_fill(accent()))
+                                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                                )
+                                .clicked();
+                            if can_save && (save_clicked || preset_enter) {
+                                chosen = Some(PutBack::SavePreset(
+                                    combine.preset_name.trim().to_string(),
+                                    combine.selected.clone(),
+                                ));
+                                combine.saving_preset = false;
+                                combine.preset_name.clear();
+                            }
+                        });
+                        ui.add_space(space::TINY);
+                    }
+                    row(ui, |ui| {
+                        let confirm_lbl = if main.paste == Paste::Yes {
+                            t!("combine-paste-result", count = count)
+                        } else {
+                            t!("combine-copy-result", count = count)
+                        };
+                        let btn = ui.add_enabled(
+                            enabled,
+                            egui::Button::new(txt(
+                                &confirm_lbl,
+                                size::CONTROL,
+                                Some(Color32::WHITE),
+                            ))
+                            .fill(button_fill(accent()))
+                            .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                        );
+                        if btn.clicked() || (enabled && ctrl_enter_confirm) {
+                            chosen = Some(PutBack::Combined(combine.selected.clone()));
+                            combine.active = false;
+                            combine.clear_selection();
+                            close_now = true;
+                        }
+                        if count >= 2
+                            && has_valid_preview
+                            && ui
+                                .add(
+                                    egui::Button::new(txt(
+                                        &t!("combine-save-preset"),
+                                        size::CONTROL,
+                                        None,
+                                    ))
+                                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                                )
+                                .clicked()
+                        {
+                            combine.saving_preset = !combine.saving_preset;
+                        }
+                        if count > 0
+                            && ui
+                                .add(
+                                    egui::Button::new(txt(
+                                        &t!("combine-reset"),
+                                        size::CONTROL,
+                                        None,
+                                    ))
+                                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                                )
+                                .clicked()
+                        {
+                            combine.clear_selection();
+                        }
+                    });
+                }
+
+                ui.ctx().data_mut(|d| d.insert_temp(state_id, combine));
+                if close_now {
+                    ui.close();
+                }
+            });
     }
     chosen
+}
+
+/// A contextual action row in the Copy ▾ dropdown: a semantic colored 22×22
+/// icon badge, cleanly truncated label, and a soft rounded preview chip (or
+/// quiet shortcut label) that never overlaps the title.
+fn action_menu_row(
+    ui: &mut Ui,
+    icon: Icon,
+    name: &str,
+    preview: &str,
+    color: Color32,
+    dark: bool,
+    is_shortcut: bool,
+) -> egui::Response {
+    let row_h = menus::ROW + space::TINY / 2.0;
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    let v = ui.visuals();
+    let active = resp.hovered() || resp.has_focus();
+    let round = CornerRadius::same(radius::MEDIUM);
+    if resp.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect, round, chosen_pill(color, dark));
+    } else if active {
+        ui.painter()
+            .rect_filled(rect, round, selected_row(color, dark));
+    }
+
+    // 22x22 softly tinted expressive icon tile at the reading start.
+    let badge_side = menus::ICON + space::TINY + 2.0;
+    let badge_rect = flip(
+        rect,
+        Rect::from_center_size(
+            Pos2::new(rect.left() + menus::ICON_MIDDLE, rect.center().y),
+            Vec2::splat(badge_side),
+        ),
+    );
+    let shade = tag_shade(color, dark);
+    ui.painter().rect_filled(
+        badge_rect,
+        CornerRadius::same(radius::SMALL),
+        faint_tint(color),
+    );
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(badge_rect.center(), Vec2::splat(14.0)),
+        icon,
+        shade,
+    );
+
+    // Paint preview badge or shortcut at the far end first so the title gets
+    // the exact remaining room and never overlaps.
+    let preview_reserved = if !preview.is_empty() {
+        let max_preview_w = (rect.width() * 0.40).min(126.0);
+        let p_font = FontId::proportional(size::SMALL);
+        let p_color = v.weak_text_color();
+        let g = one_line(ui, preview, &[], p_font, p_color, max_preview_w);
+        let g_size = g.size();
+        if is_shortcut {
+            let text_rect = flip(
+                rect,
+                Rect::from_min_size(
+                    Pos2::new(
+                        rect.right() - menus::TEXT_START - g_size.x,
+                        rect.center().y - g_size.y / 2.0,
+                    ),
+                    g_size,
+                ),
+            );
+            ui.painter().galley(text_rect.min, g, p_color);
+            g_size.x + space::SMALL
+        } else {
+            let chip_w = g_size.x + space::SMALL + space::TINY;
+            let chip_h = g_size.y + space::TINY;
+            let chip_rect = flip(
+                rect,
+                Rect::from_min_size(
+                    Pos2::new(
+                        rect.right() - menus::TEXT_START - chip_w,
+                        rect.center().y - chip_h / 2.0,
+                    ),
+                    Vec2::new(chip_w, chip_h),
+                ),
+            );
+            ui.painter().rect_filled(
+                chip_rect,
+                CornerRadius::same(radius::SMALL),
+                note_fill(dark),
+            );
+            let gx = chip_rect.center().x - g_size.x / 2.0;
+            let gy = chip_rect.center().y - g_size.y / 2.0;
+            ui.painter().galley(Pos2::new(gx, gy), g, p_color);
+            chip_w + space::SMALL
+        }
+    } else {
+        0.0
+    };
+
+    let text_start_x = menus::ICON_MIDDLE + badge_side / 2.0 + space::SMALL;
+    let title_room = (rect.width() - text_start_x - preview_reserved - menus::TEXT_START).max(40.0);
+    let title_color = if active {
+        v.strong_text_color()
+    } else {
+        v.text_color()
+    };
+    let title_g = one_line(
+        ui,
+        name,
+        &[],
+        FontId::proportional(size::BODY),
+        title_color,
+        title_room,
+    );
+    let title_size = title_g.size();
+    let title_rect = flip(
+        rect,
+        Rect::from_min_size(
+            Pos2::new(
+                rect.left() + text_start_x,
+                rect.center().y - title_size.y / 2.0,
+            ),
+            title_size,
+        ),
+    );
+    ui.painter().galley(title_rect.min, title_g, title_color);
+
+    if !preview.is_empty() && !is_shortcut {
+        tip(resp, preview)
+    } else {
+        resp
+    }
+}
+
+/// One selectable transform row inside Combine mode: semantic-colored checkbox
+/// on the reading start, truncated title, and non-overlapping preview chip.
+fn combine_row(
+    ui: &mut Ui,
+    tr: ClipTransform,
+    name: &str,
+    preview: &str,
+    selected: bool,
+    color: Color32,
+    dark: bool,
+) -> egui::Response {
+    let row_h = menus::ROW + space::TINY / 2.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
+    let resp = ui.interact(rect, egui::Id::unique(("combine-row", tr)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, selected, name));
+    let v = ui.visuals();
+    let active = resp.hovered() || resp.has_focus();
+    let round = CornerRadius::same(radius::MEDIUM);
+    if selected {
+        ui.painter()
+            .rect_filled(rect, round, chosen_pill(color, dark));
+    } else if active {
+        ui.painter()
+            .rect_filled(rect, round, selected_row(color, dark));
+    }
+    let shade = tag_shade(color, dark);
+    let box_rect = flip(
+        rect,
+        Rect::from_center_size(
+            Pos2::new(rect.left() + menus::ICON_MIDDLE, rect.center().y),
+            Vec2::splat(16.0),
+        ),
+    );
+    if selected {
+        ui.painter()
+            .rect_filled(box_rect, CornerRadius::same(radius::SMALL), color);
+        icons::paint(
+            ui.painter(),
+            box_rect.shrink(2.0),
+            Icon::Check,
+            Color32::WHITE,
+        );
+    } else {
+        ui.painter().rect_stroke(
+            box_rect,
+            CornerRadius::same(radius::SMALL),
+            Stroke::new(1.4, chosen_edge(color)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let preview_reserved = if !preview.is_empty() {
+        let max_preview_w = (rect.width() * 0.38).min(118.0);
+        let p_font = FontId::proportional(size::SMALL);
+        let p_color = v.weak_text_color();
+        let g = one_line(ui, preview, &[], p_font, p_color, max_preview_w);
+        let g_size = g.size();
+        let chip_w = g_size.x + space::SMALL + space::TINY;
+        let chip_h = g_size.y + space::TINY;
+        let chip_rect = flip(
+            rect,
+            Rect::from_min_size(
+                Pos2::new(
+                    rect.right() - menus::TEXT_START - chip_w,
+                    rect.center().y - chip_h / 2.0,
+                ),
+                Vec2::new(chip_w, chip_h),
+            ),
+        );
+        ui.painter().rect_filled(
+            chip_rect,
+            CornerRadius::same(radius::SMALL),
+            note_fill(dark),
+        );
+        let gx = chip_rect.center().x - g_size.x / 2.0;
+        let gy = chip_rect.center().y - g_size.y / 2.0;
+        ui.painter().galley(Pos2::new(gx, gy), g, p_color);
+        chip_w + space::SMALL
+    } else {
+        0.0
+    };
+
+    let text_color = if selected {
+        shade
+    } else if active {
+        v.strong_text_color()
+    } else {
+        v.text_color()
+    };
+    let title_room =
+        (rect.width() - menus::TEXT_AFTER_ICON - preview_reserved - menus::TEXT_START).max(40.0);
+    let title_g = one_line(
+        ui,
+        name,
+        &[],
+        FontId::proportional(size::BODY),
+        text_color,
+        title_room,
+    );
+    let title_size = title_g.size();
+    let title_rect = flip(
+        rect,
+        Rect::from_min_size(
+            Pos2::new(
+                rect.left() + menus::TEXT_AFTER_ICON,
+                rect.center().y - title_size.y / 2.0,
+            ),
+            title_size,
+        ),
+    );
+    ui.painter().galley(title_rect.min, title_g, text_color);
+    resp
 }
 
 /// A pill that adds something, with a thin outline, so it reads as a button
@@ -518,11 +1383,26 @@ impl App {
         if let (Some(src), Some(dst)) = (
             &it.image,
             rfd::FileDialog::new()
+                .add_filter("PNG", &["png"])
+                .add_filter("JPEG", &["jpg", "jpeg"])
+                .add_filter("WebP", &["webp"])
                 .set_file_name(format!("clip-{}.png", it.id))
                 .save_file(),
         ) {
             let images = &self.library.store().images;
-            if let Err(e) = images.open(it.id, src).and_then(|i| Ok(i.save(&dst)?)) {
+            let res = images.open(it.id, src).and_then(|img| {
+                let is_jpg = dst
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg"));
+                if is_jpg {
+                    crate::app::text_shapes::flatten_rgba_to_rgb(&img).save(&dst)?;
+                } else {
+                    img.save(&dst)?;
+                }
+                Ok(())
+            });
+            if let Err(e) = res {
                 self.set_error(log_error!("error-saving-image", error = e.to_string()));
             }
         }
@@ -544,7 +1424,7 @@ impl App {
     }
 
     /// Shows a file or folder in the system's file manager.
-    pub(super) fn show_in_folder(&mut self, place: &std::path::Path) {
+    pub(in crate::app) fn show_in_folder(&mut self, place: &std::path::Path) {
         if let Err(e) = reveal(place) {
             self.set_error(log_error!("error-opening-folder", error = e.to_string()));
         }
@@ -1044,15 +1924,153 @@ impl App {
         }
     }
 
-    /// Inline multiline editor for editing a text or link clip in place.
+    /// Inline multiline editor for editing a text or link clip in place, with
+    /// an integrated collapsible Find & Replace (optional Regex) bar.
     fn inline_clip_editor(&mut self, ui: &mut Ui, id: u64) {
         let mut save = None;
         let mut cancel = false;
         let edit_id = egui::Id::unique(("edit-clip", id));
         let ctrl_enter = ui.memory(|m| m.has_focus(edit_id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+        let ctrl_h = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::H));
+        if ctrl_h {
+            self.edit_find.open = !self.edit_find.open;
+        }
         let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         if let Some((_, buf)) = self.editing_clip.as_mut() {
+            // Compact collapsible Find & Replace toolbar (Ctrl+H).
+            let dark = ui.visuals().dark_mode;
+            row(ui, |ui| {
+                let lbl_text = t!("editor-find-replace");
+                let fg = if self.edit_find.open {
+                    text_shade(accent(), dark)
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                let job = pill_job(&lbl_text, size::SMALL, fg, None);
+                if icons::pill(ui, Icon::Search, job, accent(), self.edit_find.open).clicked() {
+                    self.edit_find.open = !self.edit_find.open;
+                }
+            });
+            if self.edit_find.open {
+                ui.add_space(space::TINY);
+                Frame::new()
+                    .fill(note_fill(dark))
+                    .corner_radius(CornerRadius::same(radius::MEDIUM))
+                    .inner_margin(Margin::same(space::SMALL as i8))
+                    .show(ui, |ui| {
+                        let half = ((ui.available_width() - space::SMALL) / 2.0).max(80.0);
+                        row(ui, |ui| {
+                            let f1 = ui.add(
+                                Field::singleline(&mut self.edit_find.find)
+                                    .id(egui::Id::unique(("edit-find", id)))
+                                    .hint_text(txt(&t!("editor-find-hint"), size::SMALL, None))
+                                    .desired_width(half)
+                                    .font(FontId::proportional(size::SMALL)),
+                            );
+                            set_name(&f1, &t!("editor-find-hint"));
+                            let f2 = ui.add(
+                                Field::singleline(&mut self.edit_find.replace)
+                                    .id(egui::Id::unique(("edit-replace", id)))
+                                    .hint_text(txt(&t!("editor-replace-hint"), size::SMALL, None))
+                                    .desired_width(half)
+                                    .font(FontId::proportional(size::SMALL)),
+                            );
+                            set_name(&f2, &t!("editor-replace-hint"));
+                        });
+                        ui.add_space(space::TINY);
+                        let key = (
+                            self.edit_find.find.clone(),
+                            self.edit_find.use_regex,
+                            buf.len(),
+                            crate::store::fnv1a(buf.as_bytes()),
+                        );
+                        if self.edit_find.cached_key != key {
+                            self.edit_find.cached_key = key;
+                            self.edit_find.error = None;
+                            self.edit_find.cached_regex = None;
+                            self.edit_find.cached_count = if self.edit_find.find.is_empty() {
+                                0
+                            } else if self.edit_find.use_regex {
+                                match regex::Regex::new(&self.edit_find.find) {
+                                    Ok(re) => {
+                                        let n = re.find_iter(buf).count();
+                                        self.edit_find.cached_regex = Some(re);
+                                        n
+                                    }
+                                    Err(e) => {
+                                        self.edit_find.error = Some(e.to_string());
+                                        0
+                                    }
+                                }
+                            } else {
+                                buf.matches(self.edit_find.find.as_str()).count()
+                            };
+                        }
+                        let match_count = self.edit_find.cached_count;
+                        row(ui, |ui| {
+                            let regex_lbl = t!("editor-regex");
+                            let fg = if self.edit_find.use_regex {
+                                text_shade(accent(), dark)
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            let job = pill_job(&regex_lbl, size::SMALL, fg, None);
+                            if icons::pill(ui, Icon::Code, job, accent(), self.edit_find.use_regex)
+                                .clicked()
+                            {
+                                self.edit_find.use_regex = !self.edit_find.use_regex;
+                            }
+                            if let Some(err) = &self.edit_find.error {
+                                cut_line(
+                                    ui,
+                                    err,
+                                    ui.available_width().min(180.0),
+                                    size::SMALL,
+                                    text_shade(RED, dark),
+                                    Sense::hover(),
+                                );
+                            } else if !self.edit_find.find.is_empty() {
+                                lbl(
+                                    ui,
+                                    &t!("item-shape-count", count = match_count),
+                                    size::SMALL,
+                                    ui.visuals().weak_text_color(),
+                                );
+                            }
+                            far(ui, |ui| {
+                                let can_replace = match_count > 0 && self.edit_find.error.is_none();
+                                if ui
+                                    .add_enabled(
+                                        can_replace,
+                                        egui::Button::new(txt(
+                                            &t!("editor-replace-all"),
+                                            size::SMALL,
+                                            Some(Color32::WHITE),
+                                        ))
+                                        .fill(button_fill(accent()))
+                                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                                    )
+                                    .clicked()
+                                {
+                                    if self.edit_find.use_regex {
+                                        if let Some(re) = &self.edit_find.cached_regex {
+                                            *buf = re
+                                                .replace_all(buf, self.edit_find.replace.as_str())
+                                                .into_owned();
+                                        }
+                                    } else {
+                                        *buf = buf.replace(
+                                            self.edit_find.find.as_str(),
+                                            self.edit_find.replace.as_str(),
+                                        );
+                                    }
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(space::TINY);
+            }
             let resp = ui.add(
                 Field::multiline(buf)
                     .id(edit_id)
@@ -1067,7 +2085,11 @@ impl App {
             if ctrl_enter {
                 save = Some(buf.clone());
             } else if esc {
-                cancel = true;
+                if self.edit_find.open {
+                    self.edit_find.open = false;
+                } else {
+                    cancel = true;
+                }
             }
             ui.add_space(space::SMALL);
             row(ui, |ui| {
@@ -1093,117 +2115,266 @@ impl App {
             });
         }
         if let Some(new_text) = save {
+            self.edit_find.open = false;
             self.run(Command::EditText(id, new_text));
             self.focus_search.store(true, Ordering::SeqCst);
         } else if cancel {
+            self.edit_find.open = false;
             self.editing_clip = None;
             self.focus_search.store(true, Ordering::SeqCst);
         }
     }
 
-    pub(super) fn put_back(&mut self, id: u64, picked: PutBack) {
+    pub(super) fn put_back(&mut self, ctx: &egui::Context, it: &Item, picked: PutBack) {
         match picked {
-            PutBack::AsItIs(paste) => self.run(Command::Copy(id, paste)),
-            PutBack::Shaped(transform) => self.put_back_as(id, transform),
+            PutBack::AsItIs(paste) => self.run(Command::Copy(it.id, paste)),
+            PutBack::Action(action) => self.run_menu_action(ctx, it, action),
+            PutBack::Combined(transforms) => {
+                let paste = self.default_paste();
+                self.run(Command::CopyTransformedChain(it.id, paste, transforms));
+            }
+            PutBack::SavePreset(name, transforms) => {
+                self.run(Command::SaveCombinePreset(name, transforms));
+            }
+            PutBack::DeletePreset(idx) => {
+                self.run(Command::DeleteCombinePreset(idx));
+            }
         }
     }
 
-    /// Pastes an item's text in another shape, or copies it when there is no
-    /// program to paste into.
-    pub(super) fn put_back_as(&mut self, id: u64, transform: ClipTransform) {
-        let paste = if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
+    fn default_paste(&self) -> Paste {
+        if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
             Paste::Yes
         } else {
             Paste::No
+        }
+    }
+
+    /// Whether item `it` can be appended to a different newest text/link clip.
+    pub(super) fn can_append_to_newest(&self, it: &Item) -> bool {
+        matches!(it.kind, Kind::Text | Kind::Link)
+            && self
+                .library
+                .items()
+                .iter()
+                .rev()
+                .any(|cand| cand.id != it.id && matches!(cand.kind, Kind::Text | Kind::Link))
+    }
+
+    /// Executes any contextual action from the quick-pill strip or Copy ▾ menu.
+    pub(super) fn run_menu_action(&mut self, ctx: &egui::Context, it: &Item, action: MenuAction) {
+        let paste = self.default_paste();
+        match action {
+            MenuAction::Transform(tr) => self.run(Command::CopyTransformed(it.id, paste, tr)),
+            MenuAction::Image(act) => self.run(Command::ImageAction(it.id, paste, act)),
+            MenuAction::File(act) => self.run(Command::FileAction(it.id, paste, act)),
+            MenuAction::OpenLink => ctx.open_url(egui::OpenUrl::new_tab(it.text.trim())),
+            MenuAction::OpenLinkPrivate => self.open_link_private(&it.text),
+            MenuAction::ShowQrCode => self.run(Command::ShowQrCode(it.text.to_string())),
+            MenuAction::PasteAsKeystrokes => self.run(Command::PasteAsKeystrokes(it.id)),
+            MenuAction::AppendToNewest => self.run(Command::AppendToNewest(it.id)),
+            MenuAction::CopyImageText => {
+                if let Some(text) = image_text(it) {
+                    self.run(Command::CopyText(text.to_string()));
+                }
+            }
+        }
+    }
+
+    /// In-app scannable QR code modal for links and short snippets.
+    pub(super) fn qr_modal_ui(&mut self, ctx: &egui::Context) {
+        let Some(qr) = self.qr_modal.as_ref() else {
+            return;
         };
-        self.run(Command::CopyTransformed(id, paste, transform));
+        let mut close = false;
+        let mut copy_text = None;
+        let modal = egui::Modal::new(egui::Id::unique("qr-modal")).show(ctx, |ui| {
+            ui.set_width(280.0);
+            row(ui, |ui| {
+                title_lbl(
+                    ui,
+                    &t!("qr-modal-title"),
+                    size::LARGE,
+                    ui.visuals().strong_text_color(),
+                );
+                far(ui, |ui| {
+                    if icon_button_ex(
+                        ui,
+                        Icon::Close,
+                        &t!("whats-new-close"),
+                        Vec2::splat(CLOSE_BUTTON),
+                        CLOSE_CROSS,
+                        None,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(space::SMALL);
+            // Crisp black-on-white QR code with 4-module quiet zone so any phone
+            // camera scans it reliably in both Light and Dark themes.
+            let quiet = 4usize;
+            let total_mods = qr.matrix.size + quiet * 2;
+            let canvas_side = 228.0;
+            let cell = (canvas_side / total_mods as f32).floor().max(2.0);
+            let actual_side = cell * total_mods as f32;
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(actual_side), Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(radius::MEDIUM), Color32::WHITE);
+                for r in 0..qr.matrix.size {
+                    for c in 0..qr.matrix.size {
+                        if qr.matrix.get(r, c) {
+                            let min = Pos2::new(
+                                rect.left() + (c + quiet) as f32 * cell,
+                                rect.top() + (r + quiet) as f32 * cell,
+                            );
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(min, Vec2::splat(cell)),
+                                CornerRadius::ZERO,
+                                Color32::BLACK,
+                            );
+                        }
+                    }
+                }
+            });
+            ui.add_space(space::SMALL);
+            cut_line(
+                ui,
+                &qr.text,
+                ui.available_width(),
+                size::SMALL,
+                ui.visuals().weak_text_color(),
+                Sense::hover(),
+            );
+            ui.add_space(space::SMALL);
+            row(ui, |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(txt(
+                            &t!("item-copy"),
+                            size::CONTROL,
+                            Some(Color32::WHITE),
+                        ))
+                        .fill(button_fill(accent()))
+                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                    )
+                    .clicked()
+                {
+                    copy_text = Some(qr.text.clone());
+                }
+                far(ui, |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(txt(&t!("whats-new-close"), size::CONTROL, None))
+                                .corner_radius(CornerRadius::same(radius::MEDIUM)),
+                        )
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if let Some(text) = copy_text {
+            self.run(Command::CopyText(text));
+        }
+        if close {
+            self.qr_modal = None;
+        }
     }
 
-    /// Which quick transform chips apply to `it`: `(strip_markdown, trim_spaces)`.
-    pub(super) fn clip_transforms(&self, it: &Item) -> (bool, bool) {
-        let can_strip_md = it.kind == Kind::Text
-            && crate::markdown::plain(&it.text, &self.cfg.markdown_marks) != *it.text;
-        let can_trim = matches!(it.kind, Kind::Text | Kind::Link) && *it.text.trim() != *it.text;
-        (can_strip_md, can_trim)
-    }
-
-    /// How tall `clip_transform_bar_with` is for `transforms` in a strip
-    /// `width` wide; zero when no transform chip applies.
-    pub(super) fn clip_transform_bar_height(
+    /// How many of `pills` fit on one row when `single_row` is requested (as
+    /// in the narrow 320px quick popup preview).
+    fn visible_quick_pills<'a>(
         &self,
         ui: &Ui,
-        (can_strip_md, can_trim): (bool, bool),
+        pills: &'a [QuickPill],
         width: f32,
+        single_row: bool,
+    ) -> &'a [QuickPill] {
+        if single_row && pills.len() >= 2 {
+            let fg = ui.visuals().text_color();
+            let w0 = icons::pill_width(ui, pill_job(&pills[0].label, size::SMALL, fg, None));
+            let w1 = icons::pill_width(ui, pill_job(&pills[1].label, size::SMALL, fg, None));
+            if w0 + TAG_GAP + w1 > width {
+                return &pills[..1];
+            }
+        }
+        pills
+    }
+
+    /// How tall `quick_pills_bar` is for `pills` in a strip `width` wide;
+    /// zero when no quick pill applies.
+    pub(super) fn quick_pills_height(
+        &self,
+        ui: &Ui,
+        pills: &[QuickPill],
+        width: f32,
+        single_row: bool,
     ) -> f32 {
-        if !can_strip_md && !can_trim {
+        let shown = self.visible_quick_pills(ui, pills, width, single_row);
+        if shown.is_empty() {
             return 0.0;
         }
         let text_h = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size::SMALL)));
         let row_h = icons::pill_height(text_h);
-        if can_strip_md && can_trim {
+        if !single_row && shown.len() >= 2 {
             let fg = ui.visuals().text_color();
-            let md_w = icons::pill_width(
-                ui,
-                pill_job(&t!("details-strip-markdown"), size::SMALL, fg, None),
-            );
-            let trim_w = icons::pill_width(
-                ui,
-                pill_job(&t!("details-trim-whitespace"), size::SMALL, fg, None),
-            );
-            if md_w + TAG_GAP + trim_w > width {
+            let w0 = icons::pill_width(ui, pill_job(&shown[0].label, size::SMALL, fg, None));
+            let w1 = icons::pill_width(ui, pill_job(&shown[1].label, size::SMALL, fg, None));
+            if w0 + TAG_GAP + w1 > width {
                 return 2.0 * row_h + TAG_GAP;
             }
         }
         row_h
     }
 
-    /// Quick one-click transform chips (`Strip Markdown`, `Trim spaces`)
-    /// when applicable to `it`. Color conversion lives beside the swatch in
-    /// `details_content`.
-    pub(super) fn clip_transform_bar(&mut self, ui: &mut Ui, it: &Item) {
-        let transforms = self.clip_transforms(it);
-        self.clip_transform_bar_with(ui, it, transforms);
-    }
-
-    /// Draws `clip_transform_bar` using precomputed `transforms` so callers
-    /// that measure its height first don't scan `it.text` twice.
-    pub(super) fn clip_transform_bar_with(
+    /// Quick one-click contextual pills (max 2) for `it`, colored by each
+    /// pill's semantic `ShapeGroup`.
+    pub(super) fn quick_pills_bar(
         &mut self,
         ui: &mut Ui,
         it: &Item,
-        (can_strip_md, can_trim): (bool, bool),
+        pills: &[QuickPill],
+        single_row: bool,
     ) {
-        if !can_strip_md && !can_trim {
+        let shown = self.visible_quick_pills(ui, pills, ui.available_width(), single_row);
+        if shown.is_empty() {
             return;
         }
-        let mut transform = None;
+        let dark = ui.visuals().dark_mode;
+        let mut clicked = None;
         row_wrapped(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
-            if can_strip_md {
-                let job = pill_job(
-                    &t!("details-strip-markdown"),
-                    size::SMALL,
-                    ui.visuals().text_color(),
-                    None,
+            for pill in shown {
+                let color = theme::action_color(pill.action);
+                let shade = tag_shade(color, dark);
+                let job = pill_job(&pill.label, size::SMALL, shade, None);
+                let resp = if pill.primary {
+                    icons::pill(ui, pill.action.icon(), job, color, true)
+                } else {
+                    icons::state_pill(ui, pill.action.icon(), job, shade)
+                };
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    CornerRadius::same(radius::ROUND),
+                    Stroke::new(1.0, chosen_edge(color)),
+                    egui::StrokeKind::Inside,
                 );
-                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
-                    transform = Some(ClipTransform::StripMarkdown);
-                }
-            }
-            if can_trim {
-                let job = pill_job(
-                    &t!("details-trim-whitespace"),
-                    size::SMALL,
-                    ui.visuals().text_color(),
-                    None,
-                );
-                if icons::pill(ui, Icon::Text, job, accent(), false).clicked() {
-                    transform = Some(ClipTransform::Trim);
+                if resp.clicked() {
+                    clicked = Some(pill.action);
                 }
             }
         });
-        if let Some(tr) = transform {
-            self.put_back_as(it.id, tr);
+        if let Some(action) = clicked {
+            self.run_menu_action(ui.ctx(), it, action);
         }
     }
 
@@ -1220,9 +2391,21 @@ impl App {
                 .ctx()
                 .data(|d| d.get_temp::<f32>(rest_id))
                 .unwrap_or_default();
-            let shapes = self.text_shapes(it);
-            if let Some(picked) = main_button(ui, &ways, &shapes, reserved) {
-                self.put_back(it.id, picked);
+            let actions = self.item_actions(it);
+            let marks = self.cfg.markdown_marks;
+            let presets = self.cfg.combine_presets.clone();
+            let can_append = self.can_append_to_newest(it);
+            if let Some(picked) = main_button(
+                ui,
+                it,
+                &ways,
+                &actions.shapes,
+                &presets,
+                can_append,
+                &marks,
+                reserved,
+            ) {
+                self.put_back(ui.ctx(), it, picked);
             }
             let rest = ui.scope(|ui| {
                 // A pinned item's pin button says what a click does, with
@@ -1315,7 +2498,8 @@ impl App {
         if read_again {
             self.run(Command::ReadAgain(it.id));
         }
-        self.clip_transform_bar(ui, it);
+        let actions = self.item_actions(it);
+        self.quick_pills_bar(ui, it, &actions.quick_pills, false);
         ui.add_space(space::SMALL);
         self.tag_editor(ui, it);
     }
@@ -1999,4 +3183,244 @@ mod tests {
         the_actions_lead_the_pane_and_stay_in_arabic,
         check_the_actions_lead_and_stay
     );
+
+    #[test]
+    fn combine_state_resolves_conflicts_and_caches_preview() {
+        let marks = crate::markdown::Marks::default();
+        let mut st = CombineState::fresh(1);
+        st.toggle(ClipTransform::UpperCase);
+        assert_eq!(st.selected, vec![ClipTransform::UpperCase]);
+        // Choosing LowerCase replaces conflicting UpperCase automatically.
+        st.toggle(ClipTransform::LowerCase);
+        assert_eq!(st.selected, vec![ClipTransform::LowerCase]);
+        // Non-conflicting Trim stays alongside LowerCase.
+        st.toggle(ClipTransform::Trim);
+        assert_eq!(
+            st.selected,
+            vec![ClipTransform::LowerCase, ClipTransform::Trim]
+        );
+        let first = st
+            .preview_for("  Hello WORLD  ", &marks)
+            .map(|p| (p.snippet.clone(), p.lines, p.chars));
+        assert_eq!(first, Some(("hello world".to_string(), 1, 11)));
+        // Second call returns cached preview without changing output.
+        assert_eq!(
+            st.preview_for("  Hello WORLD  ", &marks)
+                .map(|p| p.snippet.as_str()),
+            Some("hello world")
+        );
+        // Toggling an already selected transform removes it.
+        st.toggle(ClipTransform::LowerCase);
+        assert_eq!(st.selected, vec![ClipTransform::Trim]);
+        assert_eq!(
+            st.preview_for("  Hello WORLD  ", &marks)
+                .map(|p| p.snippet.as_str()),
+            Some("Hello WORLD")
+        );
+    }
+
+    fn check_action_and_combine_rows_stay_inside_width() {
+        let dark = false;
+        let width = 280.0;
+        let ctx = egui::Context::default();
+        add_fonts(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                Vec2::new(width + 40.0, 220.0),
+            )),
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.allocate_ui(Vec2::new(width, 200.0), |ui| {
+                    let r1 = action_menu_row(
+                        ui,
+                        Icon::Code,
+                        &t!("item-shape-json-yaml"),
+                        "very_long_preview_value_that_must_truncate_cleanly",
+                        theme::action_color(MenuAction::Transform(ClipTransform::JsonToYaml)),
+                        dark,
+                        false,
+                    );
+                    assert!(
+                        r1.rect.width() <= width + 0.5,
+                        "action row exceeded width: {:?}",
+                        r1.rect
+                    );
+                    let r2 = combine_row(
+                        ui,
+                        ClipTransform::DeduplicateLines,
+                        &t!("item-shape-dedupe-lines"),
+                        &t!("item-shape-lines", count = 1),
+                        true,
+                        theme::action_color(MenuAction::Transform(ClipTransform::DeduplicateLines)),
+                        dark,
+                    );
+                    assert!(
+                        r2.rect.width() <= width + 0.5,
+                        "combine row exceeded width: {:?}",
+                        r2.rect
+                    );
+                });
+            });
+        })
+        .textures_delta
+        .clear();
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        action_and_combine_rows_fit_menu_width,
+        action_and_combine_rows_fit_menu_width_right_to_left,
+        action_and_combine_rows_fit_menu_width_in_arabic,
+        check_action_and_combine_rows_stay_inside_width
+    );
+
+    #[test]
+    fn combine_ctrl_enter_with_focused_row_submits_without_toggling_it() {
+        let ctx = egui::Context::default();
+        add_fonts(&ctx);
+        let item = Item {
+            id: 42,
+            kind: Kind::Text,
+            text: Arc::from("  hello world  "),
+            hash: 0,
+            created: 0,
+            uses: 0,
+            pinned: false,
+            formatted: false,
+            origin: Origin::Clipboard,
+            app: None,
+            program: None,
+            source: None,
+            tags: Vec::new(),
+            name: None,
+            image: None,
+            width: 0,
+            height: 0,
+            ocr: None,
+        };
+        let ways = vec![CopyWay {
+            text: "Copy".into(),
+            keys: "Ctrl+C".into(),
+            paste: Paste::No,
+        }];
+        let shapes = vec![
+            TextShape {
+                group: ShapeGroup::Cleanup,
+                action: MenuAction::Transform(ClipTransform::Trim),
+                name: "Trim".into(),
+                preview: "hello world".into(),
+            },
+            TextShape {
+                group: ShapeGroup::LinesCase,
+                action: MenuAction::Transform(ClipTransform::UpperCase),
+                name: "UPPER CASE".into(),
+                preview: "HELLO WORLD".into(),
+            },
+        ];
+        let marks = crate::markdown::Marks::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 420.0));
+        // Frame 1: draw once to discover arrow_id and open the popup in Combine
+        // mode with both transforms selected.
+        let mut arrow_id = None;
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = main_button(ui, &item, &ways, &shapes, &[], false, &marks, 0.0);
+                    arrow_id = Some(egui::Id::unique("details-more-ways"));
+                });
+            },
+        )
+        .textures_delta
+        .clear();
+        let arrow_id = arrow_id.expect("arrow id");
+        let popup_id = arrow_id.with("menu-popup");
+        let state_id = arrow_id.with("combine-state");
+        egui::Popup::open_id(&ctx, popup_id);
+        let mut st = CombineState::fresh(item.id);
+        st.active = true;
+        st.selected = vec![ClipTransform::Trim, ClipTransform::UpperCase];
+        ctx.data_mut(|d| d.insert_temp(state_id, st));
+
+        // Frame 2: render open Combine menu so its rows register as focusable.
+        let second_row_id = egui::Id::unique(("combine-row", ClipTransform::UpperCase));
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = main_button(ui, &item, &ways, &shapes, &[], false, &marks, 0.0);
+                });
+            },
+        )
+        .textures_delta
+        .clear();
+        assert!(
+            egui::Popup::is_id_open(&ctx, popup_id),
+            "Combine menu popup should be open"
+        );
+        // Frame 3: focus the second checkbox row (`UPPER CASE`).
+        ctx.memory_mut(|m| m.request_focus(second_row_id));
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = main_button(ui, &item, &ways, &shapes, &[], false, &marks, 0.0);
+                });
+            },
+        )
+        .textures_delta
+        .clear();
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(second_row_id),
+            "second Combine row should have keyboard focus"
+        );
+
+        // Frame 4: press Ctrl+Enter while the second Combine row has keyboard focus.
+        let mut picked = None;
+        let mut raw = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        raw.events.push(egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                picked = main_button(ui, &item, &ways, &shapes, &[], false, &marks, 0.0);
+            });
+        })
+        .textures_delta
+        .clear();
+
+        match picked {
+            Some(PutBack::Combined(selected)) => {
+                assert_eq!(
+                    selected,
+                    vec![ClipTransform::Trim, ClipTransform::UpperCase],
+                    "Ctrl+Enter must not toggle the focused Combine row"
+                );
+            }
+            other => panic!("expected Combined([Trim, UpperCase]), got {other:?}"),
+        }
+        assert!(
+            !egui::Popup::is_id_open(&ctx, popup_id),
+            "Combine menu popup should close after Ctrl+Enter"
+        );
+    }
 }

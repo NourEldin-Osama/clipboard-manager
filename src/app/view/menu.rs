@@ -434,7 +434,9 @@ impl App {
                     self.details_open = true;
                 }
             }
-            Action::Transform(transform) => self.put_back_as(it.id, transform),
+            Action::Transform(transform) => {
+                self.run_menu_action(ctx, it, MenuAction::Transform(transform));
+            }
             Action::CopyColorOther(value) => self.run(Command::CopyText(value)),
             Action::OpenLink => ctx.open_url(egui::OpenUrl::new_tab(it.text.trim())),
             Action::ShowInFolder(place) => self.show_in_folder(&place),

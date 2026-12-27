@@ -689,6 +689,8 @@ pub struct Config {
     pub programs_off: Vec<ServerKind>,
     /// Copies that aren't recorded (see `rules`).
     pub rules: Vec<crate::rules::Rule>,
+    /// User-saved Combine transform recipes (name + ordered stable transform IDs).
+    pub combine_presets: Vec<CombinePreset>,
     /// The version that ran last: the first start of a newer one says what
     /// is new (D47).
     pub last_version: String,
@@ -698,6 +700,14 @@ pub struct Config {
     /// it no longer does (D113): once, at the first start of this version.
     /// Remove with `Config::stop_launching` in the version after next (D33).
     pub launcher_moved: bool,
+}
+
+/// A user-saved Combine-mode transform recipe.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CombinePreset {
+    pub name: String,
+    pub transforms: Vec<String>,
 }
 
 /// What the getting-started checklist keeps; its other steps are read from
@@ -762,6 +772,7 @@ impl Default for Config {
             allowed_servers: Vec::new(),
             programs_off: Vec::new(),
             rules: Vec::new(),
+            combine_presets: Vec::new(),
             last_version: String::new(),
             checklist: Checklist::default(),
             launcher_moved: false,
@@ -779,6 +790,7 @@ impl Config {
         Config {
             servers: self.servers.clone(),
             rules: self.rules.clone(),
+            combine_presets: self.combine_presets.clone(),
             last_version: self.last_version.clone(),
             checklist: self.checklist.clone(),
             launcher_moved: self.launcher_moved,

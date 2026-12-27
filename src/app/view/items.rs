@@ -42,7 +42,7 @@ fn looks_like_sql(sample: &str) -> bool {
 }
 
 /// A text item that looks like code.
-pub(super) fn is_code(it: &Item) -> bool {
+pub(in crate::app) fn is_code(it: &Item) -> bool {
     it.kind == Kind::Text && looks_like_code(&it.text.chars().take(600).collect::<String>())
 }
 
@@ -101,7 +101,7 @@ pub(super) fn highlighted(
 }
 
 /// Domain of a URL, e.g. `huggingface.co`.
-pub(super) fn domain(url: &str) -> &str {
+pub(in crate::app) fn domain(url: &str) -> &str {
     let rest = url.trim().split("://").nth(1).unwrap_or(url.trim());
     rest.split(['/', '?', '#'])
         .next()
@@ -111,7 +111,7 @@ pub(super) fn domain(url: &str) -> &str {
 
 /// The colour a text is, when the whole text is one: `#rgb`, `#rrggbb`,
 /// `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `hsla()`.
-pub(super) fn color_in(text: &str) -> Option<Color32> {
+pub(in crate::app) fn color_in(text: &str) -> Option<Color32> {
     let text = text.trim();
     if text.len() > 40 || text.contains('\n') {
         return None;
@@ -192,7 +192,7 @@ pub(super) fn place_of(it: &Item) -> Option<&std::path::Path> {
         .or_else(|| (it.kind == Kind::Text).then(|| path_in(&it.text)).flatten())
 }
 
-pub(super) fn path_in(text: &str) -> Option<&std::path::Path> {
+pub(in crate::app) fn path_in(text: &str) -> Option<&std::path::Path> {
     let text = text.trim().trim_matches('"');
     if text.len() < 3 || text.contains(['\n', '<', '>', '|', '*', '?']) {
         return None;
