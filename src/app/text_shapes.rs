@@ -2854,7 +2854,7 @@ impl App {
 
     /// Runs an image export / transform action on the background thread.
     /// Prepares/encodes all pixels BEFORE entering `write_clipboard` so
-    /// `ignore_next` is held only for the final clipboard write.
+    /// the watcher waits only for the final clipboard write.
     pub(super) fn run_image_action(&mut self, id: u64, paste: Paste, action: ImageAction) {
         if action == ImageAction::ReadTextAgain {
             self.run(Command::ReadAgain(id));

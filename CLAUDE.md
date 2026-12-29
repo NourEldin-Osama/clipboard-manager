@@ -21,7 +21,8 @@ cargo deny check -W unmaintained            # licenses, advisories, duplicates, 
 - Some tests are `#[ignore]` and need a model server, an image or the network:
   `EMBED_URL=… cargo test -- --ignored server_lists_models_and_embeds`, `READER_URL=… OCR_IMAGE=…`
   (`server_reader_reads_text`), `OCR_IMAGE=…` (`windows_reader_reads_text`), and `models_dev_lists_models`
-  (downloads the models.dev list, about 6 MB).
+  (downloads the models.dev list, about 6 MB). `every_copy_arrives_while_another_program_reads` runs alone, on a
+  clipboard of its own: `cargo test -- --ignored --exact clipboard::tests::every_copy_arrives_while_another_program_reads`.
 - `SAMPLE_HOME=<empty folder> cargo test -- --ignored sample_history` fills a data folder with made-up items over two
   weeks; start the app with `CLIPBOARD_MANAGER_HOME` set to it to check the window or take screenshots. The items take
   their programs from `SAMPLE_PROGRAMS` (`Teams.exe=<path>;Code.exe=<path>`, for programs a test can't find), then from

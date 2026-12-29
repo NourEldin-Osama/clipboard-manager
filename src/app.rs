@@ -2435,18 +2435,13 @@ fn watch_clipboard(ctx: &egui::Context, flags: &Arc<Flags>) -> Receiver<Capture>
     captures
 }
 
-/// Writes to the clipboard from the background thread. The watcher skips
-/// the change this makes instead of recording it as a new copy.
+/// Writes to the clipboard from the background thread. The watcher doesn't
+/// record it as a new copy.
 fn write_clipboard(
     flags: &Flags,
     write: impl FnOnce() -> anyhow::Result<()>,
 ) -> Result<(), CopyError> {
-    flags.ignore_next.store(true, Ordering::SeqCst);
-    let result = write();
-    if result.is_err() {
-        flags.ignore_next.store(false, Ordering::SeqCst);
-    }
-    result.map_err(CopyError::from)
+    flags.write_own(write).map_err(CopyError::from)
 }
 
 /// The message for the llama.cpp servers in use that the app started
