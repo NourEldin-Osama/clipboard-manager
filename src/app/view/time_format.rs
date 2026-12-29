@@ -39,8 +39,7 @@ pub(super) fn row_time(ts: i64, dated: bool) -> String {
 }
 
 /// "Just now", "5 minutes ago", "3 hours ago", then the words a row without a
-/// day header uses: "Yesterday", the weekday, the date. Cards have no day
-/// headers to lean on.
+/// day header uses: "Yesterday", the weekday, the date.
 pub(super) fn ago(ts: i64) -> String {
     let secs = (now() - ts).max(0);
     match secs {
@@ -48,6 +47,16 @@ pub(super) fn ago(ts: i64) -> String {
         45..=3_599 => t!("time-minutes-ago", count = (secs / 60).max(1)),
         3_600..=86_399 => t!("time-hours-ago", count = secs / 3_600),
         _ => row_time(ts, false),
+    }
+}
+
+/// The time in a card's footer: how long `ago`, but under a day header
+/// (`dated`) yesterday's cards show the clock, as rows do.
+pub(super) fn card_time(ts: i64, dated: bool) -> String {
+    if dated && days_ago(ts) == 1 {
+        row_time(ts, true)
+    } else {
+        ago(ts)
     }
 }
 
@@ -137,6 +146,16 @@ mod tests {
         let clock = i18n::clock(&i18n::local(today));
         assert_eq!(row_time(today, true), clock);
         assert_eq!(row_time(today, false), clock);
+    }
+
+    #[test]
+    fn a_card_under_yesterday_shows_the_clock() {
+        let yesterday = now() - 24 * 60 * 60;
+        let clock = i18n::clock(&i18n::local(yesterday));
+        assert_eq!(card_time(yesterday, true), clock);
+        assert_eq!(card_time(yesterday, false), t!("group-yesterday"));
+        // Today's cards keep the words, also under their header.
+        assert_eq!(card_time(now(), true), t!("time-just-now"));
     }
 
     #[test]

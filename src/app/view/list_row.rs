@@ -14,9 +14,13 @@ use crate::app::programs::Program;
 /// `under_pinned` sit under the Pinned header, which says they are pinned.
 /// The rows share a time column `time_column` wide, and each keeps the
 /// pin's slot before it, so times, pins and relevance bars line up down
-/// the list. A one-line row gives its title `title_lines` lines: one, or
+/// the list. In the popup the time stands under the title, at the end of the
+/// second line, so the title has the first line to itself, but for the pin
+/// and the bars. A one-line row gives its title `title_lines` lines: one, or
 /// two on the popup's selected row when one line cuts its title; the row
 /// is then that much taller, and everything else stays on its first line.
+/// A row selected together with others shows its `turn`, the order they are
+/// pasted in, in the kind's place (`paint_turn`).
 /// Returns where the meaning chip is on the second line, for its tip.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_row(
@@ -37,6 +41,7 @@ pub(super) fn paint_row(
     time_column: f32,
     title_lines: usize,
     can_open: bool,
+    turn: Option<usize>,
 ) -> Option<Rect> {
     let show_pin = it.pinned && !under_pinned;
     let two_lines = TwoLines::of(in_popup);
@@ -61,7 +66,8 @@ pub(super) fn paint_row(
     if let Some(fill) = fill {
         p.rect_filled(rect, CornerRadius::same(radius::MEDIUM), fill);
     }
-    if selected {
+    // Rows selected together have their turn there instead.
+    if selected && turn.is_none() {
         p.rect_filled(
             m(Rect::from_min_size(
                 rect.min + Vec2::new(0.0, 8.0),
@@ -72,11 +78,20 @@ pub(super) fn paint_row(
         );
     }
 
+    // Two lines name the program under the title, with a fact/KWIC snippet and
+    // tags; one line has no room for a second line.
+    let second = if compact {
+        None
+    } else {
+        SecondLine::of_for(it, program, hit.by_meaning, terms, in_popup)
+    };
+    let time_below = in_popup && second.is_some();
     let across = Across::of(
         rect.width(),
         (in_popup, compact),
         time_column,
         badges(hit, show_pin),
+        time_below,
     );
     // Under the pointer the hover buttons take the row's far end. The text
     // stays as it is at rest and ends in a short fade before them, so
@@ -155,6 +170,7 @@ pub(super) fn paint_row(
     } else {
         av_rect
     };
+    let has_picture = thumb.is_some();
     match thumb {
         Some(t) => {
             let side = picture.width();
@@ -212,16 +228,41 @@ pub(super) fn paint_row(
             };
             symbol(kind_color(Kind::Files), icon);
         }
-        None => symbol(kind_color(it.kind), item_icon(it)),
+        None => symbol(item_color(it), item_icon(it)),
+    }
+    // A picture stays in sight, with the number on its far top corner; a
+    // symbol or a color gives the number its place.
+    let row_color = fill.map_or(v.panel_fill, |fill| v.panel_fill.blend(fill));
+    if has_picture {
+        let side = if compact {
+            TURN_ON_SMALL
+        } else {
+            TURN_ON_PICTURE
+        };
+        let inside = side * TURN_INSIDE;
+        let across = if rtl {
+            picture.left() + inside
+        } else {
+            picture.right() - inside
+        };
+        let middle = Pos2::new(across, picture.top() + inside);
+        let badge = Rect::from_center_size(middle, Vec2::splat(side));
+        let badge = on_whole_pixels(ui, badge);
+        let round = CornerRadius::same(radius::ROUND);
+        if turn.is_some() {
+            p.rect_filled(badge.expand(TURN_RING), round, row_color);
+        }
+        paint_turn(ui, &p, it.id, badge, turn, round);
+    } else {
+        let place = on_whole_pixels(ui, if compact { picture } else { av_rect });
+        let corner = CornerRadius::same(if compact {
+            radius::SMALL
+        } else {
+            radius::MEDIUM
+        });
+        paint_turn(ui, &p, it.id, place, turn, corner);
     }
     let x = rect.left() + across.text_start;
-    // Two lines name the program under the title, with a fact/KWIC snippet and
-    // tags; one line has no room for a second line.
-    let second = if compact {
-        None
-    } else {
-        SecondLine::of_for(it, program, hit.by_meaning, terms, in_popup)
-    };
     let time = row_time(it.created, dated);
     // The text column, mirrored with the rest; lines start at its reading edge.
     let column = m(Rect::from_min_size(
@@ -233,20 +274,28 @@ pub(super) fn paint_row(
     // How much of the text column the hover buttons and the fade leave.
     let clear = hot.then_some(buttons_edge - HOVER_FADE - x);
     let mut shown = shown_title(it, compact);
-    if compact && !terms.is_empty() && crate::search::find_words(&shown, terms).is_empty() {
+    // On one line what a named item holds follows its name, laid out on its
+    // own: only the name is bold.
+    let mut content = (compact && it.name.is_some())
+        .then(|| subtitle_detail(it))
+        .filter(|content| !content.is_empty());
+    let has_term = |text: &str| !crate::search::find_words(text, terms).is_empty();
+    let is_found = has_term(&shown) || content.as_deref().is_some_and(has_term);
+    if compact && !terms.is_empty() && !is_found {
         let source = match it.kind {
             Kind::Image => it.ocr.as_deref().unwrap_or(""),
             _ => it.text.as_ref(),
         };
         if let Some((snippet, _)) = kwic_snippet(source, terms, 24) {
-            shown = format!("{shown} · {snippet}");
+            let line = content.as_mut().unwrap_or(&mut shown);
+            *line = format!("{line} · {snippet}");
         }
     }
     let title = text_lines(
         ui,
         &shown,
         terms,
-        FontId::proportional(size::BODY),
+        title_font(it),
         title_color,
         room_under_pointer(&shown, across.title_width, clear),
         title_lines.max(1),
@@ -266,11 +315,28 @@ pub(super) fn paint_row(
             column.left()
         }
     };
+    let name_width = title[0].size().x;
     let mut y = title_y;
     for line in title {
         let at = Pos2::new(line_x(line.size().x), y);
         y += line.size().y;
         text_painter.galley(at, line, title_color);
+    }
+    if let Some(content) = content {
+        let font = FontId::proportional(size::BODY);
+        let dot = line_galley(ui, details::FACTS_DOT, font.clone(), title_color);
+        let dot_x = name_width + space::TINY;
+        let content_x = dot_x + dot.size().x + space::TINY;
+        let room = across.title_width - content_x;
+        if room >= LEAST_FACT {
+            let room = room_under_pointer(&content, room, clear.map(|clear| clear - content_x));
+            let content = one_line(ui, &content, terms, font, title_color, room);
+            for (x, line) in [(dot_x, dot), (content_x, content)] {
+                let start = Pos2::new(column.left() + x, title_y);
+                let at = flip(column, Rect::from_min_size(start, line.size())).min;
+                text_painter.galley(at, line, title_color);
+            }
+        }
     }
     let chip = second.as_ref().and_then(|second| {
         let top = rect.top() + two_lines.second;
@@ -280,7 +346,7 @@ pub(super) fn paint_row(
 
     if hot {
         // The row's own color over the panel, so the text fades into it.
-        let behind = fill.map_or(v.panel_fill, |fill| v.panel_fill.blend(fill));
+        let behind = row_color;
         let fade = Rect::from_min_max(
             Pos2::new(buttons_edge - HOVER_FADE, rect.top()),
             Pos2::new(buttons_edge, rect.bottom()),
@@ -289,12 +355,19 @@ pub(super) fn paint_row(
         return chip;
     }
     // Far edge, on the first line: the time, then the pin and the
-    // relevance bars before it.
+    // relevance bars before it. In the popup the time goes under them.
     let one_line_row = compact || second.is_none();
-    let time_y = if one_line_row {
+    let first_middle = if one_line_row {
         first.center().y
     } else {
-        rect.top() + two_lines.time
+        rect.top() + two_lines.first_middle
+    };
+    let small_line = grid::line_height(ui, &FontId::proportional(size::SMALL));
+    let second_middle = rect.top() + two_lines.second + small_line / 2.0;
+    let time_y = if time_below {
+        second_middle
+    } else {
+        first_middle
     };
     let time_at = m(Rect::from_min_size(
         Pos2::new(rect.right() - ROW_PADDING, time_y),
@@ -315,8 +388,13 @@ pub(super) fn paint_row(
         FontId::proportional(size::SMALL),
         weak,
     );
-    let mut ix = rect.right() - ROW_PADDING - time_column;
-    let iy = time_y;
+    let mut ix = if time_below {
+        // The pin ends where the time under it does.
+        rect.right() - ROW_PADDING + PIN_GAP
+    } else {
+        rect.right() - ROW_PADDING - time_column
+    };
+    let iy = first_middle;
     if show_pin {
         icons::paint(
             &p,
@@ -345,9 +423,10 @@ pub(super) fn on_whole_pixels(ui: &Ui, rect: Rect) -> Rect {
     Rect::from_min_size(min.to_pos2(), rect.size())
 }
 
-/// The room the pin and the relevance bars take before a row's time, on
-/// its first line, so the title ends before them. The bars keep the pin's
-/// slot free when there is no pin, so they line up with the bars below.
+/// The room the pin and the relevance bars take at the end of a row's first
+/// line, before its time when that is there, so the title ends before them.
+/// The bars keep the pin's slot free when there is no pin, so they line up
+/// with the bars below.
 pub(super) fn badges(hit: &Hit, show_pin: bool) -> f32 {
     let bars = if relevance_level(hit).is_some() {
         22.0
@@ -378,13 +457,15 @@ impl Across {
     /// The places across a row `width` wide, `in_popup` as the popup's,
     /// `compact` with one line. The text column ends before the time
     /// column, and the title also before the pin and the bars, `badges`
-    /// wide. The same under the pointer, so no text is cut anew there:
+    /// wide; with the time `time_below` it, the title goes on over the time
+    /// column. The same under the pointer, so no text is cut anew there:
     /// the hover buttons cover the row's far end (`hover_room`).
     pub(super) fn of(
         width: f32,
         (in_popup, compact): (bool, bool),
         time_column: f32,
         badges: f32,
+        time_below: bool,
     ) -> Self {
         let gutter = if in_popup { NUMBER_SLOT + 6.0 } else { 0.0 };
         let kind = if compact {
@@ -395,7 +476,12 @@ impl Across {
         let text_start = ROW_PADDING + gutter + kind + 12.0;
         let right_w = time_column + 8.0;
         let text_width = (width - text_start - right_w - 8.0).max(LEAST_TEXT);
-        let title_width = (text_width - badges).max(LEAST_TEXT);
+        let title_room = if time_below {
+            width - text_start - ROW_PADDING
+        } else {
+            text_width
+        };
+        let title_width = (title_room - badges).max(LEAST_TEXT);
         Self {
             gutter,
             kind,
@@ -406,15 +492,24 @@ impl Across {
     }
 }
 
-/// The title a row shows for `it`; a `compact` row has one line.
+/// The font of a row's title: a name the user gave is bold, as on a card,
+/// so it stands out among the copied texts.
+fn title_font(it: &Item) -> FontId {
+    if it.name.is_some() {
+        semibold(size::BODY)
+    } else {
+        FontId::proportional(size::BODY)
+    }
+}
+
+/// The title a row shows for `it`; a `compact` row has one line, where
+/// `paint_row` adds what a named item holds after its name.
 pub(super) fn shown_title(it: &Item, compact: bool) -> String {
     let title = row_title(it);
     if title.is_empty() {
         t!("item-empty")
-    } else if compact && it.name.is_some() {
-        // One line has no room for what it holds under its name.
-        let content = subtitle_detail(it);
-        format!("{} · {}", bidi::isolate(&title), bidi::isolate(&content))
+    } else if it.name.is_some() {
+        title
     } else if compact && it.kind == Kind::Image {
         // One line has no room for the size under the title: it follows it.
         format!("{title} · {}", subtitle(it))
@@ -439,12 +534,13 @@ pub(super) fn popup_title_lines(
     time_column: f32,
     terms: &[String],
 ) -> usize {
-    let across = Across::of(width, (true, true), time_column, badges(hit, it.pinned));
+    let badges = badges(hit, it.pinned);
+    let across = Across::of(width, (true, true), time_column, badges, false);
     let title = text_lines(
         ui,
         &shown_title(it, true),
         terms,
-        FontId::proportional(size::BODY),
+        title_font(it),
         ui.visuals().strong_text_color(),
         across.title_width,
         2,
@@ -523,6 +619,9 @@ pub(super) struct SecondLine<'a> {
     /// Smart search found it by its meaning alone.
     by_meaning: bool,
     tags: &'a [String],
+    /// The program shows as its icon alone when its name would leave the
+    /// fact too little room: in the popup, whose preview names it too.
+    name_gives_way: bool,
 }
 
 /// Where a row's second line goes.
@@ -533,6 +632,18 @@ pub(super) struct LinePlace {
     /// Under the pointer, how much of the column the hover buttons and
     /// their fade leave.
     clear: Option<f32>,
+}
+
+#[cfg(test)]
+impl LinePlace {
+    /// At the top of `column`, away from the pointer.
+    pub(super) fn at_rest(column: Rect) -> Self {
+        Self {
+            column,
+            top: column.top(),
+            clear: None,
+        }
+    }
 }
 
 impl<'a> SecondLine<'a> {
@@ -579,6 +690,7 @@ impl<'a> SecondLine<'a> {
             fact,
             by_meaning,
             tags: &it.tags,
+            name_gives_way: in_popup,
         };
         let shows = line.program.is_some()
             || line.fact.is_some()
@@ -636,6 +748,10 @@ impl<'a> SecondLine<'a> {
         // Under the pointer, where the hover buttons' fade starts.
         let clear_end = clear.map(|clear| column.left() + clear);
         let mut x = column.left();
+        // The dot before the fact, with its gaps.
+        let dot = line_galley(ui, details::FACTS_DOT, font.clone(), weak);
+        let dot_room = dot.size().x + 2.0 * space::TINY;
+        let (mut is_after_program, mut is_after_name) = (false, false);
         if let Some((name, icon)) = &self.program {
             let at = place(x, Vec2::splat(PROGRAM_ICON));
             match icon {
@@ -644,25 +760,34 @@ impl<'a> SecondLine<'a> {
             }
             x += PROGRAM_ICON + space::TINY;
             let room = (text_end - x).max(0.0);
+            let width_of = |text: &str| line_galley(ui, text, font.clone(), weak).size().x;
+            let is_fact_cut = self
+                .fact
+                .as_ref()
+                .is_some_and(|fact| width_of(name) + dot_room + width_of(fact) > room);
+            let name = if self.name_gives_way && is_fact_cut {
+                ""
+            } else {
+                name
+            };
+            is_after_program = true;
+            is_after_name = !name.is_empty();
             let room = room_under_pointer(name, room, clear_end.map(|end| end - x));
             paint_text(&mut x, one_line(ui, name, &[], font.clone(), weak, room));
         }
         if let Some(fact) = &self.fact {
-            let is_after_name = self
-                .program
-                .as_ref()
-                .is_some_and(|(name, _)| !name.is_empty());
-            let dot = is_after_name.then(|| {
-                ui.fonts_mut(|f| f.layout_no_wrap(details::FACTS_DOT.into(), font.clone(), weak))
-            });
-            let before = dot
-                .as_ref()
-                .map_or(0.0, |dot| dot.size().x + 2.0 * space::TINY);
+            // After the icon alone its own gap is there already.
+            let gap = if is_after_name { space::TINY } else { 0.0 };
+            let before = if is_after_program {
+                gap + dot.size().x + space::TINY
+            } else {
+                0.0
+            };
             let room = text_end - x - before;
             let room = room_under_pointer(fact, room, clear_end.map(|end| end - x - before));
             if room >= LEAST_FACT {
-                if let Some(dot) = dot {
-                    x += space::TINY;
+                if is_after_program {
+                    x += gap;
                     paint_text(&mut x, dot);
                     x += space::TINY;
                 }
@@ -673,18 +798,23 @@ impl<'a> SecondLine<'a> {
         // chips too little of theirs.
         x = x.min(text_end);
         // Opaque: on a row at rest, its tint over the list's color; on a
-        // tinted row, the list's own color, so the chip stands out from the
-        // row's tint. The tags' chips take the same.
+        // tinted row, a fill that stands out from the row's tint. The tags'
+        // chips take the same.
         let panel = ui.visuals().panel_fill;
+        let dark = ui.visuals().dark_mode;
+        let fill_on_row = |resting: Color32| {
+            if on_tint {
+                theme::chip_on_tint(panel, resting, dark)
+            } else {
+                panel.blend(resting)
+            }
+        };
+        let edged = on_tint && dark;
         let chip = chip.map(|chip| {
             if x > column.left() {
                 x += space::SMALL;
             }
-            let fill = if on_tint {
-                panel
-            } else {
-                panel.blend(chip.fill())
-            };
+            let fill = fill_on_row(chip.fill());
             let width = chip.size(ROW_CHIP_PADDING).x;
             let start = Pos2::new(x, middle);
             let within = (i18n::rtl(), column);
@@ -693,6 +823,7 @@ impl<'a> SecondLine<'a> {
                 start,
                 ROW_CHIP_PADDING,
                 Some(fill),
+                edged,
                 within,
             );
             x += width;
@@ -704,10 +835,7 @@ impl<'a> SecondLine<'a> {
             }
             let chips = grid::tag_chips(ui, self.tags, column.right() - x, ROW_REST_TINT)
                 .into_iter()
-                .map(|(text, color, fill)| {
-                    let fill = if on_tint { panel } else { panel.blend(fill) };
-                    (text, color, fill)
-                })
+                .map(|(text, color, fill)| (text, color, fill_on_row(fill)))
                 .collect();
             // Never past the column, under the time or the hover buttons.
             let within = (i18n::rtl(), column);
@@ -717,6 +845,7 @@ impl<'a> SecondLine<'a> {
                 chips,
                 start,
                 ROW_CHIP_PADDING,
+                edged,
                 within,
             );
         }
@@ -731,6 +860,14 @@ pub(super) const NUMBER_SLOT: f32 = 20.0;
 /// and a point on each side. The kind's symbol, a color's dot and the
 /// popup's smaller thumbnail sit in its middle.
 pub(super) const ONE_LINE_SLOT: f32 = 32.0;
+
+/// How big the round number on a selected picture is, on two lines and on
+/// one, how far inside the picture's corner its middle is, as a part of its
+/// size, and the ring that sets it off from the picture.
+const TURN_ON_PICTURE: f32 = 20.0;
+const TURN_ON_SMALL: f32 = 17.0;
+const TURN_INSIDE: f32 = 0.2;
+const TURN_RING: f32 = 1.5;
 
 /// How big a picture's thumbnail is on a one-line row.
 pub(super) const ONE_LINE_PICTURE: f32 = 30.0;
@@ -769,13 +906,13 @@ pub(super) fn fade_below<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R
 pub(super) const ONE_LINE_ROW: f32 = 40.0;
 
 /// How tall a row with two lines is, how big its kind's tile is, and where
-/// its lines start and its time has its middle, from its top.
+/// its lines start and its first line has its middle, from its top.
 pub(super) struct TwoLines {
     pub(super) row: f32,
     kind: f32,
     title: f32,
     second: f32,
-    time: f32,
+    first_middle: f32,
 }
 
 impl TwoLines {
@@ -784,14 +921,14 @@ impl TwoLines {
         kind: 38.0,
         title: 10.0,
         second: 32.0,
-        time: 18.0,
+        first_middle: 18.0,
     };
     const POPUP: Self = Self {
         row: 46.0,
         kind: 32.0,
         title: 3.0,
         second: 24.0,
-        time: 13.0,
+        first_middle: 13.0,
     };
 
     pub(super) fn of(in_popup: bool) -> &'static Self {

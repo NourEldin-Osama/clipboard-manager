@@ -3,13 +3,16 @@
 //! messages and with the app icon. It never takes the keyboard: you are
 //! usually about to paste somewhere else.
 
-use super::messages::{lay_out, paint_content, Asked};
+use super::messages::{close_all_button, lay_out, paint_content, Asked, CLOSE_ALL_H};
 use super::*;
 
 /// The note's width, as the window's messages.
 const WIDTH: f32 = 356.0;
 /// From the screen's edges, the taskbar left out.
 const EDGE: f32 = 16.0;
+/// Around Close all, which takes a row under the message while more of them
+/// wait behind it.
+const CLOSE_ALL_INSET: f32 = 10.0;
 
 fn note_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("note")
@@ -126,18 +129,34 @@ impl App {
         );
         let toast = &self.messages.list[at];
         let laid = lay_out(ui, toast, card.width(), false, Some(&icon));
+        // The messages behind it show one after another, as it closes.
+        let waiting = self.messages.list.iter().filter(|t| t.on_screen).count();
+        let height = if waiting > 1 {
+            laid.height + CLOSE_ALL_H + CLOSE_ALL_INSET
+        } else {
+            laid.height
+        };
         // Its window takes the height the message needs, from the next
         // frame, placed again so its bottom stays above the taskbar.
-        if (laid.height - self.note.height).abs() > 0.5 {
-            self.note.height = laid.height;
+        if (height - self.note.height).abs() > 0.5 {
+            self.note.height = height;
             self.note.at = None;
             ctx.request_repaint();
         }
         let body = ui.interact(card, egui::Id::unique("note-body"), Sense::click());
         let mut asked = Asked::default();
-        paint_content(ui, card, toast, &laid, &mut asked, Some(&icon));
+        let message = card.with_max_y(card.top() + laid.height);
+        paint_content(ui, message, toast, &laid, &mut asked, Some(&icon));
         self.messages.note_hovered = ui.rect_contains_pointer(card);
         let id = toast.id;
+        if waiting > 1 {
+            let place = card.shrink(CLOSE_ALL_INSET);
+            let button_id = egui::Id::unique("note-close-all");
+            if close_all_button(ui, place, waiting, button_id, false).clicked() {
+                self.close_screen_messages();
+                return;
+            }
+        }
         // The close button, or a right-click anywhere on it, closes it.
         if asked.close == Some(id) || body.secondary_clicked() {
             self.messages.list.remove(at);

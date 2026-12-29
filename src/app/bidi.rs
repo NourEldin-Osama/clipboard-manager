@@ -704,6 +704,13 @@ fn block(
     block_on(ui, text, font, color, width, gap, crate::i18n::rtl())
 }
 
+/// Code or a command wrapped to the width there is, its lines starting at
+/// the left in Arabic too, as a terminal shows it.
+pub(crate) fn code_paragraph(ui: &mut Ui, text: &str, font: FontId, color: Color32) {
+    let width = ui.available_width();
+    block_on(ui, text, font, color, width, 0.0, false);
+}
+
 /// A block of lines on the right side when `rtl`, else on the left.
 fn block_on(
     ui: &mut Ui,

@@ -32,9 +32,11 @@ impl App {
                 let meaning_off = matches!(self.backend, BackendState::Off);
                 let label = effective_mode_label(self.cfg.search_mode, meaning_off);
                 let stacked = beside < search_field_least(ui, &label);
+                let searching = !self.list.query.trim().is_empty();
+                let found = searching.then_some(self.results.len());
                 row(ui, |ui| {
                     if !stacked {
-                        self.search_field(ui, beside, None);
+                        self.search_field(ui, beside, found);
                     }
                     let used = far(ui, |ui| {
                         // On the button background of the controls beside it.
@@ -81,7 +83,7 @@ impl App {
                 });
                 if stacked {
                     ui.add_space(space::SMALL);
-                    row(ui, |ui| self.search_field(ui, room, None));
+                    row(ui, |ui| self.search_field(ui, room, found));
                 }
                 self.active_inline_filter_pills(ui);
                 ui.add_space(space::TINY);
@@ -102,15 +104,23 @@ impl App {
         self.show_layout(shown);
     }
 
-    /// `found`: how many results the popup's search has, shown quietly in
-    /// the field's end, so nothing under it moves while typing.
+    /// `found`: how many results the search has, shown quietly in the
+    /// field's end, so nothing under it moves while typing. A field too
+    /// narrow for it and the typed words leaves it out.
     pub(super) fn search_field(&mut self, ui: &mut Ui, width: f32, found: Option<usize>) {
         let found = found.map(|count| t!("top-results", count = count));
         let found_width = found.as_ref().map_or(0.0, |found| {
             let font = FontId::proportional(size::SMALL);
-            let line = ui.fonts_mut(|f| f.layout_no_wrap(found.clone(), font, Color32::WHITE));
+            let line = line_galley(ui, found, font, Color32::PLACEHOLDER);
             line.size().x + ui.spacing().item_spacing.x
         });
+        let mode = effective_mode_label(
+            self.cfg.search_mode,
+            matches!(self.backend, BackendState::Off),
+        );
+        let count_fits = search_field_least(ui, &mode) + found_width <= width;
+        let found = found.filter(|_| count_fits);
+        let found_width = if count_fits { found_width } else { 0.0 };
         let focused_before = ui
             .memory(|m| m.focused())
             .is_some_and(|id| id == search_id());
@@ -118,12 +128,9 @@ impl App {
         let out = Frame::new()
             .fill(bg)
             .corner_radius(CornerRadius::same(radius::MEDIUM))
-            // A thin edge while it is not in use, so it still reads as a field.
-            .stroke(if focused_before {
-                Stroke::new(SEARCH_FOCUS_EDGE, accent())
-            } else {
-                Stroke::new(1.0, line_color(ui.visuals().dark_mode))
-            })
+            // Room for the edge painted below: the same with the keyboard and
+            // without, so nothing under the field moves.
+            .stroke(Stroke::new(SEARCH_FOCUS_EDGE, Color32::TRANSPARENT))
             .inner_margin(if i18n::rtl() {
                 Margin {
                     left: SEARCH_END_ROOM as i8,
@@ -155,9 +162,12 @@ impl App {
                         _ => t!("search-hint"),
                     };
                     let in_popup = ui.ctx().viewport_id() != egui::ViewportId::ROOT;
-                    // The popup is too narrow for the long hint; screen
-                    // readers still read it.
-                    let shown_hint = if in_popup {
+                    let text_width =
+                        (ui.available_width() - found_width - search_buttons_width(ui, &mode))
+                            .max(SEARCH_TEXT_LEAST);
+                    // The popup, and a narrow window, show the short hint;
+                    // screen readers still read the long one.
+                    let shown_hint = if in_popup || !hint_fits(ui, &hint, text_width) {
                         t!("search-hint-short")
                     } else {
                         hint.clone()
@@ -179,18 +189,7 @@ impl App {
                             Align2::LEFT_CENTER
                         })
                         .text_color(ui.visuals().text_color())
-                        .desired_width(
-                            (ui.available_width()
-                                - found_width
-                                - search_buttons_width(
-                                    ui,
-                                    &effective_mode_label(
-                                        self.cfg.search_mode,
-                                        matches!(self.backend, BackendState::Off),
-                                    ),
-                                ))
-                            .max(SEARCH_TEXT_LEAST),
-                        );
+                        .desired_width(text_width);
                     let resp = ui.add(te);
                     set_name(&resp, hint.trim_end_matches('…'));
                     // While the popup is open, its search field takes the
@@ -257,9 +256,7 @@ impl App {
                             )
                             .clicked()
                         {
-                            self.list.query.clear();
-                            self.list.query_vec = None;
-                            self.dirty = true;
+                            self.clear_search();
                         }
                         if let Some(found) = &found {
                             lbl(ui, found, size::SMALL, ui.visuals().weak_text_color());
@@ -267,7 +264,25 @@ impl App {
                     });
                 });
             });
-        let _ = out;
+        // A thin edge while it is not in use, so it still reads as a field.
+        let edge = if focused_before {
+            Stroke::new(SEARCH_FOCUS_EDGE, accent())
+        } else {
+            Stroke::new(1.0, line_color(ui.visuals().dark_mode))
+        };
+        ui.painter().rect_stroke(
+            out.response.rect,
+            CornerRadius::same(radius::MEDIUM),
+            edge,
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    /// Empties the search field, which lists everything again.
+    pub(super) fn clear_search(&mut self) {
+        self.list.query.clear();
+        self.list.query_vec = None;
+        self.dirty = true;
     }
 
     /// Shows removable rounded pills for inline filters parsed out of the
@@ -292,7 +307,7 @@ impl App {
             };
             for (idx, (kind, raw)) in tokens.iter().enumerate() {
                 let icon = match kind {
-                    crate::search::InlineFilter::Kind(f) => filter_icon(*f),
+                    crate::search::InlineFilter::Kind(f) => filter_icon(*f, true),
                     crate::search::InlineFilter::Tag(_) => Icon::Tag,
                     crate::search::InlineFilter::App(_) => Icon::AppGeneric,
                 };
@@ -333,8 +348,8 @@ impl App {
     }
 
     /// The kind chips, the programs and the tags, wrapping onto more rows
-    /// when the window is narrow; Sort by and the count stay at the far end
-    /// of the first row, in the room they took in the last frame.
+    /// when the window is narrow; Sort by stays at the far end of the first
+    /// row, in the room it took in the last frame.
     pub(super) fn filter_chips(&mut self, ui: &mut Ui) {
         let whole = ui.available_rect_before_wrap();
         // As tall as the chips' first row, so Sort by sits on its line.
@@ -350,11 +365,12 @@ impl App {
         );
         end.add_space(space::TINY);
         self.sort_menu(&mut end);
-        if !self.list.query.trim().is_empty() {
-            let text = t!("top-results", count = self.results.len());
-            end.label(txt(&text, size::SMALL, Some(end.visuals().text_color())));
-        }
-        let end_width = end.min_rect().width();
+        // The room of the wider of the two orders, browsing and searching, so
+        // the filters keep their places when a search starts.
+        let end_width = [self.cfg.sort, self.cfg.search_sort]
+            .map(|order| space::TINY + sort_button_width(ui, order))
+            .into_iter()
+            .fold(end.min_rect().width(), f32::max);
         ui.advance_cursor_after_rect(chips.min_rect().union(end.min_rect()));
         if (end_width - self.filter_end_w).abs() > 0.5 {
             self.filter_end_w = end_width;
@@ -386,14 +402,33 @@ impl App {
             } else {
                 (ui.visuals().text_color(), ui.visuals().weak_text_color())
             };
-            let job = pill_job(&f.label(), size::CONTROL, fg, Some((n.to_string(), weak)));
+            let chip_job = |count: usize| {
+                pill_job(
+                    &f.label(),
+                    size::CONTROL,
+                    fg,
+                    Some((count.to_string(), weak)),
+                )
+            };
+            // The room of its whole number, so the filters after it stay in
+            // place while a search shows fewer.
+            let chip_room = icons::pill_width(ui, chip_job(total));
+            let symbol = resting_filter_color(f, ui.visuals().dark_mode);
             // Dimmed in this row itself: a child row of its own would place
             // the chip without wrapping it onto the next row.
             let opacity = ui.opacity();
             if dim {
                 ui.multiply_opacity(DIMMED);
             }
-            let pill = icons::pill(ui, filter_icon(f), job, accent(), selected);
+            let pill = icons::filter_pill(
+                ui,
+                filter_icon(f, selected),
+                chip_job(n),
+                accent(),
+                selected,
+                symbol,
+                chip_room,
+            );
             ui.set_opacity(opacity);
             if pill.clicked() {
                 self.list.filter = f;
@@ -689,19 +724,20 @@ impl App {
         let counts = self.filter_counts.as_ref();
         let (text_color, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
         let dark = ui.visuals().dark_mode;
-        let tag_job = |t: &str, all: usize| {
+        let tag_job = |t: &str, n: usize| {
             let sel = is_active(t);
-            let n = counts.map_or(all, |c| c.tag(t, folded));
             let shade = tag_shade(tag_color(t), dark);
             let (fg, count_color) = if sel {
                 (shade, shade)
             } else {
                 (text_color, weak)
             };
-            (
-                pill_job(t, size::CONTROL, fg, Some((n.to_string(), count_color))),
-                n,
-            )
+            pill_job(t, size::CONTROL, fg, Some((n.to_string(), count_color)))
+        };
+        // The room of its whole number, as the kind chips keep.
+        let tag_room = |ui: &Ui, i: usize| {
+            let (t, all) = &tags[i];
+            icons::pill_width(ui, tag_job(t, *all))
         };
         let gap = ui.spacing().item_spacing.x;
         let mut cached_widths: Vec<Option<f32>> = vec![None; tags.len()];
@@ -709,12 +745,7 @@ impl App {
             tags.len(),
             active_idx,
             gap,
-            &mut |i| {
-                *cached_widths[i].get_or_insert_with(|| {
-                    let (t, all) = &tags[i];
-                    icons::pill_width(ui, tag_job(t, *all).0)
-                })
-            },
+            &mut |i| *cached_widths[i].get_or_insert_with(|| tag_room(ui, i)),
             &|count| more_tags_width(ui, count),
         );
         tags_divider(ui, min_width + TAG_WRAP_MARGIN);
@@ -723,28 +754,26 @@ impl App {
             tags.len(),
             active_idx,
             gap,
-            &mut |i| {
-                *cached_widths[i].get_or_insert_with(|| {
-                    let (t, all) = &tags[i];
-                    icons::pill_width(ui, tag_job(t, *all).0)
-                })
-            },
+            &mut |i| *cached_widths[i].get_or_insert_with(|| tag_room(ui, i)),
             &|count| more_tags_width(ui, count),
             room,
         );
         for i in shown_idx {
             let (t, all) = &tags[i];
             let sel = is_active(t);
-            let (job, n) = tag_job(t, *all);
+            let n = counts.map_or(*all, |c| c.tag(t, folded));
+            let chip_room = tag_room(ui, i);
             let dim = n == 0 && !sel;
             let c = tag_color(t);
+            // Its symbol has the color its chip has on the items.
+            let symbol = Some(symbol_shade(c, dark));
             // Dimmed in this row itself, as the kind chips are: a child row
             // would place the tag without wrapping it onto the next row.
             let opacity = ui.opacity();
             if dim {
                 ui.multiply_opacity(DIMMED);
             }
-            let pill = icons::pill(ui, Icon::Tag, job, c, sel);
+            let pill = icons::filter_pill(ui, Icon::Tag, tag_job(t, n), c, sel, symbol, chip_room);
             ui.set_opacity(opacity);
             let r = tip(
                 pill,
@@ -801,7 +830,8 @@ impl App {
                         for (t, all) in rest.iter().filter(|(t, _)| matches(&words, &[t])) {
                             let n = counts.map_or(*all, |c| c.tag(t, folded));
                             let label = t!("tags-with-count", tag = t.as_str(), count = n);
-                            if icons::menu_item(ui, Icon::Tag, &label).clicked() {
+                            let icon = Some(MenuIcon::Colored(Icon::Tag, tag_color(t)));
+                            if menu_entry(ui, &label, "", None, icon).clicked() {
                                 clicked = Some(t.clone());
                             }
                         }
@@ -824,6 +854,13 @@ impl App {
 /// Slight margin kept when fitting tags onto a row so rounding never pushes
 /// the last pill or "+N tags" onto a new line.
 const TAG_WRAP_MARGIN: f32 = 0.5;
+
+/// How wide the Sort by button is while it shows `order`.
+fn sort_button_width(ui: &Ui, order: SortOrder) -> f32 {
+    let font = FontId::proportional(size::CONTROL);
+    let label = line_galley(ui, &order.label(), font, Color32::PLACEHOLDER);
+    mode_button_width(label.size().x, false)
+}
 
 /// How wide the "+N tags" menu button is for `count` hidden tags.
 fn more_tags_width(ui: &Ui, count: usize) -> f32 {
@@ -970,7 +1007,7 @@ const TAG_LIST_HEIGHT: f32 =
 const FILTER_GAP: f32 = 4.0;
 
 /// Where the filter chips and Sort by go in `whole`, the room left under
-/// the search field, with Sort by and the count `end_width` wide: the chips
+/// the search field, with Sort by `end_width` wide: the chips
 /// from the reading start, Sort by at the far end of their first row.
 /// Both are one row (`first_row`) tall: the chips wrap onto more rows below
 /// it. A taller room would centre the chips' first row in it, and the top
@@ -1032,6 +1069,14 @@ fn search_field_least(ui: &Ui, label: &str) -> f32 {
         + gap
         + SEARCH_TEXT_LEAST
         + search_buttons_width(ui, label)
+}
+
+/// Whether the search field's `hint` shows whole in `room`: a cut one loses
+/// its first word in Arabic, as egui cuts the right end of the line.
+fn hint_fits(ui: &Ui, hint: &str, room: f32) -> bool {
+    let font = FontId::proportional(size::LARGE);
+    let line = line_galley(ui, hint, font, Color32::PLACEHOLDER);
+    line.size().x + field::HINT_GAP <= room
 }
 
 /// How big the search field's icon is, and the least room it keeps for
@@ -1361,6 +1406,65 @@ mod tests {
         the_search_buttons_fit_in_arabic_too,
         the_search_buttons_fit_in_arabic,
         check_search_buttons_fit
+    );
+
+    /// A filter whose number loses a digit in a search leaves the next one in
+    /// its place, and its own tint stays tight around its words. A search
+    /// hint that doesn't fit whole is known as such.
+    fn check_filters_stay_in_place() {
+        let ctx = egui::Context::default();
+        add_fonts(&ctx);
+        // The fonts apply from the next frame.
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let job = |n: usize| {
+                let count = Some((n.to_string(), Color32::WHITE));
+                pill_job("Text", size::CONTROL, Color32::WHITE, count)
+            };
+            let room = icons::pill_width(ui, job(27));
+            let mut places = Vec::new();
+            for n in [27, 2] {
+                row(ui, |ui| {
+                    let icon = Icon::Text;
+                    let first =
+                        icons::filter_pill(ui, icon, job(n), accent(), false, None, room).rect;
+                    let next = icons::pill(ui, icon, job(3), accent(), false).rect;
+                    places.push((first, next));
+                });
+            }
+            let [(whole, next), (short, next_searching)] = places[..] else {
+                panic!("two rows");
+            };
+            assert!(
+                (next.left() - next_searching.left()).abs() < 0.5,
+                "{places:?}"
+            );
+            assert!((whole.width() - room).abs() < 0.5);
+            assert!(short.width() < whole.width() - 2.0, "{places:?}");
+            let start = |rect: Rect| {
+                if i18n::rtl() {
+                    rect.right()
+                } else {
+                    rect.left()
+                }
+            };
+            assert!((start(whole) - start(short)).abs() < 0.5, "{places:?}");
+
+            let hint = t!("search-hint-images");
+            assert!(hint_fits(ui, &hint, 600.0) && !hint_fits(ui, &hint, 120.0));
+            assert!(hint_fits(ui, &t!("search-hint-short"), 120.0));
+        })
+        .textures_delta
+        .clear();
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        the_filters_stay_in_place_while_searching,
+        the_filters_stay_in_place_while_searching_right_to_left,
+        the_filters_stay_in_place_while_searching_in_arabic,
+        check_filters_stay_in_place
     );
 
     /// One frame of a top panel holding filter chips `width` wide, or a
@@ -1881,9 +1985,10 @@ mod tests {
         }
     }
 
-    /// From the reading start: Grid, List, then the pane's button, whose
-    /// icon alone is mirrored in Arabic, by its texture's coordinates.
-    fn check_pane_icon() {
+    /// From the reading start: Grid, List, then the pane's button. In Arabic
+    /// List's icon and the pane's are mirrored, by their texture's
+    /// coordinates; Grid's reads the same both ways.
+    fn check_layout_icons() {
         let ctx = context();
         // The icons load in the first frame.
         frame(&ctx, Vec::new(), ViewMode::Grid, false);
@@ -1912,13 +2017,13 @@ mod tests {
             icons.reverse();
         }
         let mirrored: Vec<bool> = icons.iter().map(|(_, mirrored)| *mirrored).collect();
-        assert_eq!(mirrored, [false, false, rtl], "{icons:?}");
+        assert_eq!(mirrored, [false, rtl, rtl], "{icons:?}");
     }
 
     crate::test_ui::arabic_test_pair!(
-        the_pane_icon_is_drawn_as_it_is,
-        the_pane_icon_is_mirrored_right_to_left,
-        the_pane_icon_is_mirrored_in_arabic,
-        check_pane_icon
+        the_layout_icons_are_drawn_as_they_are,
+        the_layout_icons_are_mirrored_right_to_left,
+        the_layout_icons_are_mirrored_in_arabic,
+        check_layout_icons
     );
 }

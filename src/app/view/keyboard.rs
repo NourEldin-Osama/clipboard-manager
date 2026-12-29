@@ -423,12 +423,20 @@ impl App {
             }
             return;
         }
+        // Shift+Esc closes every message, before an Esc of its own meaning.
+        let shift_esc =
+            |i: &mut egui::InputState| i.consume_key(egui::Modifiers::SHIFT, Key::Escape);
+        if ctx.input_mut(shift_esc) && self.close_messages(in_popup) {
+            return;
+        }
         // F1 opens the sheet of every key and closes it again; so does Esc.
         let f1 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F1));
         if self.keys_sheet == Some(in_popup) {
             let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-            if f1 || esc {
+            if f1 {
                 self.keys_sheet = None;
+            } else if esc {
+                self.leave_keys_sheet(ctx);
             }
             return;
         }
@@ -672,7 +680,7 @@ impl App {
         let group = if in_popup { Vec::new() } else { self.group() };
         if !group.is_empty() {
             if let Some(paste) = copy {
-                self.run_by_key(Command::CopyTogether(group.clone(), paste));
+                self.run_by_key(Command::CopyTogether(self.group_as_selected(), paste));
             }
             if del {
                 self.run_by_key(Command::DeleteGroup(group.clone()));
@@ -716,7 +724,10 @@ impl App {
             // A question waiting for its answer closes first, with no.
             if super::messages::close_question(&mut self.messages.list, in_popup) {
                 self.focus_search.store(true, Ordering::SeqCst);
-            } else if self.editing_clip.take().is_some() || self.name_input.take().is_some() {
+            } else if self.name_input.take().is_some() {
+                self.close_details_of_naming();
+                self.focus_search.store(true, Ordering::SeqCst);
+            } else if self.editing_clip.take().is_some() {
                 // Only the edit ends; the window and the details stay.
                 self.focus_search.store(true, Ordering::SeqCst);
             } else if self.group_tag.is_some() {

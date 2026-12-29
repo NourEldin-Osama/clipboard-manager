@@ -11,8 +11,10 @@ use eframe::egui::ColorImage;
 
 use crate::store::ImageFiles;
 
-/// Large enough for grid cards; list rows scale it down.
+/// Large enough for grid cards at a scale of 100%; list rows scale it down.
 pub const THUMB_PX: u32 = 280;
+/// Large enough for grid cards at higher scales.
+pub const CARD_PX: u32 = 560;
 pub const PREVIEW_PX: u32 = 1600;
 /// A picture full screen keeps its own size up to this, which graphics
 /// cards take as one texture.
@@ -21,8 +23,10 @@ pub const FULL_PX: u32 = 8192;
 /// What a decode is for, which sets how big it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Size {
-    /// A list row or a grid card.
+    /// A list row, or a grid card it is large enough for.
     Thumb,
+    /// A grid card that shows more pixels than a thumbnail has.
+    Card,
     /// The details pane.
     Preview,
     /// The picture full screen.
@@ -34,6 +38,7 @@ impl Size {
     fn most_px(self) -> u32 {
         match self {
             Size::Thumb => THUMB_PX,
+            Size::Card => CARD_PX,
             Size::Preview => PREVIEW_PX,
             Size::Full => FULL_PX,
         }
@@ -51,6 +56,7 @@ pub struct Loaded {
 
 pub struct ImageLoader {
     thumbs: Sender<(u64, PathBuf)>,
+    cards: Sender<(u64, PathBuf)>,
     previews: Sender<(u64, PathBuf)>,
     full: Sender<(u64, PathBuf)>,
     done: Receiver<Loaded>,
@@ -69,6 +75,13 @@ impl ImageLoader {
             done_tx.clone(),
             wake.clone(),
         );
+        let cards = spawn(
+            "card pictures",
+            Size::Card,
+            files.clone(),
+            done_tx.clone(),
+            wake.clone(),
+        );
         let previews = spawn(
             "preview",
             Size::Preview,
@@ -79,6 +92,7 @@ impl ImageLoader {
         let full = spawn("full picture", Size::Full, files, done_tx, wake);
         Self {
             thumbs,
+            cards,
             previews,
             full,
             done,
@@ -91,6 +105,7 @@ impl ImageLoader {
         if self.requested.insert((id, size)) {
             let tx = match size {
                 Size::Thumb => &self.thumbs,
+                Size::Card => &self.cards,
                 Size::Preview => &self.previews,
                 Size::Full => &self.full,
             };
@@ -119,7 +134,7 @@ fn spawn(
         .name(name.into())
         .spawn(move || {
             while let Ok((mut id, mut path)) = rx.recv() {
-                if size != Size::Thumb {
+                if matches!(size, Size::Preview | Size::Full) {
                     // Only the latest selection matters; skip ones the user moved past.
                     while let Ok((i, p)) = rx.try_recv() {
                         let _ = done.send(Loaded {

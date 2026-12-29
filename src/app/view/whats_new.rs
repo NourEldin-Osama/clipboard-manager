@@ -66,36 +66,81 @@ pub(super) fn sheet(
         id,
         title,
         (close, "Escape"),
-        WINDOW_ROOM,
+        SheetShape::default(),
         false,
+        |_| {},
         content,
     )
 }
 
+/// How big a sheet gets, and whether it has a Close button under its list
+/// beside the cross.
+pub(super) struct SheetShape {
+    /// The room it keeps from the window's edges.
+    pub(super) window_room: f32,
+    /// How wide its content and how tall its list are at most.
+    pub(super) width: f32,
+    pub(super) list_height: f32,
+    pub(super) has_close_button: bool,
+}
+
+impl Default for SheetShape {
+    fn default() -> Self {
+        Self {
+            window_room: WINDOW_ROOM,
+            width: SHEET_WIDTH,
+            list_height: LIST_HEIGHT,
+            has_close_button: true,
+        }
+    }
+}
+
+fn sheet_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(SHEET_MARGIN as i8))
+}
+
+/// The room around a sheet's content on each side: `window_room`, the
+/// sheet's edge and its margin.
+fn sheet_side(ctx: &egui::Context, window_room: f32) -> f32 {
+    window_room + sheet_frame(ctx).stroke.width + SHEET_MARGIN
+}
+
+/// How wide a sheet's content can be in this window, `window_room` from
+/// its edges.
+pub(super) fn room_for_content(ctx: &egui::Context, window_room: f32) -> f32 {
+    ctx.content_rect().width() - 2.0 * sheet_side(ctx, window_room)
+}
+
+/// The room a sheet's list keeps for the scroll bar's handle.
+pub(super) fn handle_room(ctx: &egui::Context) -> f32 {
+    ctx.global_style().spacing.scroll.floating_width + space::SMALL
+}
+
 /// `sheet`, its close buttons named `close` with the key that closes it
-/// too, and `window_room` from the window's edges; `content_from_right`
-/// when the content reads from the right, as Arabic does.
+/// too, in `shape`; `content_from_right` when the content reads from the
+/// right, as Arabic does. `bar` adds to the title's row, from the cross
+/// back.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sheet_with(
     ctx: &egui::Context,
     id: &str,
     title: &str,
     (close, close_key): (&str, &str),
-    window_room: f32,
+    shape: SheetShape,
     content_from_right: bool,
+    bar: impl FnOnce(&mut Ui),
     content: impl FnOnce(&mut Ui),
 ) -> egui::ModalResponse<(Rect, bool)> {
-    let frame = egui::Frame::popup(&ctx.global_style())
-        .inner_margin(egui::Margin::same(SHEET_MARGIN as i8));
-    // The room around the sheet, its edge and its margin, on each side.
-    let side = window_room + frame.stroke.width + SHEET_MARGIN;
-    let room = ctx.content_rect().size();
-    let width = (room.x - 2.0 * side).clamp(200.0, SHEET_WIDTH);
-    // The list takes what is left after those, the two bars and the gaps
+    let side = sheet_side(ctx, shape.window_room);
+    let width = room_for_content(ctx, shape.window_room).clamp(200.0, shape.width);
+    // The list takes what is left after those, the bars and the gaps
     // beside them.
-    let around = 2.0 * (side + BAR_HEIGHT + space::MEDIUM);
-    let list_height = (room.y - around).clamp(120.0, LIST_HEIGHT);
+    let bars = if shape.has_close_button { 2.0 } else { 1.0 };
+    let around = 2.0 * side + bars * (BAR_HEIGHT + space::MEDIUM);
+    let room = ctx.content_rect().height();
+    let list_height = (room - around).clamp(120.0, shape.list_height);
     egui::Modal::new(egui::Id::unique(id))
-        .frame(frame)
+        .frame(sheet_frame(ctx))
         .show(ctx, |ui| {
             let mut closed = false;
             ui.set_width(width);
@@ -110,6 +155,7 @@ pub(super) fn sheet_with(
                     let size = Vec2::splat(CLOSE_BUTTON);
                     closed |= icon_button_ex(ui, Icon::Close, &tip, size, CLOSE_CROSS, None, None)
                         .clicked();
+                    bar(ui);
                 });
             });
             ui.add_space(space::MEDIUM);
@@ -118,7 +164,7 @@ pub(super) fn sheet_with(
             // `space::SMALL`. Content that reads from the right moves right
             // by that room, so its reading start lines up with the title's
             // and the handle floats in the sheet's margin.
-            let handle_room = ui.spacing().scroll.floating_width + space::SMALL;
+            let handle_room = handle_room(ui.ctx());
             let place = ui.available_rect_before_wrap();
             let shift = if content_from_right { handle_room } else { 0.0 };
             let mut list = ui.new_child(
@@ -141,12 +187,14 @@ pub(super) fn sheet_with(
             // The sheet keeps its width: the list takes its place unmoved.
             let used = list.min_rect().translate(Vec2::new(-shift, 0.0));
             ui.advance_cursor_after_rect(used);
-            ui.add_space(space::MEDIUM);
-            row_of(ui, BAR_HEIGHT, |ui| {
-                far(ui, |ui| {
-                    closed |= primary_button(ui, close).clicked();
+            if shape.has_close_button {
+                ui.add_space(space::MEDIUM);
+                row_of(ui, BAR_HEIGHT, |ui| {
+                    far(ui, |ui| {
+                        closed |= primary_button(ui, close).clicked();
+                    });
                 });
-            });
+            }
             (ui.min_rect(), closed)
         })
 }

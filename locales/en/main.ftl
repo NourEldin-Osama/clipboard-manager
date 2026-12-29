@@ -118,12 +118,16 @@ list-empty-help-no-key =
     Copy anything, or drop files here.
     Open this window over another program to pick a copy and paste it.
 list-no-matches = No matches for “{ $query }”
-list-meaning-finds-more = Searching by meaning finds related words too.
+list-clear-search = Clear the search
 list-set-up-meaning = Set up search by meaning
 popup-open-window = Open the full window
 popup-close = Close
 popup-key-paste = paste
 popup-key-copy = copy
+popup-key-plain = as text
+popup-key-clear = clear search
+popup-key-save = save
+popup-key-cancel = cancel
 popup-key-quick = quick paste
 popup-key-all = all shortcuts
 quick-paste-keys = Ctrl+1 to 9
@@ -193,7 +197,6 @@ update-try-again = Try again
 update-whats-new = What's new
 common-cancel = Cancel
 status-model-loading = Loading search model…
-status-model-off = Words only · set up search by meaning
 status-model-unavailable = Search model unavailable · fix in Settings
 status-model-failing = Search server isn't working · Try again
 status-model-failing-tip = Searching by meaning fails now. The app tries again by itself; click to try now.
@@ -229,12 +232,14 @@ item-empty = (empty)
 item-color = Color · { $value }
 item-by-meaning = By meaning
 item-by-meaning-tip = Similar in meaning to your search
+# Over the number on each of several selected items.
+item-turn-tip = Pasted in the order of the numbers. To make an item the last, Ctrl+click it twice.
 item-delete = Delete
 item-pin = Pin
 item-unpin = Unpin
 item-copy = Copy
-item-give-name = Name…
-item-rename = Rename…
+item-give-name = Add a name
+item-rename = Rename
 # The small window over other programs with the items to paste one after
 # another. The key's name comes before order-next, as in "Alt+B pastes the
 # next one".
@@ -315,10 +320,51 @@ group-paste = Paste together
 group-tag = Add a tag
 group-order = Paste in order
 group-copy = Copy together
+group-paste-tip = Paste together, in the order of the numbers
+group-copy-tip = Copy together, in the order of the numbers
 group-delete = Delete
 group-clear = Clear the selection
-keys-sheet-title = Keys
+keys-sheet-title = Keyboard shortcuts
 keys-sheet-close = Close
+keys-sheet-search = Search shortcuts
+keys-sheet-nothing = No shortcut has these words
+keys-sheet-change = Change
+keys-sheet-change-tip = Change the shortcuts in Settings
+keys-group-everywhere = Anywhere in Windows
+keys-group-paste = Paste and copy
+keys-group-item = The selected item
+keys-group-move = Move and select
+keys-group-window = This window
+# What each key does, in a few words: the group's title says the rest.
+keys-open-popup = Open the quick popup
+keys-open-window = Open the full window
+keys-skip-next = Don't record the next copy
+keys-paste-next = Paste the next in order
+keys-paste = Paste
+keys-paste-plain = Paste as plain text
+keys-copy-only = Copy only
+keys-quick-paste = Paste one of the first nine
+keys-pin = Pin or unpin
+keys-name = Give it a name
+keys-tag = Add a tag
+keys-details = Open details
+keys-menu = Open its menu
+keys-delete = Delete
+keys-delete-alone = Delete, with an empty search
+keys-undo-delete = Undo a delete
+keys-full-screen = Image full screen
+keys-move = Up or down
+keys-move-grid = Between cards
+keys-kinds = Show one kind
+keys-select-one = Select one more
+keys-select-up-to = Select up to there
+keys-select-next = Select the next too
+keys-select-all = Select all
+keys-new-text = Write a new text
+keys-view = Switch the view
+keys-close-messages = Close all messages
+keys-back = Go back, or hide
+keys-this-sheet = Show the shortcuts
 viewer-previous = Previous image
 viewer-next = Next image
 viewer-close = Close full screen
@@ -386,10 +432,10 @@ group-lines-case = Lines & Case
 group-smart = Smart Detected
 group-developer = Developer
 group-link-clean = Clean & Open
-group-link-copy-as = Copy As
-group-image-copy = Copy & Export
+group-link-copy-as = Other forms
+group-image-copy = Other forms
 group-image-export = Optimize & Read
-group-file-paths = Copy Paths
+group-file-paths = Paths
 group-file-actions = Open & Read
 combine-toggle = Combine
 combine-toggle-hint = Tick several actions and get one result. Shift+click on an action does the same.
@@ -400,6 +446,11 @@ combine-save-preset = Save preset
 combine-reset = Reset
 menu-filter-hint = Filter actions…
 menu-filter-empty = No matching actions
+# Other words the menu's search finds an action by. They are never shown.
+menu-words-join-comma = combine with commas
+menu-words-escape-json = convert to JSON text
+menu-words-unescape-json = restore JSON text
+menu-words-url-no-query = link without parameters
 menu-no-result = This one runs right away and has no preview.
 group-presets = Saved Presets
 preset-steps =
@@ -423,37 +474,83 @@ item-shape-join-comma = Join with comma
 item-shape-quote-lines = Quote each line
 item-shape-reverse-lines = Reverse lines
 item-shape-count-dupes = Count duplicates
-item-shape-sha256 = Copy SHA-256 hash
+# Names with $does: "paste" while a click on the action pastes into another
+# program, "copy" while it only copies.
+item-shape-sha256 =
+    { $does ->
+        [paste] Paste SHA-256 hash
+       *[copy] Copy SHA-256 hash
+    }
 item-shape-inspect-uuid = Inspect UUID / ULID
 item-shape-explain-cron = Explain Cron schedule
 item-shape-curl-json = Convert cURL to JSON
 item-shape-table-md = Convert to Markdown table
 item-shape-table-json = Convert table to JSON
 item-shape-mask-secrets = Mask secrets & emails
-item-shape-url-path = Copy path only
-item-shape-url-curl = Copy as cURL
+item-shape-url-path =
+    { $does ->
+        [paste] Paste path only
+       *[copy] Copy path only
+    }
+item-shape-url-curl =
+    { $does ->
+        [paste] Paste as cURL
+       *[copy] Copy as cURL
+    }
 item-shape-url-defang = Defang URL (safe share)
 item-shape-url-refang = Restore defanged URL
-item-image-copy-markdown = Copy as Markdown image
+item-image-copy-markdown =
+    { $does ->
+        [paste] Paste as Markdown image
+       *[copy] Copy as Markdown image
+    }
 item-image-copy-webp = Copy as WebP
 item-image-trim-borders = Trim outer borders
 item-image-strip-exif = Strip EXIF & metadata
-item-file-copy-wsl = Copy WSL path
+item-file-copy-wsl =
+    { $does ->
+        [paste] Paste WSL path
+       *[copy] Copy WSL path
+    }
 item-file-open-editor = Open in { $editor }
-item-file-copy-hash = Copy SHA-256 hash
-item-file-copy-meta = Copy file info
+item-file-copy-hash =
+    { $does ->
+        [paste] Paste SHA-256 hash
+       *[copy] Copy SHA-256 hash
+    }
+item-file-copy-meta =
+    { $does ->
+        [paste] Paste file info
+       *[copy] Copy file info
+    }
 item-meta-folder = Folder
 item-shape-minify-json = Minify JSON
-item-shape-json-yaml = Copy as YAML
-item-shape-code-block = Copy as Markdown code block
-item-shape-code-block-short = Copy as ```{ $lang }
+item-shape-json-yaml =
+    { $does ->
+        [paste] Paste as YAML
+       *[copy] Copy as YAML
+    }
+item-shape-code-block =
+    { $does ->
+        [paste] Paste as Markdown code block
+       *[copy] Copy as Markdown code block
+    }
+item-shape-code-block-short =
+    { $does ->
+        [paste] Paste as code block
+       *[copy] Copy as code block
+    }
 item-shape-escape-json = Escape JSON string
 item-shape-unescape-json = Unescape string
 item-shape-encode-base64 = Encode Base64
 item-shape-decode-base64 = Decode Base64
 item-shape-decode-jwt = Decode JWT payload
 item-shape-unix-date = Convert Unix timestamp
-item-shape-color-hsl = Copy as HSL
+item-shape-color-hsl =
+    { $does ->
+        [paste] Paste as HSL
+       *[copy] Copy as HSL
+    }
 item-shape-extract-urls = Extract links
 item-shape-extract-emails = Extract emails
 item-shape-collapse-spaces = Collapse spaces
@@ -472,32 +569,92 @@ item-shape-snake = snake_case
 item-shape-kebab = kebab-case
 item-shape-clean-url = Clean tracking params
 item-shape-clean-url-short = Clean URL
-item-shape-url-no-query = Copy without query
+item-shape-url-no-query =
+    { $does ->
+        [paste] Paste without query
+       *[copy] Copy without query
+    }
 item-shape-url-decode = Decode URL
 item-open-link-private = Open in private window
-item-shape-url-domain = Copy domain only
-item-shape-url-markdown = Copy as Markdown link
-item-shape-url-html = Copy as HTML link
+item-shape-url-domain =
+    { $does ->
+        [paste] Paste domain only
+       *[copy] Copy domain only
+    }
+item-shape-url-markdown =
+    { $does ->
+        [paste] Paste as Markdown link
+       *[copy] Copy as Markdown link
+    }
+item-shape-url-html =
+    { $does ->
+        [paste] Paste as HTML link
+       *[copy] Copy as HTML link
+    }
 item-shape-url-query-json = Query params as JSON
 item-image-copy-file = Copy as file
-item-image-copy-base64 = Copy as Base64 Data URL
-item-image-copy-base64-short = Copy Base64
+item-image-copy-base64 =
+    { $does ->
+        [paste] Paste as Base64 Data URL
+       *[copy] Copy as Base64 Data URL
+    }
+item-image-copy-base64-short =
+    { $does ->
+        [paste] Paste Base64
+       *[copy] Copy Base64
+    }
 item-image-copy-jpeg = Copy compressed JPEG
-item-image-copy-resized = Copy half size (≤1280px)
-item-image-rotate-90 = Copy rotated 90°
+item-image-copy-resized =
+    { $does ->
+        [paste] Paste half size (≤1280px)
+       *[copy] Copy half size (≤1280px)
+    }
+item-image-rotate-90 =
+    { $does ->
+        [paste] Paste rotated 90°
+       *[copy] Copy rotated 90°
+    }
 item-image-read-again = Read text again
-item-file-copy-path = Copy path
-item-file-copy-paths = Copy paths
-item-file-copy-quoted = Copy quoted path
-item-file-copy-slashes = Copy with forward slashes
+item-file-copy-path =
+    { $does ->
+        [paste] Paste path
+       *[copy] Copy path
+    }
+item-file-copy-paths =
+    { $does ->
+        [paste] Paste paths
+       *[copy] Copy paths
+    }
+item-file-copy-quoted =
+    { $does ->
+        [paste] Paste quoted path
+       *[copy] Copy quoted path
+    }
+item-file-copy-slashes =
+    { $does ->
+        [paste] Paste with forward slashes
+       *[copy] Copy with forward slashes
+    }
 item-file-copy-names =
-    { $count ->
-        [one] Copy file name
-       *[other] Copy file names
+    { $does ->
+        [paste]
+            { $count ->
+                [one] Paste file name
+               *[other] Paste file names
+            }
+       *[copy]
+            { $count ->
+                [one] Copy file name
+               *[other] Copy file names
+            }
     }
 item-file-open = Open file
 item-file-open-terminal = Open in Terminal
-item-file-copy-contents = Copy file contents
+item-file-copy-contents =
+    { $does ->
+        [paste] Paste file contents
+       *[copy] Copy file contents
+    }
 item-path-open-explorer = Open in Explorer
 item-path-reveal-explorer = Reveal in Explorer
 details-code-lines =
@@ -515,16 +672,15 @@ details-words =
         [one] 1 word
        *[other] { $count } words
     }
-details-image-size = { $width } × { $height } px
-details-has-text = contains text
+details-image-size = { $size } px
 details-no-text = no text found
 details-reading-text = reading text…
 details-read-failed = couldn't read the text
 details-read-again = Try again
 details-image-missing = The image file is missing.
 details-text-in-image = Text in image
-details-copy-text = Copy text
 details-select-an-item = Select an item to see it here
+details-nothing-to-show = Nothing to show
 details-keys-to-start =
     { $count ->
         [one] One key is enough to start
@@ -548,6 +704,8 @@ toast-history-almost-full = Your history is 90% full: { $used } of { $limit }. W
 toast-history-change-limit = Change the limit
 toast-undo = Undo
 toast-close = Close
+# The button under two or more messages.
+toast-close-all = Close all ({ $count })
 toast-images-refused = The search server doesn't take images, so they are found by their text.
 toast-images-off = Turn off Send images
 toast-studio-elsewhere = Unsloth Studio runs at { $address }, not at the address saved for it.
@@ -769,7 +927,9 @@ settings-strictness-very-close = Very close
 settings-strictness-custom = Custom ({ $value })
 settings-search = Search
 settings-search-mode = How search works
-settings-search-mode-meaning-off = Search by meaning is off, so search goes by the words you type; a small typo is fine
+settings-search-mode-meaning-off = Finds the words you type; a small typo is fine
+# The tip of the two ways that can't be chosen then.
+settings-search-mode-needs-meaning = Needs search by meaning
 settings-search-mode-help =
     Smart: finds items that contain your words and items that mean the same thing, merged into one list.
     Meaning: only by meaning (needs a search model).
@@ -784,14 +944,19 @@ settings-advanced = Advanced
 settings-meaning-chip-ready = Ready
 settings-meaning-ready = Finds items by what they mean
 settings-meaning-chip-off = Off
-settings-meaning-off = Search finds words only
+settings-meaning-off = Search finds words only. Turn it on and “trip” also finds “flight to Jeddah”
 settings-meaning-chip-loading = Loading
 settings-meaning-loading = The search model is starting
 settings-meaning-chip-not-set-up = Not set up
 settings-meaning-none = No search model yet
 settings-meaning-chip-not-working = Not working
 settings-meaning-unavailable = Check the search model's server
-settings-meaning-failing = The server isn't answering; the app tries again by itself
+# Nothing answers at the search server's address; the second one is for a
+# server without a name.
+settings-meaning-silent = { $server } isn't answering at { $host }. The app keeps trying.
+settings-meaning-silent-unnamed = The server at { $host } isn't answering. The app keeps trying.
+settings-meaning-server-settings = Server settings
+settings-meaning-failing = The app can't use the server now; it tries again by itself
 settings-read-chip-on = On
 settings-read-not-yet = Reads the text in the next image you copy
 settings-read-chip-working = Working
@@ -822,6 +987,8 @@ settings-found-use = Use
 settings-found-add = Add
 settings-found-needs-key = needs its API key
 settings-program-installed = { $server } is installed
+settings-program-not-running = Not running
+# The tip of "Not running".
 settings-program-waiting = Waiting for its server on port { $port }
 settings-program-look = Look for { $server } on this PC
 settings-program-off-note = The app does not look for its server
@@ -837,12 +1004,16 @@ settings-model-add-server = Add a server…
 settings-model-show-all = Show all models
 settings-model-show-fitting = Show only the models for this job
 settings-model-none-read = No reading model yet. Add a server, then a reading model on it.
-settings-model-off-note = Searching by words only. Turn on a server's model to also find items by meaning, e.g. “trip” finds “flight to Jeddah”.
 settings-read-off-note = Text in images is not read, so images are found only by meaning, when the search model takes images.
 settings-read-windows-note = Uses the languages installed in Windows.
 settings-servers-none = No servers yet. Add the server your models run on: llama.cpp, Ollama, LM Studio, vLLM, Unsloth, OpenRouter or another one.
 settings-server-add = Add server
 settings-server-edit = Edit
+# A saved server's state, a chip after its name.
+settings-server-connected = Connected
+settings-server-silent = Not answering
+settings-server-silent-in-use = In use, not answering
+settings-server-needs-key = Needs its API key
 settings-server-not-saved = Not saved
 settings-server-discard = Discard
 settings-server-models-count =
@@ -998,7 +1169,8 @@ settings-shortcut-popup-kinds = Show one kind in the popup, while the search is 
 settings-shortcut-quick-paste = Paste one of the first nine items
 settings-shortcut-undo-delete = Bring back what was just deleted
 settings-shortcut-select-one-more = Select one more item, or unselect it
-settings-shortcut-select-in-a-row = Select the items in a row
+settings-shortcut-select-up-to = Select all up to the one you click
+settings-shortcut-select-next = Select the next or previous one too
 settings-shortcut-select-all = Select every item shown
 keys-click = click
 settings-shortcut-menu = Open the menu of the selected item
@@ -1006,6 +1178,8 @@ settings-shortcut-full-screen = Show the selected image full screen
 settings-shortcut-keys = Show every key
 settings-shortcut-escape = Close details, clear the search, or hide
 settings-shortcut-built-in = Built in; can't be changed
+# The built-in keys, which can't be changed.
+settings-shortcuts-fixed = Keys that stay the same
 settings-shortcuts-note = Click a shortcut, then press the new keys. Backspace turns it off, Esc cancels.
 
 ## The window that asks for a backup's password, and the backup's file
@@ -1132,6 +1306,7 @@ toast-tag-added-group =
        *[other] Added #{ $tag } to { $count } items
     }
 toast-deleted-key = Deleted. Next time: { $keys }
+toast-deleted-key-alone = Deleted. Next time: the Delete key
 toast-copied-key = Copied. Next time: { $keys }
 toast-pinned-key = Pinned. Next time: { $keys }
 toast-unpinned-key = Unpinned. Next time: { $keys }

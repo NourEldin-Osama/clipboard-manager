@@ -207,6 +207,8 @@ pub enum Listed {
     /// `model_names`).
     Models(Vec<String>, HashMap<String, String>),
     NeedsKey,
+    /// It answers as a model server, but has no models yet.
+    NoModels,
     /// Nothing answered, or not as a model server does.
     Nothing,
 }
@@ -253,6 +255,7 @@ fn listed_at(base_url: &str, api_key: &str, kind: ServerKind) -> (Listed, Option
         ]
     };
     let mut name = None;
+    let mut has_list = false;
     for (i, url) in lists.iter().enumerate() {
         let Some((status, program, text)) = get(url) else {
             return (Listed::Nothing, name);
@@ -268,11 +271,24 @@ fn listed_at(base_url: &str, api_key: &str, kind: ServerKind) -> (Listed, Option
                 if !models.is_empty() {
                     return (Listed::Models(models, model_names(&text)), name);
                 }
+                has_list |= is_model_list(&text);
             }
             _ => {}
         }
     }
-    (Listed::Nothing, name)
+    let listed = if has_list {
+        Listed::NoModels
+    } else {
+        Listed::Nothing
+    };
+    (listed, name)
+}
+
+/// Whether a server's answer is a list of models, also an empty one, as
+/// `model_ids` reads it.
+fn is_model_list(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .is_ok_and(|v| ["data", "models"].iter().any(|k| v[k].is_array()))
 }
 
 /// The model names in a server's list of models: OpenAI's `data`, or
@@ -484,6 +500,15 @@ mod tests {
         ];
         for error in kept {
             assert!(matches!(error, ServerError::NotFound { .. }), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_empty_list_of_models_is_still_an_answer() {
+        assert!(is_model_list(r#"{"models":[]}"#));
+        assert!(is_model_list(r#"{"object":"list","data":[]}"#));
+        for other in ["", "404 page not found", "{}", r#"{"data":"none"}"#] {
+            assert!(!is_model_list(other), "{other}");
         }
     }
 

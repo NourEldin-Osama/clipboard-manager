@@ -76,6 +76,8 @@ pub(super) enum Icon {
     TextSortAscending,
     ArrowSort,
     TextNumberListLtr,
+    /// The same for right to left (see `in_reading_direction`).
+    TextNumberListRtl,
     Comma,
     TextQuote,
     TextContinuous,
@@ -233,6 +235,7 @@ fn source(icon: Icon) -> Option<(&'static str, &'static [u8])> {
         Icon::TextSortAscending => svg!("text_sort_ascending"),
         Icon::ArrowSort => svg!("arrow_sort"),
         Icon::TextNumberListLtr => svg!("text_number_list_ltr"),
+        Icon::TextNumberListRtl => svg!("text_number_list_rtl"),
         Icon::Comma => svg!("comma"),
         Icon::TextQuote => svg!("text_quote"),
         Icon::TextContinuous => svg!("text_continuous"),
@@ -278,7 +281,7 @@ fn source(icon: Icon) -> Option<(&'static str, &'static [u8])> {
     })
 }
 
-const ALL: [Icon; 100] = [
+const ALL: [Icon; 101] = [
     Icon::Refresh,
     Icon::Eye,
     Icon::EyeOff,
@@ -337,6 +340,7 @@ const ALL: [Icon; 100] = [
     Icon::TextSortAscending,
     Icon::ArrowSort,
     Icon::TextNumberListLtr,
+    Icon::TextNumberListRtl,
     Icon::Comma,
     Icon::TextQuote,
     Icon::TextContinuous,
@@ -397,9 +401,22 @@ pub(super) fn register(ctx: &egui::Context) {
 
 /// Icons that point somewhere, turned around for right-to-left, and the
 /// details pane's, which opens on the left there. Merge's lines come
-/// together in reading direction.
+/// together in reading direction, and lines of a list or a text start at
+/// their reading start.
 fn mirrored(icon: Icon) -> bool {
-    matches!(icon, Icon::Back | Icon::Detail | Icon::Merge)
+    matches!(
+        icon,
+        Icon::Back | Icon::Detail | Icon::Merge | Icon::List | Icon::TextContinuous
+    )
+}
+
+/// `icon`, or right to left the one drawn for that direction: a numbered
+/// list can't be mirrored, as its digits would turn around too.
+fn in_reading_direction(icon: Icon) -> Icon {
+    match icon {
+        Icon::TextNumberListLtr if i18n::rtl() => Icon::TextNumberListRtl,
+        icon => icon,
+    }
 }
 
 /// The parts of an icon's texture its square shows: all of it, as drawn.
@@ -484,6 +501,7 @@ pub(super) fn paint_toward_end(p: &Painter, rect: Rect, icon: Icon, color: Color
 }
 
 fn paint_with(p: &Painter, rect: Rect, icon: Icon, color: Color32, uv: Rect) {
+    let icon = in_reading_direction(icon);
     let side = rect.width().min(rect.height());
     let square = Rect::from_center_size(rect.center(), Vec2::splat(side));
     let Some((uri, _)) = source(icon) else {
@@ -765,7 +783,23 @@ pub(super) fn pill(
     color: Color32,
     selected: bool,
 ) -> egui::Response {
-    pill_with(ui, icon, job, color, selected, None)
+    pill_with(ui, icon, job, color, selected, None, 0.0)
+}
+
+/// A filter's pill, in a place at least `room` wide: a shorter number leaves
+/// the rest of it empty at the pill's end, so the filters after it stay.
+/// Its icon has `icon_color`, if any, until it is `selected`.
+pub(super) fn filter_pill(
+    ui: &mut Ui,
+    icon: Icon,
+    job: egui::text::LayoutJob,
+    color: Color32,
+    selected: bool,
+    icon_color: Option<Color32>,
+    room: f32,
+) -> egui::Response {
+    let icon_color = icon_color.filter(|_| !selected);
+    pill_with(ui, icon, job, color, selected, icon_color, room)
 }
 
 /// A pill button whose icon has a color of its own, such as the dot of a
@@ -776,7 +810,7 @@ pub(super) fn state_pill(
     job: egui::text::LayoutJob,
     icon_color: Color32,
 ) -> egui::Response {
-    pill_with(ui, icon, job, icon_color, false, Some(icon_color))
+    pill_with(ui, icon, job, icon_color, false, Some(icon_color), 0.0)
 }
 
 fn pill_with(
@@ -786,13 +820,25 @@ fn pill_with(
     color: Color32,
     selected: bool,
     icon_color: Option<Color32>,
+    room: f32,
 ) -> egui::Response {
     // Its words name it for screen readers (`bidi::read_in_reading_order`
     // puts Arabic back in reading order).
     let name = job.text.clone();
     let g = ui.fonts_mut(|f| f.layout_job(job));
     let size = Vec2::new(pill_galley_width(&g), pill_height(g.size().y));
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, resp) = if room > 0.0 {
+        // The pill at the reading start of its place, tight around its words.
+        let place = Vec2::new(size.x.max(room), size.y);
+        let (place, whole) = ui.allocate_exact_size(place, Sense::hover());
+        let rect = view::flip(place, Rect::from_min_size(place.min, size));
+        (
+            rect,
+            ui.interact(rect, whole.id.with("pill"), Sense::click()),
+        )
+    } else {
+        ui.allocate_exact_size(size, Sense::click())
+    };
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &name)
     });
@@ -825,36 +871,6 @@ fn pill_with(
         PILL_ICON,
         g,
         icon_color,
-    );
-    resp
-}
-
-/// A button tinted with `color`, `height` tall with the corners of a
-/// button: the quieter partner of a filled button beside it.
-pub(super) fn tinted_button(
-    ui: &mut Ui,
-    icon: Icon,
-    job: egui::text::LayoutJob,
-    color: Color32,
-    height: f32,
-) -> egui::Response {
-    let name = job.text.clone();
-    let g = ui.fonts_mut(|f| f.layout_job(job));
-    let pad = 14.0;
-    let size = Vec2::new(pad + PILL_ICON + ICON_GAP + g.size().x + pad, height);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
-    let face = view::tinted_button(color, resp.hovered(), resp.is_pointer_button_down_on());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(radius::MEDIUM), face);
-    let shade = view::text_shade(color, ui.visuals().dark_mode);
-    paint_icon_text(
-        ui.painter(),
-        rect.shrink2(Vec2::new(pad, 0.0)),
-        icon,
-        14.0,
-        g,
-        shade,
     );
     resp
 }

@@ -132,12 +132,16 @@ list-empty-help-no-key =
     انسخ أي شيء، أو أفلت الملفات هنا.
     افتح هذه النافذة فوق برنامج آخر لتختار نسخة وتلصقها.
 list-no-matches = لا نتائج لـ «{ $query }»
-list-meaning-finds-more = البحث بالمعنى يجد الكلمات المرتبطة أيضًا.
+list-clear-search = مسح البحث
 list-set-up-meaning = فعّل البحث بالمعنى
 popup-open-window = فتح النافذة الكاملة
 popup-close = إغلاق
 popup-key-paste = لصق
 popup-key-copy = نسخ
+popup-key-plain = كنص
+popup-key-clear = مسح البحث
+popup-key-save = حفظ
+popup-key-cancel = إلغاء
 popup-key-quick = لصق سريع
 popup-key-all = كل الاختصارات
 quick-paste-keys = Ctrl+1 حتى 9
@@ -209,7 +213,6 @@ update-try-again = حاول مجددًا
 update-whats-new = ما الجديد
 common-cancel = إلغاء
 status-model-loading = جارٍ تحميل نموذج البحث…
-status-model-off = بالكلمات فقط · فعّل البحث بالمعنى
 status-model-unavailable = نموذج البحث غير متاح · أصلحه من الإعدادات
 status-model-failing = خادم البحث لا يعمل · حاول مجددًا
 status-model-failing-tip = البحث بالمعنى يفشل الآن. يحاول التطبيق مجددًا من تلقاء نفسه، وانقر لتحاول الآن.
@@ -248,12 +251,14 @@ item-empty = (فارغ)
 item-color = لون · { $value }
 item-by-meaning = بالمعنى
 item-by-meaning-tip = معناه مشابه لما تبحث عنه
+# Over the number on each of several selected items.
+item-turn-tip = تُلصق العناصر بترتيب الأرقام. لجعل عنصر هو الأخير، انقره مرتين مع الضغط على Ctrl.
 item-delete = حذف
 item-pin = تثبيت
 item-unpin = إلغاء التثبيت
 item-copy = نسخ
-item-give-name = تسمية…
-item-rename = تغيير الاسم…
+item-give-name = إضافة اسم
+item-rename = تغيير الاسم
 order-window-title = Clipboard Manager: اللصق بالترتيب
 order-title = لصق بالترتيب
 order-count = { $place } من { $total }
@@ -354,10 +359,51 @@ group-paste = لصق معًا
 group-tag = إضافة وسم
 group-order = لصق بالترتيب
 group-copy = نسخ معًا
+group-paste-tip = لصق معًا بترتيب الأرقام
+group-copy-tip = نسخ معًا بترتيب الأرقام
 group-delete = حذف
 group-clear = إلغاء التحديد
-keys-sheet-title = المفاتيح
+keys-sheet-title = اختصارات لوحة المفاتيح
 keys-sheet-close = إغلاق
+keys-sheet-search = ابحث في الاختصارات
+keys-sheet-nothing = لا يوجد اختصار بهذه الكلمات
+keys-sheet-change = تغيير
+keys-sheet-change-tip = تغيير الاختصارات من الإعدادات
+keys-group-everywhere = في أي مكان في ويندوز
+keys-group-paste = اللصق والنسخ
+keys-group-item = العنصر المحدد
+keys-group-move = التنقل والتحديد
+keys-group-window = هذه النافذة
+# What each key does, in a few words: the group's title says the rest.
+keys-open-popup = فتح النافذة السريعة
+keys-open-window = فتح النافذة الكاملة
+keys-skip-next = لا تسجّل النسخة التالية
+keys-paste-next = لصق التالي بالترتيب
+keys-paste = لصق
+keys-paste-plain = لصق نصًا عاديًا
+keys-copy-only = نسخ فقط
+keys-quick-paste = لصق أحد التسعة الأولى
+keys-pin = تثبيت أو إلغاء التثبيت
+keys-name = تسمية العنصر
+keys-tag = إضافة وسم
+keys-details = فتح التفاصيل
+keys-menu = فتح قائمته
+keys-delete = حذف
+keys-delete-alone = حذف، والبحث فارغ
+keys-undo-delete = التراجع عن الحذف
+keys-full-screen = الصورة بملء الشاشة
+keys-move = لأعلى أو لأسفل
+keys-move-grid = بين البطاقات
+keys-kinds = عرض نوع واحد
+keys-select-one = تحديد عنصر آخر
+keys-select-up-to = التحديد حتى هناك
+keys-select-next = تحديد التالي أيضًا
+keys-select-all = تحديد الكل
+keys-new-text = كتابة نص جديد
+keys-view = تبديل طريقة العرض
+keys-close-messages = إغلاق كل الرسائل
+keys-back = رجوع، أو إخفاء
+keys-this-sheet = عرض الاختصارات
 viewer-previous = الصورة السابقة
 viewer-next = الصورة التالية
 viewer-close = إغلاق ملء الشاشة
@@ -369,7 +415,7 @@ checklist-paste = اضغط { $keys } في برنامج آخر، ثم الصق ع
 checklist-paste-no-key = افتح هذه النافذة فوق برنامج آخر، ثم الصق عنصرًا
 checklist-pin = ثبّت عنصرًا ليبقى في الأعلى
 checklist-start-at-sign-in = شغّله تلقائيًا عند تسجيل الدخول إلى ويندوز
-checklist-win-v = اجعل Win+V يفتح هذا التطبيق بدلًا من سجل ويندوز
+checklist-win-v = اجعل Win+V يفتح هذا التطبيق بدلًا من محفوظات ويندوز
 checklist-meaning = فعّل البحث بالمعنى (اختياري)
 checklist-set-up = إعداد
 checklist-meaning-found = فعّل البحث بالمعنى مع { $server } على هذا الجهاز
@@ -429,10 +475,10 @@ group-lines-case = الأسطر وحالة الأحرف
 group-smart = كشف ذكي
 group-developer = أدوات المطورين
 group-link-clean = تنظيف وفتح
-group-link-copy-as = نسخ بصيغة
-group-image-copy = نسخ وتصدير
+group-link-copy-as = صيغ أخرى
+group-image-copy = صيغ أخرى
 group-image-export = تحسين وقراءة
-group-file-paths = نسخ المسارات
+group-file-paths = المسارات
 group-file-actions = فتح وقراءة
 combine-toggle = دمج
 combine-toggle-hint = علّم على أكثر من إجراء لتحصل على نتيجة واحدة. الضغط على إجراء مع Shift يفعل الشيء نفسه.
@@ -443,6 +489,11 @@ combine-save-preset = حفظ كوصفة
 combine-reset = مسح
 menu-filter-hint = ابحث في الإجراءات…
 menu-filter-empty = لا توجد إجراءات مطابقة
+# Other words the menu's search finds an action by. They are never shown.
+menu-words-join-comma = دمج بفاصلة
+menu-words-escape-json = هروب كنص JSON
+menu-words-unescape-json = فك هروب النص
+menu-words-url-no-query = نسخ بدون الاستعلام
 menu-no-result = هذا الإجراء يُنفَّذ مباشرة وليس له معاينة.
 group-presets = وصفات محفوظة
 preset-steps =
@@ -465,41 +516,87 @@ editor-replace-hint = استبدال بـ…
 editor-regex = تعبير نمطي
 editor-replace-all = استبدال الكل
 item-shape-numbered-list = قائمة مرقّمة (1. 2. 3.)
-item-shape-join-comma = دمج بفاصلة
+item-shape-join-comma = ضم الأسطر بفاصلة
 item-shape-quote-lines = تنصيص كل سطر
 item-shape-reverse-lines = عكس ترتيب الأسطر
 item-shape-count-dupes = عدّ الأسطر المكررة
-item-shape-sha256 = نسخ بصمة SHA-256
+# Names with $does: "paste" while a click on the action pastes into another
+# program, "copy" while it only copies.
+item-shape-sha256 =
+    { $does ->
+        [paste] لصق بصمة SHA-256
+       *[copy] نسخ بصمة SHA-256
+    }
 item-shape-inspect-uuid = تحليل UUID / ULID
 item-shape-explain-cron = شرح جدول Cron
 item-shape-curl-json = تحويل cURL إلى JSON
 item-shape-table-md = تحويل إلى جدول Markdown
 item-shape-table-json = تحويل الجدول إلى JSON
 item-shape-mask-secrets = إخفاء الأسرار والإيميلات
-item-shape-url-path = نسخ المسار فقط
-item-shape-url-curl = نسخ كأمر cURL
+item-shape-url-path =
+    { $does ->
+        [paste] لصق المسار فقط
+       *[copy] نسخ المسار فقط
+    }
+item-shape-url-curl =
+    { $does ->
+        [paste] لصق كأمر cURL
+       *[copy] نسخ كأمر cURL
+    }
 item-shape-url-defang = تعطيل الرابط للمشاركة الآمنة
 item-shape-url-refang = استعادة الرابط المعطّل
-item-image-copy-markdown = نسخ كصورة Markdown
+item-image-copy-markdown =
+    { $does ->
+        [paste] لصق كصورة Markdown
+       *[copy] نسخ كصورة Markdown
+    }
 item-image-copy-webp = نسخ بصيغة WebP
 item-image-trim-borders = قص الهوامش الفارغة
 item-image-strip-exif = إزالة بيانات EXIF
-item-file-copy-wsl = نسخ مسار WSL
+item-file-copy-wsl =
+    { $does ->
+        [paste] لصق مسار WSL
+       *[copy] نسخ مسار WSL
+    }
 item-file-open-editor = فتح في { $editor }
-item-file-copy-hash = نسخ بصمة SHA-256
-item-file-copy-meta = نسخ معلومات الملف
+item-file-copy-hash =
+    { $does ->
+        [paste] لصق بصمة SHA-256
+       *[copy] نسخ بصمة SHA-256
+    }
+item-file-copy-meta =
+    { $does ->
+        [paste] لصق معلومات الملف
+       *[copy] نسخ معلومات الملف
+    }
 item-meta-folder = مجلد
 item-shape-minify-json = ضغط JSON في سطر
-item-shape-json-yaml = نسخ بصيغة YAML
-item-shape-code-block = نسخ كـ Markdown code block
-item-shape-code-block-short = نسخ كـ ```{ $lang }
-item-shape-escape-json = هروب كنص JSON
-item-shape-unescape-json = فك هروب النص
+item-shape-json-yaml =
+    { $does ->
+        [paste] لصق بصيغة YAML
+       *[copy] نسخ بصيغة YAML
+    }
+item-shape-code-block =
+    { $does ->
+        [paste] لصق كـ Markdown code block
+       *[copy] نسخ كـ Markdown code block
+    }
+item-shape-code-block-short =
+    { $does ->
+        [paste] لصق ككتلة كود
+       *[copy] نسخ ككتلة كود
+    }
+item-shape-escape-json = تحويل إلى نص JSON
+item-shape-unescape-json = إرجاع نص JSON إلى أصله
 item-shape-encode-base64 = ترميز Base64
 item-shape-decode-base64 = فك Base64
 item-shape-decode-jwt = فك محتوى JWT
 item-shape-unix-date = تحويل طابع Unix لتاريخ
-item-shape-color-hsl = نسخ بصيغة HSL
+item-shape-color-hsl =
+    { $does ->
+        [paste] لصق بصيغة HSL
+       *[copy] نسخ بصيغة HSL
+    }
 item-shape-extract-urls = استخراج الروابط
 item-shape-extract-emails = استخراج الإيميلات
 item-shape-collapse-spaces = ضغط المسافات الزائدة
@@ -518,32 +615,92 @@ item-shape-snake = snake_case
 item-shape-kebab = kebab-case
 item-shape-clean-url = حذف معاملات التتبع
 item-shape-clean-url-short = تنظيف الرابط
-item-shape-url-no-query = نسخ بدون الاستعلام
+item-shape-url-no-query =
+    { $does ->
+        [paste] لصق الرابط بدون الإضافات
+       *[copy] نسخ الرابط بدون الإضافات
+    }
 item-shape-url-decode = فك ترميز الرابط
 item-open-link-private = فتح في نافذة خاصة
-item-shape-url-domain = نسخ النطاق فقط
-item-shape-url-markdown = نسخ كرابط Markdown
-item-shape-url-html = نسخ كرابط HTML
+item-shape-url-domain =
+    { $does ->
+        [paste] لصق النطاق فقط
+       *[copy] نسخ النطاق فقط
+    }
+item-shape-url-markdown =
+    { $does ->
+        [paste] لصق كرابط Markdown
+       *[copy] نسخ كرابط Markdown
+    }
+item-shape-url-html =
+    { $does ->
+        [paste] لصق كرابط HTML
+       *[copy] نسخ كرابط HTML
+    }
 item-shape-url-query-json = معاملات الرابط كـ JSON
 item-image-copy-file = نسخ كملف
-item-image-copy-base64 = نسخ كـ Base64 Data URL
-item-image-copy-base64-short = نسخ Base64
+item-image-copy-base64 =
+    { $does ->
+        [paste] لصق كـ Base64 Data URL
+       *[copy] نسخ كـ Base64 Data URL
+    }
+item-image-copy-base64-short =
+    { $does ->
+        [paste] لصق Base64
+       *[copy] نسخ Base64
+    }
 item-image-copy-jpeg = نسخ JPEG مضغوط
-item-image-copy-resized = نسخ بنصف الحجم (≤1280px)
-item-image-rotate-90 = نسخ مدوّر 90°
+item-image-copy-resized =
+    { $does ->
+        [paste] لصق بنصف الحجم (حتى 1280px)
+       *[copy] نسخ بنصف الحجم (حتى 1280px)
+    }
+item-image-rotate-90 =
+    { $does ->
+        [paste] لصق مدوّر 90°
+       *[copy] نسخ مدوّر 90°
+    }
 item-image-read-again = إعادة قراءة النص
-item-file-copy-path = نسخ المسار
-item-file-copy-paths = نسخ المسارات
-item-file-copy-quoted = نسخ المسار بعلامات تنصيص
-item-file-copy-slashes = نسخ بشرطة مائلة /
+item-file-copy-path =
+    { $does ->
+        [paste] لصق المسار
+       *[copy] نسخ المسار
+    }
+item-file-copy-paths =
+    { $does ->
+        [paste] لصق المسارات
+       *[copy] نسخ المسارات
+    }
+item-file-copy-quoted =
+    { $does ->
+        [paste] لصق المسار بعلامات تنصيص
+       *[copy] نسخ المسار بعلامات تنصيص
+    }
+item-file-copy-slashes =
+    { $does ->
+        [paste] لصق بشرطة مائلة /
+       *[copy] نسخ بشرطة مائلة /
+    }
 item-file-copy-names =
-    { $count ->
-        [one] نسخ اسم الملف
-       *[other] نسخ أسماء الملفات
+    { $does ->
+        [paste]
+            { $count ->
+                [one] لصق اسم الملف
+               *[other] لصق أسماء الملفات
+            }
+       *[copy]
+            { $count ->
+                [one] نسخ اسم الملف
+               *[other] نسخ أسماء الملفات
+            }
     }
 item-file-open = فتح الملف
 item-file-open-terminal = فتح في Terminal
-item-file-copy-contents = نسخ محتوى الملف
+item-file-copy-contents =
+    { $does ->
+        [paste] لصق محتوى الملف
+       *[copy] نسخ محتوى الملف
+    }
 item-path-open-explorer = فتح في File Explorer
 item-path-reveal-explorer = إظهار في File Explorer
 details-code-lines =
@@ -570,16 +727,15 @@ details-words =
         [many] { $count } كلمة
        *[other] { $count } كلمة
     }
-details-image-size = { $width } × { $height } بكسل
-details-has-text = تحتوي نصًا
+details-image-size = { $size } بكسل
 details-no-text = لا نص فيها
 details-reading-text = جارٍ قراءة النص…
 details-read-failed = تعذرت قراءة النص
 details-read-again = حاول مجددًا
 details-image-missing = ملف الصورة مفقود.
 details-text-in-image = النص في الصورة
-details-copy-text = نسخ النص
 details-select-an-item = اختر عنصرًا لعرضه هنا
+details-nothing-to-show = لا شيء لعرضه
 details-keys-to-start =
     { $count ->
         [one] اختصار واحد يكفي للبدء
@@ -606,6 +762,8 @@ toast-history-almost-full = امتلأ سجلك بنسبة 90%: { $used } من {
 toast-history-change-limit = غيّر الحد
 toast-undo = تراجع
 toast-close = إغلاق
+# The button under two or more messages.
+toast-close-all = إغلاق الكل ({ $count })
 toast-images-refused = خادم البحث لا يقبل الصور، فيُبحث عنها بالنص الذي فيها.
 toast-images-off = أوقف إرسال الصور
 toast-studio-elsewhere = يعمل Unsloth Studio على { $address }، لا على العنوان المحفوظ له.
@@ -643,7 +801,7 @@ settings-start-at-sign-in = التشغيل عند تسجيل الدخول
 settings-start-at-sign-in-hint = يفتح التطبيق في الخلفية كلما سجّلت الدخول إلى ويندوز
 settings-tray = الاستمرار في العمل من علبة النظام
 settings-tray-hint = يعرض أيقونة في علبة النظام قرب الساعة
-settings-tray-help = إغلاق النافذة أو تصغيرها يخفيها هناك ويستمر تسجيل السجل. انقر الأيقونة للفتح، وانقر بالزر الأيمن للخروج. ومع تفعيل «التشغيل عند تسجيل الدخول» أيضًا، يبدأ التطبيق مخفيًا في علبة النظام.
+settings-tray-help = إغلاق النافذة أو تصغيرها يخفيها هناك ويستمر حفظ ما تنسخه. انقر الأيقونة للفتح، وانقر بالزر الأيمن للخروج. ومع تفعيل «التشغيل عند تسجيل الدخول» أيضًا، يبدأ التطبيق مخفيًا في علبة النظام.
 settings-startup-note = يبدأ التطبيق مخفيًا في علبة النظام.
 settings-updates = التحديثات
 settings-update-check = التحقق من التحديثات تلقائيًا
@@ -696,8 +854,8 @@ settings-group-by-day = التجميع حسب اليوم
 settings-group-by-day-hint = إظهار عناوين المثبتة واليوم وأمس… أثناء التصفح (لا أثناء البحث)
 settings-recording = التسجيل
 settings-how-long = مدة بقاء العناصر
-settings-record = تسجيل سجل الحافظة
-settings-record-hint = احفظ كل ما تنسخه
+settings-record = حفظ ما تنسخه
+settings-record-hint = يُضاف كل ما تنسخه إلى السجل
 settings-skip-secrets = تجاهل كلمات المرور ومفاتيح API
 settings-skip-secrets-hint = لا تحفظ النسخ التي تبدو كلمة مرور أو مفتاح API أو رمزًا أو مفتاحًا خاصًا
 note-title = ملاحظة مدير الحافظة
@@ -797,10 +955,10 @@ settings-storage = التخزين
 settings-data-folder = مجلد البيانات
 settings-data-folder-hint = يُحفظ السجل والصور والنماذج والإعدادات هنا، على هذا الجهاز فقط
 settings-open = فتح
-settings-log-file = ملف السجل
-settings-log-file-hint = سجل بما فعله التطبيق في هذه الجلسة، أرفقه عند الإبلاغ عن مشكلة
+settings-log-file = ملف التشخيص
+settings-log-file-hint = ما فعله التطبيق في هذه الجلسة، أرفقه عند الإبلاغ عن مشكلة
 settings-bug-report = الإبلاغ عن خطأ
-settings-bug-report-hint = ينسخ الإصدار وإصدار ويندوز وإعداداتك دون العناوين والمفاتيح، وآخر سطور السجل
+settings-bug-report-hint = ينسخ الإصدار وإصدار ويندوز وإعداداتك دون العناوين والمفاتيح، وآخر سطور ملف التشخيص
 settings-bug-report-copy = انسخ التفاصيل
 settings-show = إظهار
 settings-stored = المخزَّن
@@ -845,7 +1003,8 @@ settings-strictness-very-close = قريب جدًا
 settings-strictness-custom = مخصص ({ $value })
 settings-search = البحث
 settings-search-mode = طريقة البحث
-settings-search-mode-meaning-off = البحث بالمعنى متوقف، فيبحث بالكلمات التي تكتبها، ولا يضر خطأ كتابة صغير
+settings-search-mode-meaning-off = يبحث بالكلمات التي تكتبها، ولا يضر خطأ كتابة صغير
+settings-search-mode-needs-meaning = يحتاج إلى البحث بالمعنى
 settings-search-mode-help =
     ذكي: يجد العناصر التي تحتوي كلماتك والعناصر التي تحمل المعنى نفسه في قائمة واحدة.
     بالمعنى: بالمعنى فقط (يحتاج نموذج بحث).
@@ -855,14 +1014,17 @@ settings-strictness-hint = الخيارات الأشد تخفي التطابقا
 settings-meaning-chip-ready = جاهز
 settings-meaning-ready = يجد العناصر بمعناها
 settings-meaning-chip-off = متوقف
-settings-meaning-off = يجد البحث الكلمات فقط
+settings-meaning-off = يجد البحث الكلمات فقط. شغّله لتجد «رحلة» أيضًا «طيران إلى جدة»
 settings-meaning-chip-loading = جارٍ التحميل
 settings-meaning-loading = جارٍ تشغيل نموذج البحث
 settings-meaning-chip-not-set-up = غير مُعدّ
 settings-meaning-none = لا يوجد نموذج للبحث بعد
 settings-meaning-chip-not-working = لا يعمل
 settings-meaning-unavailable = تحقق من خادم نموذج البحث
-settings-meaning-failing = الخادم لا يجيب، ويحاول التطبيق مجددًا من تلقاء نفسه
+settings-meaning-silent = { $server } لا يجيب على { $host }. يواصل التطبيق المحاولة.
+settings-meaning-silent-unnamed = الخادم على { $host } لا يجيب. يواصل التطبيق المحاولة.
+settings-meaning-server-settings = إعدادات الخادم
+settings-meaning-failing = لا يستطيع التطبيق استخدام الخادم الآن، ويحاول مجددًا من تلقاء نفسه
 settings-read-chip-on = مفعّل
 settings-read-not-yet = يقرأ النص في الصورة التالية التي تنسخها
 settings-read-chip-working = يعمل
@@ -895,6 +1057,7 @@ settings-found-use = استخدام
 settings-found-add = إضافة
 settings-found-needs-key = يحتاج مفتاح API الخاص به
 settings-program-installed = { $server } مثبّت
+settings-program-not-running = لا يعمل الآن
 settings-program-waiting = في انتظار خادمه على المنفذ { $port }
 settings-program-look = البحث عن { $server } على هذا الجهاز
 settings-program-off-note = لا يبحث التطبيق عن خادمه
@@ -910,12 +1073,15 @@ settings-model-add-server = إضافة خادم…
 settings-model-show-all = عرض كل النماذج
 settings-model-show-fitting = عرض نماذج هذه المهمة فقط
 settings-model-none-read = لا يوجد نموذج قراءة بعد. أضف خادمًا، ثم نموذج قراءة عليه.
-settings-model-off-note = البحث بالكلمات فقط. فعّل نموذجًا على خادم لتجد العناصر بالمعنى أيضًا، مثلًا «رحلة» تجد «طيران إلى جدة».
 settings-read-off-note = لا يُقرأ النص في الصور، لذا تُوجد الصور بالمعنى فقط، إن كان نموذج البحث يقبل الصور.
 settings-read-windows-note = يستخدم اللغات المثبتة في Windows.
 settings-servers-none = لا توجد خوادم بعد. أضف الخادم الذي تعمل عليه نماذجك: llama.cpp أو Ollama أو LM Studio أو vLLM أو Unsloth أو OpenRouter أو غيرها.
 settings-server-add = إضافة خادم
 settings-server-edit = تعديل
+settings-server-connected = متصل
+settings-server-silent = لا يجيب
+settings-server-silent-in-use = مستخدم ولا يجيب
+settings-server-needs-key = يحتاج إلى مفتاح API
 settings-server-not-saved = لم يُحفظ
 settings-server-discard = تجاهل التغييرات
 settings-server-models-count =
@@ -1077,7 +1243,8 @@ settings-shortcut-popup-kinds = عرض نوع واحد في النافذة ال�
 settings-shortcut-quick-paste = لصق أحد العناصر التسعة الأولى
 settings-shortcut-undo-delete = استعادة ما حُذف للتو
 settings-shortcut-select-one-more = تحديد عنصر آخر، أو إلغاء تحديده
-settings-shortcut-select-in-a-row = تحديد العناصر المتتالية
+settings-shortcut-select-up-to = تحديد كل العناصر حتى العنصر الذي تنقره
+settings-shortcut-select-next = تحديد العنصر التالي أو السابق أيضًا
 settings-shortcut-select-all = تحديد كل العناصر الظاهرة
 keys-click = نقرة
 settings-shortcut-menu = فتح قائمة العنصر المحدد
@@ -1085,6 +1252,7 @@ settings-shortcut-full-screen = عرض الصورة المحددة بملء ال
 settings-shortcut-keys = عرض كل المفاتيح
 settings-shortcut-escape = إغلاق التفاصيل أو مسح البحث أو الإخفاء
 settings-shortcut-built-in = مدمج، لا يمكن تغييره
+settings-shortcuts-fixed = مفاتيح ثابتة
 settings-shortcuts-note = انقر اختصارًا ثم اضغط المفاتيح الجديدة. Backspace للتعطيل، وEsc للإلغاء.
 
 ## The window that asks for a backup's password, and the backup's file
@@ -1130,7 +1298,7 @@ error-file-too-large = حجم الملف أكبر من 256 كيلوبايت.
 error-file-too-large-hash = حجم الملف أكبر من 64 ميجابايت.
 error-no-editor = لم يُعثر على محرر كود مدعوم (VS Code أو Cursor).
 error-no-target-window = افتح برنامجًا آخر أولًا لكتابة النص فيه.
-error-background-crash = توقفت مهمة في الخلفية بسبب خطأ. التفاصيل في ملف السجل.
+error-background-crash = توقفت مهمة في الخلفية بسبب خطأ. التفاصيل في ملف التشخيص.
 error-tray-unavailable = أيقونة علبة النظام غير متاحة: { $error }
 error-start-at-sign-in = تعذّر تغيير «التشغيل عند تسجيل الدخول»: { $error }
 error-hotkeys-unavailable = الاختصارات التي تعمل في أي مكان في ويندوز غير متاحة: { $error }
@@ -1235,6 +1403,7 @@ toast-tag-added-group =
        *[other] تمت إضافة #{ $tag } إلى { $count } عنصر
     }
 toast-deleted-key = تم الحذف. في المرة القادمة: { $keys }
+toast-deleted-key-alone = تم الحذف. في المرة القادمة: المفتاح Delete
 toast-copied-key = تم النسخ. في المرة القادمة: { $keys }
 toast-pinned-key = تم التثبيت. في المرة القادمة: { $keys }
 toast-unpinned-key = تم إلغاء التثبيت. في المرة القادمة: { $keys }

@@ -38,6 +38,8 @@ struct MenuLine {
     icon: Icon,
     color: Color32,
     name: String,
+    /// More words the search finds it by, beside its name and its group.
+    other_words: String,
     /// A key or a count, at the far end.
     end: String,
     does: PutBack,
@@ -52,7 +54,7 @@ struct MenuLine {
 
 impl MenuLine {
     fn has(&self, words: &[String]) -> bool {
-        words.is_empty() || matches(words, &[&self.name, &self.group])
+        words.is_empty() || matches(words, &[&self.name, &self.group, &self.other_words])
     }
 }
 
@@ -67,16 +69,28 @@ fn menu_lines(
 ) -> Vec<MenuLine> {
     let mut lines: Vec<MenuLine> = ways
         .iter()
-        .map(|way| MenuLine {
-            group: String::new(),
-            icon: way.paste.icon(),
-            color: theme::paste_way_color(way.paste),
-            name: way.text.clone(),
-            end: way.keys.clone(),
-            does: PutBack::AsItIs(way.paste),
-            chain: Vec::new(),
-            combinable: None,
-            preset: None,
+        .map(|way| {
+            // The plain way of a picture is its text: the symbol of the quick
+            // button that copies it.
+            let is_image_text = item.kind == Kind::Image && way.paste == Paste::Plain;
+            let (icon, color) = if is_image_text {
+                let action = MenuAction::CopyImageText;
+                (action.icon(), theme::action_color(action))
+            } else {
+                (way.paste.icon(), theme::paste_way_color(way.paste))
+            };
+            MenuLine {
+                group: String::new(),
+                icon,
+                color,
+                name: way.text.clone(),
+                other_words: String::new(),
+                end: way.keys.clone(),
+                does: PutBack::AsItIs(way.paste),
+                chain: Vec::new(),
+                combinable: None,
+                preset: None,
+            }
         })
         .collect();
     if matches!(item.kind, Kind::Text | Kind::Link) {
@@ -94,6 +108,7 @@ fn menu_lines(
                 icon: Icon::Merge,
                 color: accent(),
                 name: preset.name.clone(),
+                other_words: String::new(),
                 end: t!("preset-steps", count = chain.len()),
                 does: PutBack::Combined(chain.clone()),
                 chain,
@@ -107,11 +122,17 @@ fn menu_lines(
             MenuAction::Transform(transform) => Some(transform),
             _ => None,
         };
+        let mut other_words = shape.action.other_words().unwrap_or_default();
+        // One that says Paste now is still found by Copy.
+        if shape.name.starts_with(&t!("item-paste")) {
+            other_words = format!("{other_words} {}", t!("item-copy"));
+        }
         MenuLine {
             group: shape.group.label(),
             icon: shape.action.icon(),
             color: theme::action_color(shape.action),
             name: shape.name.clone(),
+            other_words,
             end: String::new(),
             does: PutBack::Action(shape.action),
             chain: transform.into_iter().collect(),
@@ -126,6 +147,7 @@ fn menu_lines(
             icon: action.icon(),
             color: theme::action_color(action),
             name: t!("item-append-newest"),
+            other_words: String::new(),
             end: String::new(),
             does: PutBack::Action(action),
             chain: Vec::new(),
@@ -514,24 +536,38 @@ impl CopyMenu<'_> {
         if !words.is_empty() {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &words));
         }
+        // A result reads from its own side in both languages, so code keeps
+        // its indentation; the app's own words read from the app's side.
+        let from_right = if result.first_lines.is_empty() {
+            i18n::rtl()
+        } else {
+            result.first_lines.iter().any(|line| bidi::has_rtl(line))
+        };
         if has_more {
+            // At the end of the last line, never over it.
             let count = t!("item-shape-lines", count = result.line_count);
             let count = one_line(ui, &count, &[], font, weak, RESULT_COUNT);
-            let corner = rect.max - RESULT_PAD - count.size();
-            let at = flip(rect, Rect::from_min_size(corner, count.size()));
-            ui.painter().galley(at.min, count, weak);
+            let x = if from_right {
+                rect.left() + RESULT_PAD.x
+            } else {
+                rect.right() - RESULT_PAD.x - count.size().x
+            };
+            let y = rect.bottom() - RESULT_PAD.y - count.size().y;
+            ui.painter().galley(Pos2::new(x, y), count, weak);
         }
-        // A result reads from its own side: Arabic from the right.
-        let is_arabic = result.first_lines.iter().any(|line| bidi::has_rtl(line));
+        // The symbol is at the app's reading start.
+        let (before, after) = if i18n::rtl() {
+            (RESULT_PAD.x, inset)
+        } else {
+            (inset, RESULT_PAD.x)
+        };
         let mut y = rect.top() + RESULT_PAD.y;
         for galley in galleys {
             let size = galley.size();
-            let x = if i18n::rtl() {
-                rect.right() - inset - size.x
-            } else if is_arabic {
-                rect.right() - RESULT_PAD.x - size.x
+            let x = if from_right {
+                rect.right() - after - size.x
             } else {
-                rect.left() + inset
+                rect.left() + before
             };
             ui.painter().galley(Pos2::new(x, y), galley, text);
             y += size.y + 1.0;
@@ -1023,6 +1059,120 @@ mod tests {
         assert_eq!(result.first_lines, ["Hello WORLD"]);
     }
 
+    /// An action is found by the name it had before: by Copy while it says
+    /// Paste, and by the older Arabic names.
+    fn check_the_search_finds_old_words() {
+        let shape = |transform, name: String| TextShape {
+            group: ShapeGroup::FormatConvert,
+            action: MenuAction::Transform(transform),
+            name,
+        };
+        let shapes = [
+            shape(
+                ClipTransform::JsonToYaml,
+                t!("item-shape-json-yaml", does = "paste"),
+            ),
+            shape(ClipTransform::JoinComma, t!("item-shape-join-comma")),
+            shape(
+                ClipTransform::EscapeJsonString,
+                t!("item-shape-escape-json"),
+            ),
+            shape(
+                ClipTransform::UnescapeJsonString,
+                t!("item-shape-unescape-json"),
+            ),
+            shape(
+                ClipTransform::UrlWithoutQuery,
+                t!("item-shape-url-no-query", does = "paste"),
+            ),
+        ];
+        let item = Item::new(1, Kind::Text, Origin::Clipboard, "a".into());
+        let lines = menu_lines(&item, &[], &shapes, &[], false);
+        let old_names = [
+            t!("item-shape-json-yaml", does = "copy"),
+            t!("menu-words-join-comma"),
+            t!("menu-words-escape-json"),
+            t!("menu-words-unescape-json"),
+            t!("menu-words-url-no-query"),
+        ];
+        for (line, old_name) in lines.iter().zip(&old_names) {
+            assert!(line.has(&search_words(old_name)), "{old_name}");
+            assert!(line.has(&search_words(&line.name)), "{}", line.name);
+        }
+        assert!(!lines[1].has(&search_words(&t!("item-copy"))));
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        the_search_finds_old_words,
+        the_search_finds_old_words_right_to_left,
+        the_search_finds_old_words_in_arabic,
+        check_the_search_finds_old_words
+    );
+
+    /// The strip's lines start at the side the result reads from, whatever
+    /// the app's language, and the count of lines is never over them.
+    fn check_the_result_reads_from_its_own_side() {
+        let json = "{\n  \"name\": \"orders\",\n  \"retries\": 3\n}";
+        let arabic = "مرحبًا أستاذ\nالاجتماع يوم الخميس\nشكرًا";
+        for (text, from_right) in [(json, false), (arabic, true)] {
+            let ctx = crate::test_ui::window_with_icons();
+            let item = Item::new(1, Kind::Text, Origin::Clipboard, text.into());
+            let menu = CopyMenu {
+                item: &item,
+                ways: &[],
+                shapes: &[],
+                presets: &[],
+                can_append: false,
+                marks: &crate::markdown::Marks::default(),
+                opened: false,
+                pastes: false,
+                is_confirmed: false,
+                button: Rect::NOTHING,
+                opens_up: false,
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+                ..Default::default()
+            };
+            let output = crate::test_ui::frame(&ctx, input, |ui| {
+                let mut state = MenuState::new(1);
+                menu.result(ui, &mut state, &[ClipTransform::Trim], LEAST_WIDTH);
+            });
+            let places: Vec<Rect> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                    _ => None,
+                })
+                .collect();
+            let [count, first, second] = places.as_slice() else {
+                panic!("the count and two lines: {places:?}");
+            };
+            let start = |line: &Rect| {
+                if from_right {
+                    line.right()
+                } else {
+                    line.left()
+                }
+            };
+            assert!((start(first) - start(second)).abs() < 1.0, "{places:?}");
+            assert!(!count.intersects(*second), "{places:?}");
+            assert_eq!(
+                count.center().x < second.center().x,
+                from_right,
+                "{places:?}"
+            );
+        }
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        the_result_reads_from_its_own_side,
+        the_result_reads_from_its_own_side_right_to_left,
+        the_result_reads_from_its_own_side_in_arabic,
+        check_the_result_reads_from_its_own_side
+    );
+
     fn check_rows_stay_in_the_menu() {
         let ctx = crate::test_ui::window_with_icons();
         let line = |end: &str, preset| MenuLine {
@@ -1030,6 +1180,7 @@ mod tests {
             icon: Icon::Merge,
             color: accent(),
             name: "A preset with a name too long for one row of the menu".into(),
+            other_words: String::new(),
             end: end.into(),
             does: PutBack::Combined(vec![]),
             chain: vec![],

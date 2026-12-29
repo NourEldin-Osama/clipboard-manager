@@ -24,7 +24,7 @@ const TEXT_ROWS: usize = 6;
 
 const PIN_ICON: f32 = 14.0;
 
-const SAVE_KEYS: &str = "Ctrl+Enter";
+pub(super) const SAVE_KEYS: &str = "Ctrl+Enter";
 
 /// The window that asks for a new text. Closing it keeps the words for the
 /// next time it opens, until they are saved.
@@ -47,7 +47,7 @@ enum Answer {
 /// The box of one of the window's fields: an edge of its own, as the dark
 /// theme's field is as dark as the window, and the accent's edge while the
 /// field `id` has the keyboard.
-fn field_box(ui: &Ui, id: egui::Id) -> Frame {
+pub(super) fn field_box(ui: &Ui, id: egui::Id) -> Frame {
     let v = ui.visuals();
     let edge = if ui.memory(|m| m.has_focus(id)) {
         v.selection.stroke

@@ -406,6 +406,16 @@ pub fn studio_elsewhere(error: &anyhow::Error) -> Option<(String, String)> {
     Some((error.url().to_string(), error.studio()?.to_string()))
 }
 
+/// Whether `error` says that nothing answered at the server's address.
+pub fn is_unreachable(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<ServerError>(),
+            Some(ServerError::Unreachable { .. })
+        )
+    })
+}
+
 /// An error as the window shows it: a server's error in the interface
 /// language, anything else as it is written (in English).
 pub fn error_text(error: &anyhow::Error) -> String {

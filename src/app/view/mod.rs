@@ -47,7 +47,7 @@ mod widgets;
 // The helpers of every part, for this file and its parts.
 use code::*;
 use items::*;
-pub(in crate::app) use items::{color_in, domain, is_code, path_in};
+pub(in crate::app) use items::{color_in, domain, is_code, path_in, row_title};
 use key_hints::*;
 use keyboard::*;
 use list::*;
@@ -69,12 +69,12 @@ pub(crate) use motion::ease_out;
 pub(in crate::app) use new_text::NewText;
 pub(in crate::app) use popup::POPUP_SIZE;
 pub(crate) use theme::{
-    accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, changed_setting,
-    choice_track, chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill,
-    faint_tint, key_cap, line_color, lit, menus, note_fill, pill_room, radius, recording_field,
-    search_fill, search_hit, semibold, set_accent, size, space, style, switch_edge, text_shade,
-    tinted_button, warning_fill, ACCENTS, AMBER, BACK_ARROW, BACK_BUTTON, CLOSE_BUTTON,
-    CLOSE_CROSS, GREEN, ICON_GAP, READING_WIDTH, RED,
+    accent, accent_name, add_fonts, apply_theme, button_fill, card_frame, choice_track,
+    chosen_edge, chosen_face, chosen_option_lit, chosen_page, chosen_pill, faint_tint, key_cap,
+    line_color, lit, menus, note_fill, open_row, pill_room, radius, recording_field, search_fill,
+    search_hit, semibold, set_accent, set_tag_colors, size, space, style, switch_edge, tag_color,
+    text_shade, warning_fill, with_tag_colors, ACCENTS, AMBER, BACK_ARROW, BACK_BUTTON,
+    CLOSE_BUTTON, CLOSE_CROSS, GREEN, ICON_GAP, READING_WIDTH, RED,
 };
 pub(crate) use viewer::Viewer;
 #[cfg(test)]
@@ -83,8 +83,8 @@ pub(crate) use widgets::{
     chip, cut_line, divider, enter_in, far, far_layout, flip, lbl, matches, menu_search_words,
     nothing_matches, paint_option_back, paint_progress, paint_text, part_corners, pill_job,
     primary_button, program_row, row, row_layout, row_of, row_wrapped, section_title,
-    set_choice_name, set_name, slow_spinner, start_anchor, steady_list, tip, title_lbl, txt,
-    Reacts, ACTION_HEIGHT, PROGRESS_LINE,
+    set_choice_name, set_name, slow_spinner, start_anchor, steady_list, tip, tip_when_unavailable,
+    title_lbl, txt, Reacts, ACTION_HEIGHT, PROGRESS_LINE,
 };
 
 /// How big the folder is in the note shown while files are dragged over
@@ -252,6 +252,17 @@ impl App {
                 self.media.thumbs.remove(&id);
                 self.media.thumb_seen.remove(&id);
                 self.media.loader.forget(id, Size::Thumb);
+            }
+        }
+        if self.media.card_pictures.len() > MAX_CARD_PICTURES {
+            for id in thumbs_to_drop(
+                &self.media.card_seen,
+                self.media.card_pictures.keys().copied(),
+                CARD_PICTURES_KEPT,
+            ) {
+                self.media.card_pictures.remove(&id);
+                self.media.card_seen.remove(&id);
+                self.media.loader.forget(id, Size::Card);
             }
         }
     }

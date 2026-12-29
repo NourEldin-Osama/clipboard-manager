@@ -10,6 +10,9 @@ pub(super) struct Toast {
     /// A second, quieter line.
     pub(super) detail: Option<String>,
     pub(super) icon: Option<icons::Icon>,
+    /// The icon's color when it isn't the usual one of the icon
+    /// (`messages::icon_color`): a tag's own.
+    pub(super) icon_color: Option<Color32>,
     /// How long it shows. Its time runs only while a window shows it and
     /// the pointer is not on the messages.
     pub(super) how_long: Duration,
@@ -47,6 +50,18 @@ impl Toast {
     /// The popup leaves it out: it is about an update of the app.
     pub(super) fn belongs_to_full_window(&self) -> bool {
         self.update.is_some() || matches!(self.action, Some((_, Command::ShowWhatsNew)))
+    }
+
+    /// The full window shows it, or the popup when `in_popup`: a message on
+    /// the screen's corner shows in the note instead, and a question only in
+    /// the window that asked it.
+    pub(super) fn shows_in(&self, in_popup: bool) -> bool {
+        !self.on_screen
+            && !(in_popup && self.belongs_to_full_window())
+            && self
+                .question
+                .as_ref()
+                .is_none_or(|q| q.in_popup == in_popup)
     }
 
     /// It holds the text of a copy that wasn't saved: for Show, or in its
@@ -160,6 +175,7 @@ impl Messages {
             text,
             detail: None,
             icon: None,
+            icon_color: None,
             how_long,
             shown_for: Duration::ZERO,
             action: None,
@@ -214,10 +230,45 @@ impl Messages {
 }
 
 impl App {
+    /// Closes every message this window shows (the popup when `in_popup`),
+    /// as the close button of each does: a question is answered no, the
+    /// update's message comes back at the update's next step, and a delete
+    /// can still be undone with Ctrl+Z. Whether there were any.
+    pub(super) fn close_messages(&mut self, in_popup: bool) -> bool {
+        self.close_messages_where(|toast| toast.shows_in(in_popup))
+    }
+
+    /// Closes the messages waiting for the note on the screen, too.
+    pub(super) fn close_screen_messages(&mut self) {
+        self.close_messages_where(|toast| toast.on_screen);
+    }
+
+    fn close_messages_where(&mut self, closing: impl Fn(&Toast) -> bool) -> bool {
+        let list = &mut self.messages.list;
+        let before = list.len();
+        let has_question = list.iter().any(|t| closing(t) && t.question.is_some());
+        self.update_hidden |= list.iter().any(|t| closing(t) && t.update.is_some());
+        list.retain(|toast| !closing(toast));
+        // Typing goes to the search field again, as after its Cancel.
+        if has_question {
+            self.focus_search.store(true, Ordering::SeqCst);
+        }
+        list.len() < before
+    }
+
     pub(super) fn toast(&mut self, s: impl Into<String>) {
         let text = s.into();
         let how_long = message_time(&text);
         self.toast_for(text, how_long);
+    }
+
+    /// `toast` with an icon that tells what happened before it is read.
+    pub(super) fn toast_icon(&mut self, icon: icons::Icon, s: impl Into<String>) -> &mut Toast {
+        let text = s.into();
+        let how_long = message_time(&text);
+        let toast = self.toast_with(text, how_long);
+        toast.icon = Some(icon);
+        toast
     }
 
     pub(super) fn toast_for(&mut self, s: impl Into<String>, how_long: Duration) {
@@ -261,6 +312,7 @@ mod tests {
             text: format!("message {id}"),
             detail: None,
             icon: None,
+            icon_color: None,
             how_long,
             shown_for: Duration::ZERO,
             action: None,

@@ -180,7 +180,7 @@ impl egui::Widget for Field<'_> {
 
 /// Between the text cursor of an empty field and its hint, so the cursor
 /// doesn't stand on the hint's first letter.
-const HINT_GAP: f32 = 4.0;
+pub(super) const HINT_GAP: f32 = 4.0;
 
 /// The hint `words` a little apart from the text cursor, which stands at
 /// their left, or at their right when the field's text starts there.

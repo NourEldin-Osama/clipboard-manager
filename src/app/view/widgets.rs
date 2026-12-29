@@ -893,11 +893,12 @@ fn check_place(row: Rect) -> Rect {
 /// `color` tints the text, as red does for Delete. In a disabled `ui` it is
 /// grayed out, and screen readers hear that it can't be used.
 /// What a menu row shows at its start: one of the app's icons, in the
-/// row's text color, or a picture in its own colors, such as another app's
-/// icon.
+/// row's text color or in a color of its own, or a picture in its own
+/// colors, such as another app's icon.
 #[derive(Clone, Copy)]
 pub(super) enum MenuIcon {
     Glyph(Icon),
+    Colored(Icon, Color32),
     Picture(egui::TextureId),
 }
 
@@ -945,6 +946,10 @@ pub(super) fn menu_entry(
             );
             match icon {
                 MenuIcon::Glyph(icon) => icons::paint(ui.painter(), place, icon, color),
+                MenuIcon::Colored(icon, own) => {
+                    let shade = symbol_shade(own, v.dark_mode);
+                    icons::paint(ui.painter(), place, icon, shade);
+                }
                 MenuIcon::Picture(picture) => {
                     let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                     ui.painter().image(picture, place, whole, Color32::WHITE);

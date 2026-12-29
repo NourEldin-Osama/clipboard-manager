@@ -55,6 +55,15 @@ pub(super) fn item_icon(it: &Item) -> Icon {
     }
 }
 
+/// The color for an item: code gets its own, other items their kind's.
+pub(super) fn item_color(it: &Item) -> Color32 {
+    if is_code(it) {
+        CODE
+    } else {
+        kind_color(it.kind)
+    }
+}
+
 // ----- time --------------------------------------------------------------------
 
 // Stored times are UTC seconds; `i18n::local` shows each in the user's zone.
@@ -254,10 +263,14 @@ pub(super) fn subtitle_detail(it: &Item) -> String {
 }
 
 /// The second non-empty trimmed line of `text`, capped to 140 chars, for
-/// richer 2-line preview rows in the quick popup.
+/// richer 2-line preview rows in the quick popup. None after a first line
+/// without a letter or a digit, such as JSON's bracket: the title already
+/// goes on with the next lines there (`Item::content_title`).
 pub(super) fn second_non_empty_line(text: &str) -> Option<String> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    lines.next()?;
+    if !lines.next()?.chars().any(char::is_alphanumeric) {
+        return None;
+    }
     lines.next().map(|l| l.chars().take(140).collect())
 }
 
@@ -409,7 +422,7 @@ pub(super) fn item_name(it: &Item, program: Option<&Program>) -> String {
 }
 
 /// An item's title in a row: the name the user gave it, or its content's.
-pub(super) fn row_title(it: &Item) -> String {
+pub(in crate::app) fn row_title(it: &Item) -> String {
     match &it.name {
         Some(name) => name.clone(),
         None => content_title(it),
@@ -459,6 +472,53 @@ pub(super) fn set_item_widget_info(
         egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, lit, name)
     });
 }
+
+/// Paints the `turn` of item `id` over `rect`: which of the items selected
+/// together it is, in the order they were selected in and are pasted in. It
+/// covers what is there, in the accent with a white number, so the numbers
+/// stand under each other and are read first. It grows in when the item
+/// joins the selection.
+pub(super) fn paint_turn(
+    ui: &Ui,
+    p: &egui::Painter,
+    id: u64,
+    rect: Rect,
+    turn: Option<usize>,
+    corner: CornerRadius,
+) {
+    let shown = ui.ctx().animate_bool_with_time(
+        egui::Id::unique(("turn", id)),
+        turn.is_some(),
+        ui.style().animation_time,
+    );
+    let Some(turn) = turn else {
+        return;
+    };
+    let place = rect.shrink(rect.height() * TURN_GROWS_BY * (1.0 - shown));
+    p.rect_filled(place, corner, button_fill(accent()).gamma_multiply(shown));
+    let white = Color32::WHITE.gamma_multiply(shown);
+    // Three digits still fit, and one digit fills a small badge.
+    let part = match turn {
+        0..=9 if rect.height() < SMALL_TURN => 0.64,
+        0..=99 => 0.5,
+        _ => 0.36,
+    };
+    let font = semibold((rect.height() * part).round());
+    let digits = line_galley(ui, &turn.to_string(), font, white);
+    let at = Align2::CENTER_CENTER.anchor_size(place.center(), digits.size());
+    p.galley(at.min, digits, white);
+    let tip_id = egui::Id::unique(("turn-tip", id));
+    tip(
+        ui.interact(rect, tip_id, Sense::hover()),
+        &t!("item-turn-tip"),
+    );
+}
+
+/// A badge smaller than this gives a single digit more of its room.
+const SMALL_TURN: f32 = 24.0;
+
+/// How much smaller than its place a turn starts, on each side.
+const TURN_GROWS_BY: f32 = 0.15;
 
 /// Adds the hover tooltip region over a row/card's "By meaning" chip.
 pub(super) fn paint_meaning_chip_tip(ui: &mut Ui, id: u64, chip: Option<Rect>) {
@@ -764,5 +824,7 @@ mod tests {
             second_non_empty_line("fn main() {\n\n    let x = 42;\n}").as_deref(),
             Some("let x = 42;")
         );
+        // The title of JSON already shows the line after its bracket.
+        assert_eq!(second_non_empty_line("{\n  \"name\": \"orders\"\n}"), None);
     }
 }

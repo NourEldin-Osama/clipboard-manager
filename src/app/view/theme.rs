@@ -224,7 +224,28 @@ pub(crate) fn faint_tint(color: Color32) -> Color32 {
 
 /// The tint of the selected row in the list.
 pub(crate) fn selected_row(accent: Color32, dark: bool) -> Color32 {
-    accent.gamma_multiply(if dark { 0.16 } else { 0.12 })
+    accent.gamma_multiply(if dark { 0.24 } else { 0.12 })
+}
+
+/// The fill of a chip on a row or card that is tinted, as the selected one
+/// is: in light `ground`, the row's or card's own color, which reads as
+/// raised; in dark the chip's `resting` tint over it, with `chip_edge`.
+pub(crate) fn chip_on_tint(ground: Color32, resting: Color32, dark: bool) -> Color32 {
+    if dark {
+        ground.blend(resting)
+    } else {
+        ground
+    }
+}
+
+/// The thin edge of a chip by its `text` color, when it is `edged`: on a
+/// tinted row or card in dark, where the chip keeps its own fill.
+pub(crate) fn chip_edge(text: Color32, edged: bool) -> Stroke {
+    if edged {
+        Stroke::new(1.0, text.gamma_multiply(0.6))
+    } else {
+        Stroke::NONE
+    }
 }
 
 /// The tint of the chosen page in Settings and of the chosen server type:
@@ -233,8 +254,8 @@ pub(crate) fn chosen_page(accent: Color32) -> Color32 {
     accent.gamma_multiply(0.13)
 }
 
-/// The tint of a setting's row whose value is not the default.
-pub(crate) fn changed_setting(accent: Color32, dark: bool) -> Color32 {
+/// The tint of a model's row while its settings are open under it.
+pub(crate) fn open_row(accent: Color32, dark: bool) -> Color32 {
     accent.gamma_multiply(if dark { 0.14 } else { 0.07 })
 }
 
@@ -246,17 +267,6 @@ pub(crate) fn recording_field(accent: Color32) -> Color32 {
 /// The tint of the search mode's button while it stands out.
 pub(crate) fn emphasised_button(accent: Color32) -> Color32 {
     accent.gamma_multiply(0.12)
-}
-
-/// The face of a button tinted with `color`: stronger under the pointer,
-/// and a step more while it is pressed.
-pub(crate) fn tinted_button(color: Color32, hovered: bool, pressed: bool) -> Color32 {
-    let strength = match (pressed, hovered) {
-        (true, _) => 0.26,
-        (false, true) => 0.2,
-        (false, false) => 0.13,
-    };
-    color.gamma_multiply(strength)
 }
 
 /// The edge of a lit button and of a choice's chosen option.
@@ -340,15 +350,6 @@ pub(crate) fn picture_field(dark: bool) -> Color32 {
         Color32::from_gray(22)
     } else {
         Color32::from_rgb(243, 244, 248)
-    }
-}
-
-/// Opaque strip background for an OCR search match snippet on an image card.
-pub(crate) fn ocr_strip_fill(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_gray(30)
-    } else {
-        Color32::from_gray(246)
     }
 }
 
@@ -609,16 +610,21 @@ pub(crate) fn kind_color(k: Kind) -> Color32 {
     }
 }
 
-/// The colours of the symbols in the menu beside Copy.
-mod symbols {
+/// The colour of a text that looks like code, so a snippet stands out among
+/// the messages. In the filters it is still a text.
+pub(crate) const CODE: Color32 = Color32::from_rgb(22, 150, 70);
+
+/// The colours of the symbols in the menu beside Copy and in an item's
+/// menu.
+pub(super) mod symbols {
     use eframe::egui::Color32;
-    pub(super) const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
-    pub(super) const TEAL: Color32 = Color32::from_rgb(13, 148, 136);
-    pub(super) const GREEN: Color32 = Color32::from_rgb(22, 150, 70);
-    pub(super) const AMBER: Color32 = Color32::from_rgb(214, 125, 0);
-    pub(super) const ORANGE: Color32 = Color32::from_rgb(234, 88, 12);
-    pub(super) const ROSE: Color32 = Color32::from_rgb(225, 29, 90);
-    pub(super) const VIOLET: Color32 = Color32::from_rgb(130, 70, 235);
+    pub(crate) const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
+    pub(crate) const TEAL: Color32 = Color32::from_rgb(13, 148, 136);
+    pub(crate) const GREEN: Color32 = Color32::from_rgb(22, 150, 70);
+    pub(crate) const AMBER: Color32 = Color32::from_rgb(214, 125, 0);
+    pub(crate) const ORANGE: Color32 = Color32::from_rgb(234, 88, 12);
+    pub(crate) const ROSE: Color32 = Color32::from_rgb(225, 29, 90);
+    pub(crate) const VIOLET: Color32 = Color32::from_rgb(130, 70, 235);
 }
 
 /// The colour of an action's symbol, by what the action does.
@@ -721,7 +727,7 @@ pub(crate) fn action_color(action: super::MenuAction) -> Color32 {
 /// `color` for a symbol on its own: 3 to 1 on the menu and on a lit row,
 /// the WCAG minimum for graphics, so it stays livelier than text.
 pub(crate) fn symbol_shade(color: Color32, dark: bool) -> Color32 {
-    let background = Color32::from_gray(if dark { 62 } else { 228 });
+    let background = Color32::from_gray(if dark { 64 } else { 228 });
     let toward = if dark { Color32::WHITE } else { Color32::BLACK };
     (0..=50)
         .map(|step| color.lerp_to_gamma(toward, step as f32 / 50.0))
@@ -738,7 +744,7 @@ pub(crate) fn paste_way_color(paste: super::Paste) -> Color32 {
     }
 }
 
-/// The tag colours; `tag_color` picks one for each tag.
+/// The tag colours; `with_tag_colors` picks one for each tag.
 const TAG_COLORS: [Color32; 8] = [
     Color32::from_rgb(88, 101, 242),
     Color32::from_rgb(14, 140, 214),
@@ -750,20 +756,95 @@ const TAG_COLORS: [Color32; 8] = [
     Color32::from_rgb(200, 80, 50),
 ];
 
-/// A stable colour per tag, so "#work" looks the same everywhere.
-pub(crate) fn tag_color(tag: &str) -> Color32 {
-    let h = crate::store::fnv1a(tag.to_lowercase().as_bytes());
-    TAG_COLORS[(h % TAG_COLORS.len() as u64) as usize]
+/// The colour of each tag (in lower case) as its place in `TAG_COLORS`, as
+/// the settings keep it.
+pub(crate) type TagColors = std::collections::BTreeMap<String, usize>;
+
+/// The colours in use, from the settings (`App::color_new_tags`).
+static TAG_COLORS_IN_USE: std::sync::RwLock<TagColors> = std::sync::RwLock::new(TagColors::new());
+
+pub(crate) fn set_tag_colors(colors: TagColors) {
+    *TAG_COLORS_IN_USE.write().unwrap_or_else(|e| e.into_inner()) = colors;
 }
 
-pub(super) fn filter_icon(f: Filter) -> Icon {
+/// A stable colour per tag, so "#work" looks the same everywhere: the one
+/// kept for it, else the one its name asks for.
+pub(crate) fn tag_color(tag: &str) -> Color32 {
+    let tag = tag.to_lowercase();
+    let kept = TAG_COLORS_IN_USE.read().unwrap_or_else(|e| e.into_inner());
+    let color = kept.get(&tag).and_then(|&at| TAG_COLORS.get(at));
+    color.copied().unwrap_or(TAG_COLORS[wanted_color(&tag)])
+}
+
+/// The colour that the name of `tag`, in lower case, asks for.
+fn wanted_color(tag: &str) -> usize {
+    let hash = crate::store::fnv1a(tag.as_bytes());
+    (hash % TAG_COLORS.len() as u64) as usize
+}
+
+/// The colours of `tags`, the oldest first, in lower case: a tag in `kept`
+/// keeps its own. A new one gets the colour its name asks for, or when
+/// another tag has it, the next of those the fewest tags have, so no two
+/// tags share one while some are free.
+pub(crate) fn with_tag_colors(kept: &TagColors, tags: &[String]) -> TagColors {
+    let mut colors: TagColors = tags
+        .iter()
+        .filter_map(|tag| Some((tag.clone(), *kept.get(tag)?)))
+        .filter(|(_, at)| *at < TAG_COLORS.len())
+        .collect();
+    // First those whose own choice is free, so as few as can be change.
+    for only_free in [true, false] {
+        for tag in tags {
+            if colors.contains_key(tag) {
+                continue;
+            }
+            let uses = |at: usize| colors.values().filter(|&&used| used == at).count();
+            let wanted = wanted_color(tag);
+            if only_free && uses(wanted) > 0 {
+                continue;
+            }
+            let from_wanted = (0..TAG_COLORS.len()).map(|step| (wanted + step) % TAG_COLORS.len());
+            // `min_by_key` gives the first of the least used.
+            if let Some(at) = from_wanted.min_by_key(|&at| uses(at)) {
+                colors.insert(tag.clone(), at);
+            }
+        }
+    }
+    colors
+}
+
+/// The colour of a filter: its kind's, else the accent.
+pub(super) fn filter_color(f: Filter) -> Color32 {
+    match f {
+        Filter::All | Filter::Pinned => accent(),
+        Filter::Text => kind_color(Kind::Text),
+        Filter::Links => kind_color(Kind::Link),
+        Filter::Images => kind_color(Kind::Image),
+        Filter::Files => kind_color(Kind::Files),
+    }
+}
+
+/// The colour of a filter's symbol until it is chosen; None is the gray of
+/// its words.
+pub(super) fn resting_filter_color(f: Filter, dark: bool) -> Option<Color32> {
+    match f {
+        Filter::All => None,
+        Filter::Pinned => Some(pin_color(accent(), dark)),
+        kind => Some(text_shade(filter_color(kind), dark)),
+    }
+}
+
+/// A filter's symbol. Like the others Pinned is outlined, until it is
+/// `chosen`: a solid pin reads as already on.
+pub(super) fn filter_icon(f: Filter, chosen: bool) -> Icon {
     match f {
         Filter::All => Icon::Clipboard,
         Filter::Text => Icon::Text,
         Filter::Links => Icon::Link,
         Filter::Images => Icon::Image,
         Filter::Files => Icon::Folder,
-        Filter::Pinned => Icon::PinFilled,
+        Filter::Pinned if chosen => Icon::PinFilled,
+        Filter::Pinned => Icon::Pin,
     }
 }
 
@@ -1432,7 +1513,7 @@ mod tests {
                     ("field", v.text_edit_bg_color()),
                     ("selected row", selected_row),
                     ("selected settings page", over(chosen_page(a), panel)),
-                    ("changed setting", over(changed_setting(a, dark), content)),
+                    ("open row", over(open_row(a, dark), content)),
                     (
                         "chosen search mode",
                         over(chosen_option(a, dark), v.window_fill),
@@ -1446,13 +1527,17 @@ mod tests {
                     ("settings warning", over(warning_fill(dark), content)),
                     ("status bar while paused", paused_bar(panel, dark)),
                 ];
-                // Gray text a step above the least in the dark theme.
+                // Gray text a step above the least in the dark theme, but for
+                // the selected row of the darker panels, whose tint is strong.
                 let weak_least = if dark { 5.5 } else { 4.5 };
+                let has_darker_panels = dark && panel != Color32::from_gray(18);
                 for (text, color, least) in
                     [("normal", v.text_color(), 4.5), ("weak", weak, weak_least)]
                 {
                     for (place, background) in backgrounds {
                         let ratio = contrast(color, background);
+                        let is_strong_tint = has_darker_panels && place == "selected row";
+                        let least = if is_strong_tint { 4.5 } else { least };
                         assert!(
                             ratio >= least,
                             "{theme:?}, {a:?}: {text} text on {place} is {ratio:.2} to 1"
@@ -1513,10 +1598,11 @@ mod tests {
     }
 
     /// A list row's tag chips, and its "+N tags", stay pills on every row
-    /// state, for every accent: at rest a tint over the panel, and under
-    /// the pointer or selected the panel's own color. Each chip's fill and
-    /// the row's differ by 1.1 to 1 or more, and the chip's text reads on
-    /// it at 4.5 to 1 or more.
+    /// state, for every accent: at rest a tint over the panel; under the
+    /// pointer or selected the panel's own color in light, and in dark the
+    /// same tint with a thin edge. Each chip's fill and the row's differ by
+    /// 1.1 to 1 or more, or its edge and the row's by 2.5 to 1, and the
+    /// chip's text reads on it at 4.5 to 1 or more.
     #[test]
     fn a_rows_tag_chips_stand_out_on_every_row_state() {
         for (ctx, theme) in styled() {
@@ -1531,20 +1617,27 @@ mod tests {
                 .collect();
             let tinted: Vec<(Color32, Color32)> = TAG_COLORS
                 .iter()
-                .map(|c| (tag_shade(*c, dark), panel))
-                .chain([(weak, panel)])
+                .map(|c| (tag_shade(*c, dark), chip_fill(*c, dark)))
+                .chain([(weak, weak.gamma_multiply(0.12))])
+                .map(|(text, resting)| (text, chip_on_tint(panel, resting, dark)))
                 .collect();
             for a in ACCENTS {
                 let selected = over(selected_row(a, dark), panel);
-                for (state, row, chips) in [
-                    ("at rest", panel, &at_rest),
-                    ("under the pointer", hovered, &tinted),
-                    ("selected", selected, &tinted),
+                for (state, row, chips, on_tint) in [
+                    ("at rest", panel, &at_rest, false),
+                    ("under the pointer", hovered, &tinted, true),
+                    ("selected", selected, &tinted, true),
                 ] {
                     for (text, fill) in chips {
                         let case = format!("{theme:?}, {a:?}, {state}, text {text:?}");
-                        let apart = contrast(*fill, row);
-                        assert!(apart >= 1.1, "{case}: chip and row {apart:.3} to 1");
+                        let edge = chip_edge(*text, on_tint && dark);
+                        let (seen, least) = if edge.width > 0.0 {
+                            (over(edge.color, *fill), 2.5)
+                        } else {
+                            (*fill, 1.1)
+                        };
+                        let apart = contrast(seen, row);
+                        assert!(apart >= least, "{case}: chip and row {apart:.3} to 1");
                         let ratio = contrast(*text, *fill);
                         assert!(ratio >= 4.5, "{case}: text {ratio:.2} to 1");
                     }
@@ -1553,34 +1646,75 @@ mod tests {
         }
     }
 
-    /// A selected grid card's tag chips, and its "+N tags", are the card's
-    /// own color at rest, for every accent: opaque, apart from the selected
-    /// card's tint, and each chip's text reads on it at 4.5 to 1 or more.
-    /// In the dark theme chip and card differ by 1.1 to 1 or more. In the
-    /// light theme the card's tint is so faint (5%) that its white, the
-    /// lightest a chip can be, differs from it by about 1.06 to 1.
+    /// A selected grid card's tag chips, and its "+N tags", stand out for
+    /// every accent: opaque, and each chip's text reads on it at 4.5 to 1 or
+    /// more. In the dark theme a chip keeps its tint, and its edge and the
+    /// card differ by 3 to 1 or more. In the light theme the chip is the
+    /// card's own color at rest: the card's tint is so faint (5%) that its
+    /// white, the lightest a chip can be, differs from it by about 1.06 to 1.
     #[test]
     fn a_selected_cards_tag_chips_stand_out() {
         for (ctx, theme) in styled() {
             let v = ctx.style_of(theme).visuals.clone();
             let (dark, content, weak) = (v.dark_mode, v.extreme_bg_color, v.weak_text_color());
-            let chip = content;
-            assert_eq!(chip.a(), 255, "{theme:?}: an opaque chip");
-            let texts = TAG_COLORS.iter().map(|c| tag_shade(*c, dark)).chain([weak]);
-            for text in texts {
+            let chips = TAG_COLORS
+                .iter()
+                .map(|c| (tag_shade(*c, dark), chip_fill(*c, dark)))
+                .chain([(weak, weak.gamma_multiply(0.15))]);
+            for (text, resting) in chips {
+                let chip = chip_on_tint(content, resting, dark);
+                assert_eq!(chip.a(), 255, "{theme:?}: an opaque chip");
                 let ratio = contrast(text, chip);
                 assert!(ratio >= 4.5, "{theme:?}: text {text:?} {ratio:.2} to 1");
-            }
-            let least = if dark { 1.1 } else { 1.05 };
-            for a in ACCENTS {
-                let card = over(selected_card(a, dark), content);
-                let apart = contrast(chip, card);
-                assert!(
-                    apart >= least,
-                    "{theme:?}, {a:?}: chip and card {apart:.3} to 1"
-                );
+                let edge = chip_edge(text, dark);
+                let (seen, least) = if dark {
+                    (over(edge.color, chip), 3.0)
+                } else {
+                    (chip, 1.05)
+                };
+                for a in ACCENTS {
+                    let card = over(selected_card(a, dark), content);
+                    let apart = contrast(seen, card);
+                    assert!(
+                        apart >= least,
+                        "{theme:?}, {a:?}: chip {text:?} and card {apart:.3} to 1"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn no_two_tags_share_a_color_while_some_are_free() {
+        let names = |tags: &[&str]| tags.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        // Bank and design ask for the same colour: the older keeps it.
+        assert_eq!(wanted_color("bank"), wanted_color("design"));
+        let first = with_tag_colors(
+            &TagColors::new(),
+            &names(&["bank", "design", "code", "work"]),
+        );
+        assert_eq!(first["bank"], wanted_color("bank"));
+        assert_eq!(first["code"], wanted_color("code"));
+        assert_eq!(first["work"], wanted_color("work"));
+        assert_ne!(first["design"], first["bank"]);
+        // Up to eight tags each have their own; the ninth shares one, and
+        // none that had a colour changes.
+        let nine = names(&["bank", "design", "code", "work", "a", "b", "c", "d", "e"]);
+        let eight = with_tag_colors(&first, &nine[..8]);
+        let different: std::collections::BTreeSet<usize> = eight.values().copied().collect();
+        assert_eq!(different.len(), 8, "{eight:?}");
+        let all = with_tag_colors(&eight, &nine);
+        assert_eq!(all.len(), 9);
+        assert!(first.iter().chain(&eight).all(|(tag, at)| all[tag] == *at));
+        // A tag that is gone frees its colour for a new one.
+        let after = with_tag_colors(&first, &names(&["design", "bank2", "code", "work"]));
+        assert!(!after.contains_key("bank"));
+        // A colour this version doesn't have is picked again.
+        let unknown = TagColors::from([("work".to_string(), 99)]);
+        assert_eq!(
+            with_tag_colors(&unknown, &names(&["work"]))["work"],
+            wanted_color("work")
+        );
     }
 
     /// A scroll bar's handle at rest stays in sight on every surface it
@@ -1659,7 +1793,7 @@ mod tests {
             let v = ctx.style_of(theme).visuals.clone();
             let dark = v.dark_mode;
             let colors = [BLUE, TEAL, GREEN, AMBER, ORANGE, ROSE, VIOLET];
-            for color in colors.into_iter().chain(ACCENTS) {
+            for color in colors.into_iter().chain(ACCENTS).chain(TAG_COLORS) {
                 let shade = symbol_shade(color, dark);
                 for lit_with in ACCENTS {
                     for (place, under) in [
@@ -1697,7 +1831,7 @@ mod tests {
                 over(warning_fill(dark), content),
             ));
             let kinds = [Kind::Text, Kind::Link, Kind::Image, Kind::Files].map(kind_color);
-            for c in kinds {
+            for c in kinds.into_iter().chain([CODE]) {
                 let text = text_shade(c, dark);
                 for (place, background) in [
                     ("chip", over(faint_tint(c), content)),
@@ -1714,12 +1848,12 @@ mod tests {
                         "chosen tag filter".to_string(),
                         over(chosen_pill(c, dark), panel),
                     ),
-                    // Also a tag's chip on a selected card, which is the
-                    // card's own color.
+                    // Also a tag's chip on a selected card in light, which is
+                    // the card's own color.
                     ("tag suggestion".to_string(), content),
                 ];
-                // A list row's tag at rest, and on a row under the pointer
-                // or selected, where its chip is the panel's color.
+                // A list row's tag at rest, and in light on a row under the
+                // pointer or selected, where its chip is the panel's color.
                 grounds.push(("tag on a row".into(), over(chip_fill(c, dark), panel)));
                 grounds.push(("tag on a tinted row".into(), panel));
                 for (place, background) in grounds {
@@ -1729,7 +1863,7 @@ mod tests {
             for a in ACCENTS {
                 let mut v = base.clone();
                 accent_visuals(&mut v, a);
-                let changed = over(changed_setting(a, dark), content);
+                let open = over(open_row(a, dark), content);
                 let banner = panel.lerp_to_gamma(a, if dark { 0.18 } else { 0.10 });
                 let text = text_shade(a, dark);
                 for (place, background) in [
@@ -1739,8 +1873,8 @@ mod tests {
                     ("selected settings page", over(chosen_page(a), panel)),
                     ("chosen preset", over(a.gamma_multiply(0.13), content)),
                     ("pinned chip", over(faint_tint(a), content)),
-                    ("changed setting", changed),
-                    ("chosen option", over(a.gamma_multiply(0.14), changed)),
+                    ("open row", open),
+                    ("chosen option", over(a.gamma_multiply(0.14), open)),
                     ("chosen part of a choice", chosen_face(a, dark)),
                     ("chosen filter", over(chosen_pill(a, dark), panel)),
                     ("search mode button", over(a.gamma_multiply(0.12), panel)),
@@ -1750,7 +1884,7 @@ mod tests {
                     ),
                     (
                         "shortcut being recorded",
-                        over(a.gamma_multiply(0.10), changed),
+                        over(a.gamma_multiply(0.10), open),
                     ),
                     ("update banner", banner),
                 ] {
@@ -1775,10 +1909,10 @@ mod tests {
                         ("chip", over(faint_tint(s), panel)),
                         // The state of search by meaning, in its card.
                         ("chip in a settings card", over(faint_tint(s), content)),
-                        ("chip in a changed setting", over(faint_tint(s), changed)),
+                        ("chip in an open row", over(faint_tint(s), open)),
                         (
                             "shortcut being recorded",
-                            over(a.gamma_multiply(0.10), changed),
+                            over(a.gamma_multiply(0.10), open),
                         ),
                         ("update banner", banner),
                         ("button", v.widgets.inactive.weak_bg_fill),
@@ -1820,7 +1954,7 @@ mod tests {
                     for (place, background) in [
                         ("row", panel),
                         ("card", content),
-                        ("selected row", over(a.gamma_multiply(0.16), panel)),
+                        ("selected row", over(selected_row(a, dark), panel)),
                         ("selected card", over(selected_card(a, dark), content)),
                         ("row under the pointer", over(hovered, panel)),
                     ] {

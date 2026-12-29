@@ -83,8 +83,9 @@ impl LocalServers {
     }
 }
 
-/// The models each saved server lists, for the model menus (D67): asked once
-/// each time Settings opens.
+/// The models each saved server lists, for the model menus (D67), and
+/// whether it answers, for its row on the Servers page: asked once each
+/// time Settings opens.
 #[derive(Default)]
 pub(super) struct ServerLists {
     /// By the server's address and key.
@@ -96,9 +97,37 @@ pub(super) struct ServerLists {
 /// when the error says it runs at another address.
 pub(super) type ModelsFound = Result<crate::embed::server::ServerModels, (String, Option<String>)>;
 
-/// The ids of the models a server lists, and the names it gives some of
-/// them besides, by id.
-type ListedModels = (Vec<String>, HashMap<String, String>);
+/// What a saved server answered: the ids of the models it lists, the names
+/// it gives some of them besides, by id, and how it stands.
+#[derive(Default)]
+struct ListedModels {
+    ids: Vec<String>,
+    names: HashMap<String, String>,
+    state: Answer,
+}
+
+/// Whether a saved server answers when asked for its models.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Answer {
+    Answers,
+    /// It wants an API key, or another one.
+    NeedsKey,
+    #[default]
+    Silent,
+}
+
+impl From<crate::embed::local::Listed> for ListedModels {
+    fn from(listed: crate::embed::local::Listed) -> Self {
+        use crate::embed::local::Listed;
+        let (ids, names, state) = match listed {
+            Listed::Models(ids, names) => (ids, names, Answer::Answers),
+            Listed::NoModels => (Vec::new(), HashMap::new(), Answer::Answers),
+            Listed::NeedsKey => (Vec::new(), HashMap::new(), Answer::NeedsKey),
+            Listed::Nothing => Default::default(),
+        };
+        Self { ids, names, state }
+    }
+}
 
 impl ServerLists {
     pub(super) fn key(server: &crate::config::Server) -> String {
@@ -119,11 +148,8 @@ impl ServerLists {
             let started = std::thread::Builder::new()
                 .name("server-models".into())
                 .spawn(move || {
-                    let models = match crate::embed::local::models_at(&url, &api_key, kind) {
-                        crate::embed::local::Listed::Models(ids, names) => (ids, names),
-                        _ => Default::default(),
-                    };
-                    let _ = tx.send(models);
+                    let listed = crate::embed::local::models_at(&url, &api_key, kind);
+                    let _ = tx.send(listed.into());
                     wake.request_repaint();
                 });
             if started.is_ok() {
@@ -151,12 +177,21 @@ impl ServerLists {
     pub(super) fn models(&self, server: &crate::config::Server) -> &[String] {
         self.found
             .get(&Self::key(server))
-            .map_or(&[], |(ids, _)| ids.as_slice())
+            .map_or(&[], |listed| listed.ids.as_slice())
+    }
+
+    /// How `server` stands, once it answered or its time to answer ended.
+    pub(super) fn answer(&self, server: &crate::config::Server) -> Option<Answer> {
+        self.found
+            .get(&Self::key(server))
+            .map(|listed| listed.state)
     }
 
     /// The names `server` gives the models it lists, by id.
     pub(super) fn names(&self, server: &crate::config::Server) -> Option<&HashMap<String, String>> {
-        self.found.get(&Self::key(server)).map(|(_, names)| names)
+        self.found
+            .get(&Self::key(server))
+            .map(|listed| &listed.names)
     }
 }
 
