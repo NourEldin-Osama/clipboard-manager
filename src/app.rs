@@ -494,6 +494,8 @@ pub struct App {
     note: NoteState,
     /// The items waiting to be pasted in order.
     order: Option<PasteOrder>,
+    /// The newest copy, while Ctrl+V pastes it cleaned (D130).
+    clean_copy: Option<CleanCopy>,
     /// Alt+C was pressed and its copy hasn't come yet.
     skip_next_armed: bool,
     /// Until when rows and cards glide to their new places: after a delete
@@ -768,6 +770,7 @@ impl App {
                 app_icon: None,
             },
             order: None,
+            clean_copy: None,
             skip_next_armed: false,
             glide_until: None,
             undo_history: UndoHistory::default(),
@@ -1342,6 +1345,8 @@ impl App {
     /// A copy from the clipboard: recorded, unless the secret filter or a
     /// rule holds it back.
     fn on_capture(&mut self, capture: Capture) {
+        // What Ctrl+V was held for is not on the clipboard any more.
+        self.leave_ctrl_v();
         let Capture {
             content,
             app,
@@ -1397,6 +1402,7 @@ impl App {
             self.skipped(t!("toast-skipped-rule"), detail, Some(kept));
             return;
         }
+        self.clean_next_paste(&content, formats.is_some());
         self.record(Capture {
             content,
             app,
@@ -1684,6 +1690,14 @@ impl App {
 
     /// Takes in what the background threads finished.
     fn finish(&mut self, done: Done) {
+        if matches!(
+            done,
+            Done::Copied { .. } | Done::CopiedTogether { .. } | Done::TextCopied(_)
+        ) {
+            // The app put something else on the clipboard, and may press
+            // Ctrl+V itself now.
+            self.leave_ctrl_v();
+        }
         match done {
             Done::ImageSaved {
                 mut item,
@@ -1735,6 +1749,12 @@ impl App {
                 // when it next shows (D56).
                 let on_screen = self.note_wanted();
                 let toast = self.toast_with(t!("toast-paste-failed"), Duration::from_secs(8));
+                toast.on_screen = on_screen;
+            }
+            Done::PastedClean { is_blocked: false } => {}
+            Done::PastedClean { is_blocked: true } => {
+                let on_screen = self.note_wanted();
+                let toast = self.toast_with(t!("toast-copied-admin"), Duration::from_secs(8));
                 toast.on_screen = on_screen;
             }
             Done::Typed => {
@@ -2448,6 +2468,7 @@ fn launcher_gone(toast: &mut Toast, launched: &[(crate::config::Server, crate::l
 mod background;
 mod backup;
 pub(crate) mod bidi;
+mod clean_paste;
 mod hotkeys;
 mod icons;
 mod paste_order;
@@ -2468,6 +2489,7 @@ mod window;
 
 use background::{Background, CopyError, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
+use clean_paste::CleanCopy;
 use hotkeys::*;
 use paste_order::PasteOrder;
 #[cfg(test)]

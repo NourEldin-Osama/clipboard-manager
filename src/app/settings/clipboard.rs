@@ -141,7 +141,37 @@ fn advanced_settings(ui: &mut Ui, d: &mut Config) {
                 });
             });
         }
+        if cfg!(windows) {
+            ctrl_v_setting(ui, d);
+        }
     });
+}
+
+/// Ctrl+V in any program cleans the newest copy in the ways above it, so it
+/// is grayed out while both are off.
+fn ctrl_v_setting(ui: &mut Ui, d: &mut Config) {
+    let has_a_way = d.trim_copied_text || d.remove_copied_markdown;
+    let default = Config::default().clean_ctrl_v;
+    let is_changed = d.clean_ctrl_v != default;
+    let reset = card_row(ui, false, |ui| {
+        ui.add_enabled_ui(has_a_way, |ui| {
+            setting_content(
+                ui,
+                &t!("settings-clean-ctrl-v"),
+                &t!("settings-clean-ctrl-v-hint"),
+                &t!("settings-clean-ctrl-v-help"),
+                false,
+                is_changed,
+                |ui| {
+                    toggle(ui, &mut d.clean_ctrl_v);
+                },
+            )
+        })
+        .inner
+    });
+    if reset {
+        d.clean_ctrl_v = default;
+    }
 }
 
 impl App {

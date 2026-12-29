@@ -419,6 +419,16 @@ fn next_copy(
     })
 }
 
+/// The text on the clipboard now, read as the watcher reads it; none when it
+/// holds something else.
+pub fn current_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    match read_with_retry(&mut clipboard) {
+        Ok(Some(Captured::Text(text))) => Some(text),
+        _ => None,
+    }
+}
+
 /// Reads the clipboard, backing off while another program holds it open.
 /// `Ok(None)` means there is nothing we record; `Err` means it stayed busy.
 fn read_with_retry(cb: &mut arboard::Clipboard) -> Result<Option<Captured>, arboard::Error> {

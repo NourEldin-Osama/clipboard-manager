@@ -331,6 +331,7 @@ impl eframe::App for App {
         self.notice_outside_show(frame);
         self.popup_logic(ctx);
         self.window_logic(ctx);
+        self.clean_paste_logic();
         self.paste_order_logic(ctx);
         self.order_window_logic(ctx);
         self.note_logic(ctx);

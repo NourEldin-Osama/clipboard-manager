@@ -129,6 +129,14 @@ impl App {
             || d.window_hotkey != self.cfg.window_hotkey
             || d.ignore_next_hotkey != self.cfg.ignore_next_hotkey
             || d.paste_order_hotkey != self.cfg.paste_order_hotkey;
+        let cleaning = |cfg: &Config| {
+            let ways = (cfg.trim_copied_text, cfg.remove_copied_markdown);
+            (cfg.clean_ctrl_v, ways, cfg.markdown_marks)
+        };
+        if cleaning(&d) != cleaning(&self.cfg) {
+            // The next copy is cleaned the new way.
+            self.leave_ctrl_v();
+        }
         let reader = d.text_reader();
         if reader != self.cfg.text_reader() {
             self.worker.send(Job::SetTextReader(reader.clone()));

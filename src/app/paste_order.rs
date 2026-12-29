@@ -181,6 +181,8 @@ impl App {
         let Some(write) = self.write_item(id, Paste::Yes) else {
             return;
         };
+        // The app presses Ctrl+V itself.
+        self.leave_ctrl_v();
         self.background.run(move || {
             let outcome = write().map(|()| {
                 if paste::is_out_of_reach(target) {

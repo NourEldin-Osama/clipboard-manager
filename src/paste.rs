@@ -313,6 +313,27 @@ fn press_ctrl_v() -> anyhow::Result<()> {
     ])
 }
 
+/// Pastes for a user whose own Ctrl+V the app took as a shortcut: they may
+/// still hold both keys. V comes up first, so the program sees a new press
+/// of it, and Ctrl is pressed only when they let go of it already.
+#[cfg(windows)]
+pub fn press_ctrl_v_again() -> anyhow::Result<()> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_V};
+    // SAFETY: GetAsyncKeyState only reads the key's state; a negative value
+    // means the key is down.
+    let is_ctrl_held = unsafe { GetAsyncKeyState(VK_CONTROL.into()) } < 0;
+    if is_ctrl_held {
+        press(&[(VK_V, true), (VK_V, false), (VK_V, true)])
+    } else {
+        press_ctrl_v()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn press_ctrl_v_again() -> anyhow::Result<()> {
+    anyhow::bail!("pasting into another program works only on Windows")
+}
+
 /// Presses keys in the program in front: each key code, and whether it
 /// comes up.
 #[cfg(windows)]

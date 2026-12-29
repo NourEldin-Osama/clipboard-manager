@@ -617,6 +617,9 @@ pub struct Config {
     pub remove_copied_markdown: bool,
     /// The kinds of Markdown marks `remove_copied_markdown` leaves out.
     pub markdown_marks: crate::markdown::Marks,
+    /// Ctrl+V in any program pastes the newest copy cleaned in these two
+    /// ways (`app::clean_paste`, D130).
+    pub clean_ctrl_v: bool,
     /// What reads the text in images.
     pub read_engine: ReadEngine,
     /// The server model that reads text; kept while another reader is
@@ -737,6 +740,7 @@ impl Default for Config {
             trim_copied_text: false,
             remove_copied_markdown: false,
             markdown_marks: crate::markdown::Marks::default(),
+            clean_ctrl_v: false,
             read_engine: ReadEngine::default(),
             read_model: None,
             search_mode: SearchMode::Hybrid,
