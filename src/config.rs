@@ -617,6 +617,9 @@ pub struct Config {
     pub remove_copied_markdown: bool,
     /// The kinds of Markdown marks `remove_copied_markdown` leaves out.
     pub markdown_marks: crate::markdown::Marks,
+    /// Ctrl+V in any program pastes the newest copy cleaned in these two
+    /// ways (`app::clean_paste`, D130).
+    pub clean_ctrl_v: bool,
     /// What reads the text in images.
     pub read_engine: ReadEngine,
     /// The server model that reads text; kept while another reader is
@@ -691,6 +694,9 @@ pub struct Config {
     pub rules: Vec<crate::rules::Rule>,
     /// User-saved Combine transform recipes (name + ordered stable transform IDs).
     pub combine_presets: Vec<CombinePreset>,
+    /// The color of each tag, by the tag in lower case, as its place among
+    /// the tag colors: picked when the tag is first seen, so it stays.
+    pub tag_colors: std::collections::BTreeMap<String, usize>,
     /// The version that ran last: the first start of a newer one says what
     /// is new (D47).
     pub last_version: String,
@@ -734,6 +740,7 @@ impl Default for Config {
             trim_copied_text: false,
             remove_copied_markdown: false,
             markdown_marks: crate::markdown::Marks::default(),
+            clean_ctrl_v: false,
             read_engine: ReadEngine::default(),
             read_model: None,
             search_mode: SearchMode::Hybrid,
@@ -773,6 +780,7 @@ impl Default for Config {
             programs_off: Vec::new(),
             rules: Vec::new(),
             combine_presets: Vec::new(),
+            tag_colors: Default::default(),
             last_version: String::new(),
             checklist: Checklist::default(),
             launcher_moved: false,
@@ -785,12 +793,13 @@ impl Config {
     /// the saved servers (with their keys) and the rules per app kept, as
     /// they are things the user made. Agreements to send the history to a
     /// server outside this PC go, so the app asks again. The version that
-    /// ran last and the checklist aren't settings and stay.
+    /// ran last, the tags' colors and the checklist aren't settings and stay.
     pub fn reset(&self) -> Config {
         Config {
             servers: self.servers.clone(),
             rules: self.rules.clone(),
             combine_presets: self.combine_presets.clone(),
+            tag_colors: self.tag_colors.clone(),
             last_version: self.last_version.clone(),
             checklist: self.checklist.clone(),
             launcher_moved: self.launcher_moved,
@@ -1357,6 +1366,7 @@ mod tests {
         cfg.max_items = 100;
         cfg.last_version = "0.6.0".into();
         cfg.checklist.closed = true;
+        cfg.tag_colors.insert("work".into(), 3);
         let reset = cfg.reset();
         assert_eq!(reset.servers, cfg.servers);
         assert_eq!(reset.rules, cfg.rules);
@@ -1364,11 +1374,24 @@ mod tests {
         // back a closed checklist.
         assert_eq!(reset.last_version, "0.6.0");
         assert!(reset.checklist.closed);
+        assert_eq!(reset.tag_colors, cfg.tag_colors);
         assert!(!reset.is_server_allowed("http://192.0.2.1:8080/v1"));
         assert_eq!(reset.max_items, Config::default().max_items);
         assert_eq!(reset.search_engine, SearchEngine::Off);
         // Reset again, nothing changes.
         assert!(reset.reset() == reset);
+    }
+
+    #[test]
+    fn settings_without_tag_colors_load_and_the_colors_survive_a_save() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        assert!(old.as_object_mut().unwrap().remove("tag_colors").is_some());
+        let mut cfg: Config = serde_json::from_value(old).unwrap();
+        assert!(cfg.tag_colors.is_empty());
+        cfg.tag_colors.insert("work".into(), 3);
+        let saved = serde_json::to_string(&cfg).unwrap();
+        let read: Config = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read.tag_colors, cfg.tag_colors);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::note::{corner, find_own_window, is_made, keep_quiet, quiet_builder};
 use super::*;
 use crate::app::paste_order::PasteOrder;
 
-const WIDTH: f32 = 300.0;
+const WIDTH: f32 = 324.0;
 const MARGIN: f32 = space::MEDIUM;
 const HEADER: f32 = 32.0;
 const ROW: f32 = 32.0;
@@ -20,6 +20,14 @@ const MOST_ROWS: usize = 8;
 const NUMBER_ROOM: f32 = 28.0;
 const CHECK: f32 = 14.0;
 
+/// How big the round badge under the next item's number is.
+const NEXT_BADGE: f32 = 20.0;
+
+/// How big the symbol before an item's name is, and how strong it stays on
+/// an item already pasted.
+const SYMBOL: f32 = 16.0;
+const PASTED_SYMBOL: f32 = 0.6;
+
 fn window_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("paste-order")
 }
@@ -27,6 +35,57 @@ fn window_id() -> egui::ViewportId {
 fn window_size(items: usize) -> Vec2 {
     let rows = items.min(MOST_ROWS) as f32 * ROW;
     Vec2::new(WIDTH, HEADER + rows + FOOTER + 2.0 * MARGIN)
+}
+
+/// What tells one waiting item from another: a small picture of a picture,
+/// a color itself, or the symbol of the item's kind in its color.
+enum Symbol {
+    Picture(TextureHandle),
+    Swatch(Color32),
+    Icon(Icon, Color32),
+}
+
+impl Symbol {
+    fn of(it: &Item, thumb: Option<TextureHandle>) -> Self {
+        let is_text = it.kind == Kind::Text;
+        if let Some(thumb) = thumb {
+            Self::Picture(thumb)
+        } else if let Some(color) = is_text.then(|| color_in(&it.text)).flatten() {
+            Self::Swatch(color)
+        } else if let Some(path) = is_text.then(|| path_in(&it.text)).flatten() {
+            Self::Icon(grid::path_icon(path), kind_color(Kind::Files))
+        } else {
+            Self::Icon(item_icon(it), kind_color(it.kind))
+        }
+    }
+
+    /// Paints it in `at`, `strength` strong.
+    fn paint(&self, ui: &Ui, p: &egui::Painter, at: Rect, strength: f32) {
+        let v = ui.visuals();
+        let corner = CornerRadius::same(radius::SMALL);
+        match self {
+            Self::Picture(texture) => {
+                // Its middle, as on a row.
+                let size = texture.resolution_vec2();
+                let part = Vec2::splat(size.min_elem()) / size;
+                let middle = Rect::from_center_size(Pos2::new(0.5, 0.5), part);
+                egui::Image::new((texture.id(), at.size()))
+                    .uv(middle)
+                    .tint(Color32::WHITE.gamma_multiply(strength))
+                    .corner_radius(corner)
+                    .paint_at(ui, at);
+                let edge = Stroke::new(1.0, line_color(v.dark_mode));
+                p.rect_stroke(at, corner, edge, egui::StrokeKind::Inside);
+            }
+            Self::Swatch(color) => {
+                p.rect_filled(at.shrink(1.0), corner, color.gamma_multiply(strength));
+            }
+            Self::Icon(icon, color) => {
+                let shade = text_shade(*color, v.dark_mode).gamma_multiply(strength);
+                icons::paint(p, at, *icon, shade);
+            }
+        }
+    }
 }
 
 /// What a click in the window asked for.
@@ -95,11 +154,18 @@ impl App {
         let Some(order) = &self.order else {
             return;
         };
-        let names: Vec<String> = order
-            .ids
-            .iter()
-            .map(|id| self.library.get(*id).map(row_title).unwrap_or_default())
-            .collect();
+        let frame = ui.ctx().cumulative_pass_nr();
+        let media = &mut self.media;
+        let mut items: Vec<(String, Option<Symbol>)> = Vec::with_capacity(order.ids.len());
+        for id in &order.ids {
+            let Some(it) = self.library.get(*id) else {
+                items.push(Default::default());
+                continue;
+            };
+            let seen = (&mut media.thumb_seen, frame);
+            let thumb = thumb_for(it, &media.thumbs, &mut media.loader, seen);
+            items.push((row_title(it), Some(Symbol::of(it, thumb))));
+        }
         let keys = self.cfg.paste_order_hotkey.clone();
         let is_key_used_twice = self.is_order_key_used_twice();
         let mut asked = None;
@@ -147,8 +213,8 @@ impl App {
                 }
             });
         });
-        let height = names.len().min(MOST_ROWS) as f32 * ROW;
-        let scroll_bar_room = if names.len() > MOST_ROWS {
+        let height = items.len().min(MOST_ROWS) as f32 * ROW;
+        let scroll_bar_room = if items.len() > MOST_ROWS {
             space::MEDIUM
         } else {
             0.0
@@ -158,8 +224,8 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width() - scroll_bar_room);
-                for (place, name) in names.iter().enumerate() {
-                    let row = order_row(ui, order, place, name);
+                for (place, (name, symbol)) in items.iter().enumerate() {
+                    let row = order_row(ui, order, place, name, symbol.as_ref());
                     if place == order.next {
                         // The next one and what comes after it stay in view.
                         row.scroll_to_me(Some(Align::Center));
@@ -226,8 +292,14 @@ impl App {
 }
 
 /// One waiting item: pasted ones checked and gray, the next one lit, each
-/// with its number. A click pastes it.
-fn order_row(ui: &mut Ui, order: &PasteOrder, place: usize, name: &str) -> egui::Response {
+/// with its number and its symbol. A click pastes it.
+fn order_row(
+    ui: &mut Ui,
+    order: &PasteOrder,
+    place: usize,
+    name: &str,
+    symbol: Option<&Symbol>,
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     let is_next = place == order.next;
@@ -265,20 +337,30 @@ fn order_row(ui: &mut Ui, order: &PasteOrder, place: usize, name: &str) -> egui:
         let mark = at(number_middle - CHECK / 2.0, Vec2::splat(CHECK));
         icons::paint(&p, mark, icon, text_shade(color, v.dark_mode));
     } else {
-        paint_text(
-            ui,
-            &p,
-            at(number_middle, Vec2::ZERO).min,
-            Align2::CENTER_CENTER,
-            &(place + 1).to_string(),
-            FontId::proportional(size::SMALL),
-            weak,
-        );
+        let color = if is_next { Color32::WHITE } else { weak };
+        // The next one's number stands out as the numbers of the items
+        // selected together do.
+        if is_next {
+            let badge = at(number_middle - NEXT_BADGE / 2.0, Vec2::splat(NEXT_BADGE));
+            let round = CornerRadius::same(radius::ROUND);
+            p.rect_filled(badge, round, button_fill(accent()));
+        }
+        let number = (place + 1).to_string();
+        let digits = line_galley(ui, &number, semibold(size::SMALL), color);
+        let middle = at(number_middle, Vec2::ZERO).min;
+        let digits_at = Align2::CENTER_CENTER.anchor_size(middle, digits.size());
+        p.galley(digits_at.min, digits, color);
     }
-    let room = rect.width() - NUMBER_ROOM - space::SMALL;
+    if let Some(symbol) = symbol {
+        let strength = if is_pasted { PASTED_SYMBOL } else { 1.0 };
+        let place = at(rect.left() + NUMBER_ROOM, Vec2::splat(SYMBOL));
+        symbol.paint(ui, &p, place, strength);
+    }
+    let name_start = NUMBER_ROOM + SYMBOL + space::SMALL;
+    let room = rect.width() - name_start - space::SMALL;
     let font = FontId::proportional(size::CONTROL);
     let line = one_line(ui, name, &[], font, color, room);
-    let text = at(rect.left() + NUMBER_ROOM, line.size());
+    let text = at(rect.left() + name_start, line.size());
     p.galley(text.min, line, color);
     let spoken = if is_pasted && is_only_copied {
         t!("order-only-copied", name = name)

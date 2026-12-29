@@ -431,26 +431,11 @@ impl App {
             })
             .collect();
         plain_setting(ui, &t!("settings-model"), &line, "", |ui| {
-            let strong = ui.visuals().strong_text_color();
-            // The server's logo inside the menu, before the model's name.
-            let shown = txt(&current, size::BODY, None);
-            field_look(ui);
             let salt = if search { "search-model" } else { "read-model" };
             // The menu's own id, as the menu makes it from `salt`.
             let menu_id = ui.make_persistent_id(egui::IdSalt::new(salt));
             let opened = !egui::ComboBox::is_open(ui.ctx(), menu_id);
-            let menu = egui::ComboBox::from_id_salt(salt).icon(menu_arrow);
-            let menu = match in_use {
-                Some(kind) => {
-                    let logo = egui::Atom::paint(Vec2::splat(18.0), move |ui, args| {
-                        icons::paint_logo(ui.painter(), args.rect, kind, strong)
-                    });
-                    menu.selected_text((logo, shown))
-                }
-                None => menu.selected_text(shown),
-            };
-            let menu = menu
-                .width(MENU_WIDTH)
+            let menu = setting_menu(ui, salt, MENU_WIDTH, &current, in_use)
                 // The list scrolls under the search field, not the whole menu.
                 .height(f32::INFINITY)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

@@ -21,7 +21,8 @@ cargo deny check -W unmaintained            # licenses, advisories, duplicates, 
 - Some tests are `#[ignore]` and need a model server, an image or the network:
   `EMBED_URL=… cargo test -- --ignored server_lists_models_and_embeds`, `READER_URL=… OCR_IMAGE=…`
   (`server_reader_reads_text`), `OCR_IMAGE=…` (`windows_reader_reads_text`), and `models_dev_lists_models`
-  (downloads the models.dev list, about 6 MB).
+  (downloads the models.dev list, about 6 MB). `every_copy_arrives_while_another_program_reads` runs alone, on a
+  clipboard of its own: `cargo test -- --ignored --exact clipboard::tests::every_copy_arrives_while_another_program_reads`.
 - `SAMPLE_HOME=<empty folder> cargo test -- --ignored sample_history` fills a data folder with made-up items over two
   weeks; start the app with `CLIPBOARD_MANAGER_HOME` set to it to check the window or take screenshots. The items take
   their programs from `SAMPLE_PROGRAMS` (`Teams.exe=<path>;Code.exe=<path>`, for programs a test can't find), then from
@@ -33,6 +34,19 @@ cargo deny check -W unmaintained            # licenses, advisories, duplicates, 
 - `--release` (no LTO) is the shipping build. Don't publish a local build; CI builds, signs and publishes releases.
 - The UI can be checked under Xvfb (`xclip` to feed the clipboard, `xdotool` to drive it, `import` to screenshot);
   windows need `xdotool windowfocus` before key presses register.
+
+## Pictures of the UI
+
+- To see or show the app's screens on the maintainer's PC, always use the picture tool in
+  `D:\clipboard-manager-picture-tool`; read its `README.md` first. It builds a copy of this project and draws the real
+  screens without a window, with made-up items: `uv run picture.py shoot en-popup dark-popup ar-popup`, run in its
+  folder. Don't build another tool, and don't photograph the app's window.
+- Take the before pictures before changing the code. A missing screen goes into the tool's `pictures.rs`, not into this
+  repo. When a code change makes the tool stop, fix its `hooks.patch` or `pictures.rs`.
+- At most two agents build at the same time, each with its own `--copy` and `--from`. Don't take pictures while a cargo
+  command runs.
+- Two skills in `.agents/skills` use the tool; read the `SKILL.md` before UI work: `ux-ui-hillclimb` (improve screens in
+  rounds with a council of models) and `visual-first-preview` (show changes as before-and-after pictures).
 
 ## Working on Windows
 

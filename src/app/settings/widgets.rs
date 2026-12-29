@@ -68,6 +68,17 @@ pub(super) fn segmented<T: PartialEq + Copy, L: AsRef<str>>(
     value: &mut T,
     options: &[(T, L)],
 ) -> bool {
+    segmented_or_why(ui, value, options, None)
+}
+
+/// `segmented`, with `why` the other options can't be chosen while the
+/// choice is switched off: their tip, which screen readers hear too.
+pub(super) fn segmented_or_why<T: PartialEq + Copy, L: AsRef<str>>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, L)],
+    why: Option<&str>,
+) -> bool {
     let dark = ui.visuals().dark_mode;
     let (track, _) = choice_track(dark);
     let parts: Vec<_> = options
@@ -128,13 +139,93 @@ pub(super) fn segmented<T: PartialEq + Copy, L: AsRef<str>>(
             *value = *option;
             changed = true;
         }
+        if let Some(why) = why.filter(|_| !chosen) {
+            let description = why.to_string();
+            ui.ctx()
+                .accesskit_node_builder(resp.id, |node| node.set_description(description));
+            tip_when_unavailable(resp, why);
+        }
     }
     changed
 }
 
+/// A setting's menu, `width` wide, showing the `chosen` option, after the
+/// `logo` of its server if it has one: the value at the reading start and
+/// the arrow at the reading end. The caller shows its options and names it
+/// (`set_choice_name`).
+pub(super) fn setting_menu(
+    ui: &mut Ui,
+    id_salt: &str,
+    width: f32,
+    chosen: &str,
+    logo: Option<ServerKind>,
+) -> egui::ComboBox<'static> {
+    use egui::{AtomExt, IntoAtoms};
+    field_look(ui);
+    let value = txt(chosen, size::BODY, None);
+    let strong = ui.visuals().strong_text_color();
+    let logo = logo.map(|kind| {
+        egui::Atom::paint(Vec2::splat(MENU_LOGO), move |ui, args| {
+            icons::paint_logo(ui.painter(), args.rect, kind, strong)
+        })
+    });
+    let menu = egui::ComboBox::from_id_salt(id_salt).width(width);
+    if !i18n::rtl() {
+        let menu = menu.icon(menu_arrow);
+        return match logo {
+            Some(logo) => menu.selected_text((logo, value)),
+            None => menu.selected_text(value),
+        };
+    }
+    // egui keeps the arrow at the right whatever the direction, so its own
+    // draws nothing and takes no room, and the button holds, from the left,
+    // an arrow, the value against the right end of the room left, and the
+    // logo. All the rest of the menu is egui's, its keys too.
+    let spacing = ui.spacing_mut();
+    let (arrow_room, gap) = (spacing.icon_width, spacing.icon_spacing);
+    let inside = width - 2.0 * spacing.button_padding.x;
+    (spacing.icon_width, spacing.icon_spacing) = (0.0, 0.0);
+    let arrow = egui::Atom::paint(Vec2::splat(arrow_room), |ui, args| {
+        paint_menu_arrow(ui, args.rect, args.fallback_text_color)
+    });
+    let words = value
+        .clone()
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::FontSelection::Default,
+        )
+        .size();
+    let logo_room = if logo.is_some() { MENU_LOGO + gap } else { 0.0 };
+    // A value too long for the button makes it wider, as in English.
+    let value_room = (inside - arrow_room - logo_room).max(gap + words.x);
+    let value = value
+        .atom_size(Vec2::new(value_room, words.y))
+        .atom_align(egui::Align2::RIGHT_CENTER);
+    let menu = menu.icon(|_, _, _, _| {});
+    match logo {
+        Some(logo) => {
+            let apart = egui::Atom::default().atom_size(Vec2::new(gap, 0.0));
+            menu.selected_text((arrow, value, apart, logo).into_atoms())
+        }
+        None => menu.selected_text((arrow, value).into_atoms()),
+    }
+}
+
+/// The options of a `setting_menu`, which `add` draws, from the reading
+/// start as its value is.
+pub(super) fn menu_options(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    if i18n::rtl() {
+        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Max), add);
+    } else {
+        add(ui);
+    }
+}
+
 /// Gives the menus drawn next in `ui` the look of a field: the face of a
 /// chosen option and a thin edge, so they don't read as switched off.
-pub(super) fn field_look(ui: &mut Ui) {
+fn field_look(ui: &mut Ui) {
     let dark = ui.visuals().dark_mode;
     let (_, face) = choice_track(dark);
     let w = &mut ui.visuals_mut().widgets.inactive;
@@ -144,17 +235,24 @@ pub(super) fn field_look(ui: &mut Ui) {
 }
 
 /// The arrow of a setting's menu: the same thin one as the window's menus.
-pub(super) fn menu_arrow(ui: &Ui, rect: Rect, visuals: &egui::style::WidgetVisuals, _open: bool) {
+fn menu_arrow(ui: &Ui, rect: Rect, visuals: &egui::style::WidgetVisuals, _open: bool) {
+    paint_menu_arrow(ui, rect, visuals.fg_stroke.color);
+}
+
+fn paint_menu_arrow(ui: &Ui, rect: Rect, color: Color32) {
     icons::paint(
         ui.painter(),
         Rect::from_center_size(rect.center(), Vec2::splat(MENU_ARROW)),
         Icon::Dropdown,
-        visuals.fg_stroke.color,
+        color,
     );
 }
 
 /// How big a menu's arrow is.
 const MENU_ARROW: f32 = 10.0;
+
+/// How big the logo of the chosen model's server is in a menu's button.
+const MENU_LOGO: f32 = 18.0;
 
 /// How big the info button is.
 const INFO_BUTTON_SIZE: f32 = 22.0;
@@ -223,6 +321,9 @@ const ROW_SIDE_PADDING: f32 = space::LARGE;
 /// The room inside a card's rows above and below their content.
 const ROW_VERTICAL_PADDING: f32 = space::MEDIUM;
 
+/// The same in rows of one line with nothing to change (`short_rows`).
+const SHORT_ROW_PADDING: f32 = space::SMALL;
+
 /// How far rows that belong to the row above them are set in.
 const NESTED_INDENT: f32 = space::LARGE;
 
@@ -237,6 +338,8 @@ struct CardState {
     tint: Option<Tint>,
     /// How far rows are set in from the reading-start side (`nested`).
     indent: f32,
+    /// The room above and below a row's content (`short_rows`).
+    row_padding: f32,
     /// The gap between lines inside a row, as elsewhere on the page.
     line_gap: f32,
     /// The corners inside the card's edge, which tints take.
@@ -249,7 +352,7 @@ enum Part {
     Note,
 }
 
-/// The accent's tint behind a changed row, painted under its content.
+/// The accent's tint behind an open row, painted under its content.
 #[derive(Clone, Copy)]
 struct Tint {
     shape: ShapeIdx,
@@ -312,6 +415,7 @@ pub(super) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             let state = CardState {
+                row_padding: ROW_VERTICAL_PADDING,
                 line_gap,
                 corner,
                 ..Default::default()
@@ -348,14 +452,28 @@ fn paint_tint(ui: &Ui, tint: Tint, corner: u8, last: bool) {
     ui.painter().set(tint.shape, shape);
 }
 
+/// A row that goes on with the row above it: no line between them, such as
+/// an error's buttons under what says it.
+pub(super) fn card_row_joined<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if let Some(mut state) = card_state(ui) {
+        if state.last == Some(Part::Row) {
+            state.last = Some(Part::Note);
+            set_card_state(ui, Some(state));
+        }
+    }
+    card_row(ui, false, add)
+}
+
 /// One row of a card: room at its sides and above and below, a thin line
-/// between it and a row before it, and the accent's tint when `changed`.
-/// Outside a card it is drawn as a card's first row.
-pub(super) fn card_row<R>(ui: &mut Ui, changed: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
+/// between it and a row before it, and the accent's tint while it is `open`,
+/// as a model's row is over its settings. Outside a card it is drawn as a
+/// card's first row.
+pub(super) fn card_row<R>(ui: &mut Ui, open: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
     let state = card_state(ui);
     let first = state.is_none_or(|s| s.last.is_none());
     let after_row = state.is_some_and(|s| s.last == Some(Part::Row));
     let indent = state.map_or(0.0, |s| s.indent);
+    let padding = state.map_or(ROW_VERTICAL_PADDING, |s| s.row_padding);
     let line_gap = state.map_or(ui.spacing().item_spacing.y, |s| s.line_gap);
     // The tint goes under the content, which is drawn first.
     let background = ui.painter().add(egui::Shape::Noop);
@@ -369,8 +487,8 @@ pub(super) fn card_row<R>(ui: &mut Ui, changed: bool, add: impl FnOnce(&mut Ui) 
         .inner_margin(Margin {
             left: left as i8,
             right: right as i8,
-            top: ROW_VERTICAL_PADDING as i8,
-            bottom: ROW_VERTICAL_PADDING as i8,
+            top: padding as i8,
+            bottom: padding as i8,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -392,10 +510,10 @@ pub(super) fn card_row<R>(ui: &mut Ui, changed: bool, add: impl FnOnce(&mut Ui) 
         ui.painter()
             .hline(line.x_range(), rect.top(), Stroke::new(1.0, color));
     }
-    let tint = changed.then(|| Tint {
+    let tint = open.then(|| Tint {
         shape: background,
         rect,
-        color: changed_setting(accent(), ui.visuals().dark_mode),
+        color: open_row(accent(), ui.visuals().dark_mode),
         first,
     });
     if let Some(tint) = tint {
@@ -422,6 +540,21 @@ pub(super) fn nested<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     indent(ui, NESTED_INDENT);
     let inner = add(ui);
     indent(ui, -NESTED_INDENT);
+    inner
+}
+
+/// Rows of one line with nothing to change in them, closer to each other
+/// than a card's other rows: a list to look something up in.
+pub(super) fn short_rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let pad = |ui: &Ui, row_padding: f32| {
+        if let Some(mut state) = card_state(ui) {
+            state.row_padding = row_padding;
+            set_card_state(ui, Some(state));
+        }
+    };
+    pad(ui, SHORT_ROW_PADDING);
+    let inner = add(ui);
+    pad(ui, ROW_VERTICAL_PADDING);
     inner
 }
 
@@ -589,9 +722,9 @@ pub(super) fn checkbox(
 
 /// One setting as a row of its card: its name, a short gray line under it
 /// and an info button with the details, and the control at the far edge.
-/// A value changed from its default tints the row and offers a reset; the
-/// caller must act on the returned click. An empty line or details are
-/// left out.
+/// A value changed from its default offers a reset, and the row looks like
+/// the others; the caller must act on the returned click. An empty line or
+/// details are left out.
 #[must_use = "a changed row shows a reset button; act on its click"]
 pub(super) fn setting(
     ui: &mut Ui,
@@ -601,11 +734,11 @@ pub(super) fn setting(
     changed: bool,
     control: impl FnOnce(&mut Ui),
 ) -> bool {
-    setting_row(ui, label, line, details, changed, changed, control)
+    setting_row(ui, label, line, details, false, changed, control)
 }
 
-/// A row for one value with a default: tinted while the value differs, and
-/// "Back to default" puts the default back. The control edits the value.
+/// A row for one value with a default: while the value differs, "Back to
+/// default" shows and puts the default back. The control edits the value.
 pub(super) fn setting_for<T: PartialEq, R>(
     ui: &mut Ui,
     label: &str,
@@ -633,19 +766,19 @@ pub(super) fn plain_setting(
     setting_row(ui, label, line, details, false, false, control);
 }
 
-/// A setting as a row of its card; see `setting`. `changed` tints it,
+/// A setting as a row of its card; see `setting`. `open` tints it,
 /// `resettable` offers the reset.
 pub(super) fn setting_row(
     ui: &mut Ui,
     label: &str,
     line: &str,
     details: &str,
-    changed: bool,
+    open: bool,
     resettable: bool,
     control: impl FnOnce(&mut Ui),
 ) -> bool {
-    card_row(ui, changed, |ui| {
-        setting_content(ui, label, line, details, changed, resettable, control)
+    card_row(ui, open, |ui| {
+        setting_content(ui, label, line, details, open, resettable, control)
     })
 }
 
@@ -659,7 +792,7 @@ pub(super) fn setting_content(
     label: &str,
     line: &str,
     details: &str,
-    changed: bool,
+    open: bool,
     resettable: bool,
     control: impl FnOnce(&mut Ui),
 ) -> bool {
@@ -667,9 +800,7 @@ pub(super) fn setting_content(
     let under = (!line.is_empty()).then_some(|ui: &mut Ui| {
         super::bidi::balanced(ui, line, FontId::proportional(size::SMALL), weak);
     });
-    setting_parts(
-        ui, label, None, under, details, changed, resettable, control,
-    )
+    setting_parts(ui, label, None, under, details, open, resettable, control)
 }
 
 /// A setting's state as a chip after its name: its color, gray
@@ -711,6 +842,13 @@ impl StateChip {
         )
     }
 
+    /// The chip in a row of the row's own height; see `show`.
+    pub(super) fn add_to(&self, ui: &mut Ui) -> egui::Response {
+        let parts = self.parts(ui);
+        let height = Self::size(&parts.0).y;
+        self.show(ui, parts, height)
+    }
+
     /// The chip, in a place `height` tall in its row and centred on it, the
     /// dot at its reading-start side and the words after it. It only says
     /// the state: no edge, nothing under the pointer and no stop for the
@@ -720,7 +858,7 @@ impl StateChip {
         ui: &mut Ui,
         (words, text, fill): (std::sync::Arc<egui::Galley>, Color32, Color32),
         height: f32,
-    ) {
+    ) -> egui::Response {
         let size = Self::size(&words);
         let (place, resp) = ui.allocate_exact_size(Vec2::new(size.x, height), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &self.words));
@@ -738,6 +876,7 @@ impl StateChip {
         );
         let words_at = flip(chip, Rect::from_min_size(words_at, words.size())).min;
         p.galley(words_at, words, text);
+        resp
     }
 }
 
@@ -810,7 +949,7 @@ pub(super) fn setting_parts(
     state: Option<&StateChip>,
     under: Option<impl FnOnce(&mut Ui)>,
     details: &str,
-    changed: bool,
+    open: bool,
     resettable: bool,
     control: impl FnOnce(&mut Ui),
 ) -> bool {
@@ -825,7 +964,7 @@ pub(super) fn setting_parts(
     };
     let whole = ui.available_rect_before_wrap();
     let width = whole.width();
-    let color = if changed {
+    let color = if open {
         text_shade(accent(), ui.visuals().dark_mode)
     } else {
         ui.visuals().strong_text_color()
@@ -949,7 +1088,7 @@ pub(super) fn setting_parts(
             Vec2::splat(RESET_BUTTON_SIZE),
             14.0,
             None,
-            None,
+            Some(text_shade(accent(), ui.visuals().dark_mode)),
         )
         .clicked()
         {
@@ -1114,8 +1253,9 @@ pub(super) fn error_note(ui: &mut Ui, text: &str) -> bool {
 }
 
 /// A command to run in a terminal: all of it, wrapped to the width it has,
-/// in the code font on the notes' faint tint, and a button at the end that
-/// copies it. True when the button was clicked.
+/// in the code font on the notes' faint tint, and a button at the right
+/// that copies it. It reads left to right in Arabic too, so the button is
+/// never where the lines start. True when the button was clicked.
 pub(super) fn command_box(ui: &mut Ui, command: &str) -> bool {
     let dark = ui.visuals().dark_mode;
     let font = FontId::monospace(size::SMALL);
@@ -1127,17 +1267,16 @@ pub(super) fn command_box(ui: &mut Ui, command: &str) -> bool {
         .inner_margin(Margin::symmetric(space::MEDIUM as i8, space::SMALL as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.with_layout(row_layout().with_cross_align(egui::Align::Min), |ui| {
+            let left_to_right = egui::Layout::left_to_right(egui::Align::Min);
+            ui.with_layout(left_to_right, |ui| {
                 ui.spacing_mut().item_spacing.x = space::SMALL;
                 let line = ui.fonts_mut(|f| f.row_height(&font));
                 let button = Vec2::splat(24.0);
                 let room = (ui.available_width() - button.x - space::SMALL).max(0.0);
                 let shown = flags_with_values(command);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(room, line),
-                    row_layout().with_cross_align(egui::Align::Min),
-                    |ui| super::bidi::paragraph(ui, &shown, font.clone(), color),
-                );
+                ui.allocate_ui_with_layout(Vec2::new(room, line), left_to_right, |ui| {
+                    super::bidi::code_paragraph(ui, &shown, font.clone(), color)
+                });
                 copy = icons::icon_button_ex(
                     ui,
                     Icon::Copy,
@@ -1269,6 +1408,234 @@ mod tests {
         }
     }
 
+    /// A command's lines share their left edge in both languages, with the
+    /// copy button at their right.
+    fn check_command_starts_at_the_left() {
+        let ctx = window();
+        let command = "llama-server -hf ggml-org/embeddinggemma-300m --embedding --port 8080";
+        let output = frame(&ctx, egui::RawInput::default(), |ui| {
+            ui.set_max_width(320.0);
+            command_box(ui, command);
+        });
+        let shown = flags_with_values(command);
+        let lines = text_rects(&output, &shown);
+        assert!(lines.len() > 1, "{lines:?}");
+        for line in &lines {
+            assert!(near(line.left(), lines[0].left()), "{lines:?}");
+        }
+        let copy = t!("settings-copy-command");
+        let (_, places) = spoken(output);
+        let (_, button) = places
+            .iter()
+            .find(|(name, _)| *name == copy)
+            .expect("the copy button");
+        assert!(lines.iter().all(|line| line.right() <= button.left()));
+    }
+
+    arabic_test_pair!(
+        a_command_starts_at_the_left,
+        a_command_starts_at_the_left_right_to_left,
+        a_command_starts_at_the_left_in_arabic,
+        check_command_starts_at_the_left
+    );
+
+    /// One frame of a setting's menu of three options, with `events`: where
+    /// its button is, where its arrow is, and what screen readers get.
+    fn menu_frame(
+        ctx: &egui::Context,
+        value: &mut usize,
+        logo: Option<ServerKind>,
+        events: Vec<egui::Event>,
+    ) -> (Rect, egui::FullOutput) {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let label = |n: usize| format!("{n}{n}{n}");
+        let mut button = Rect::NOTHING;
+        let output = frame(ctx, input, |ui| {
+            let chosen = label(*value);
+            let menu = setting_menu(ui, "size", 140.0, &chosen, logo).show_ui(ui, |ui| {
+                menu_options(ui, |ui| {
+                    for n in 1..=3 {
+                        ui.selectable_value(value, n, txt(&label(n), size::BODY, None));
+                    }
+                });
+            });
+            set_choice_name(&menu.response, "Keep up to", &label(*value));
+            button = menu.response.rect;
+        });
+        (button, output)
+    }
+
+    /// A menu's value starts a padding from the reading start and its arrow
+    /// ends one from the reading end, the button as wide in both languages;
+    /// with a logo, the logo is there and the value after it.
+    fn check_menu_reads_from_its_start() {
+        let ctx = window_with_icons();
+        let padding = ctx.global_style().spacing.button_padding.x;
+        for logo in [None, Some(ServerKind::Ollama)] {
+            let mut value = 1;
+            menu_frame(&ctx, &mut value, logo, Vec::new());
+            menu_frame(&ctx, &mut value, logo, Vec::new());
+            let (button, output) = menu_frame(&ctx, &mut value, logo, Vec::new());
+            assert!((button.width() - 140.0).abs() < 0.5, "{button:?}");
+            let from_start = |rect: Rect| (start_edge(rect) - start_edge(button)).abs();
+            let text = text_rects(&output, "111")[0];
+            let before = if logo.is_some() { MENU_LOGO } else { 0.0 };
+            let text_at = from_start(text) - padding - before;
+            assert!((0.0..=6.0).contains(&text_at), "{text:?} in {button:?}");
+            let images: Vec<Rect> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Mesh(mesh) => Some(mesh.calc_bounds()),
+                    _ => None,
+                })
+                .collect();
+            let arrow = images
+                .iter()
+                .find(|rect| (rect.width() - MENU_ARROW).abs() < 0.5)
+                .expect("an arrow");
+            let from_end = (far_edge(*arrow) - far_edge(button)).abs() - padding;
+            assert!((0.0..=6.0).contains(&from_end), "{arrow:?} in {button:?}");
+            if logo.is_some() {
+                let logo = images
+                    .iter()
+                    .find(|rect| (rect.width() - MENU_LOGO).abs() < 0.5)
+                    .expect("a logo");
+                assert!((from_start(*logo) - padding).abs() < 1.0, "{logo:?}");
+            }
+        }
+    }
+
+    /// The options in an open menu start on the side the value does.
+    fn check_menu_options_start_with_the_value() {
+        let ctx = window();
+        let mut value = 1;
+        let (button, _) = menu_frame(&ctx, &mut value, None, Vec::new());
+        let click = |pressed| egui::Event::PointerButton {
+            pos: button.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let moved = egui::Event::PointerMoved(button.center());
+        menu_frame(&ctx, &mut value, None, vec![moved, click(true)]);
+        menu_frame(&ctx, &mut value, None, vec![click(false)]);
+        menu_frame(&ctx, &mut value, None, Vec::new());
+        let (_, output) = menu_frame(&ctx, &mut value, None, Vec::new());
+        let starts = ["111", "333"].map(|words| start_edge(text_rects(&output, words)[0]));
+        assert!((starts[0] - starts[1]).abs() < 20.0, "{starts:?}");
+    }
+
+    arabic_test_pair!(
+        menu_options_start_with_the_value,
+        menu_options_start_with_the_value_right_to_left,
+        menu_options_start_with_the_value_in_arabic,
+        check_menu_options_start_with_the_value
+    );
+
+    arabic_test_pair!(
+        a_menu_reads_from_its_start,
+        a_menu_reads_from_its_start_right_to_left,
+        a_menu_reads_from_its_start_in_arabic,
+        check_menu_reads_from_its_start
+    );
+
+    /// What the keyboard does to a menu and what screen readers get of it:
+    /// for each key pressed, whether the menu is open, whether its button
+    /// has the focus, and the button's name and value.
+    /// The menu is a setting's or, when `plain`, egui's own.
+    fn menu_steps(plain: bool, keys: &[egui::Key]) -> Vec<(bool, bool, String)> {
+        let ctx = window();
+        let mut value = 1;
+        let label = |n: usize| format!("{n}{n}{n}");
+        let mut draw = |ui: &mut Ui| {
+            let chosen = label(value);
+            let menu = if plain {
+                egui::ComboBox::from_id_salt("size")
+                    .width(140.0)
+                    .selected_text(txt(&chosen, size::BODY, None))
+            } else {
+                setting_menu(ui, "size", 140.0, &chosen, None)
+            };
+            let menu = menu.show_ui(ui, |ui| {
+                menu_options(ui, |ui| {
+                    for n in 1..=3 {
+                        ui.selectable_value(&mut value, n, txt(&label(n), size::BODY, None));
+                    }
+                });
+            });
+            set_choice_name(&menu.response, "Keep up to", &chosen);
+        };
+        let mut steps = Vec::new();
+        for key in keys {
+            let events = [true, false].map(|pressed| egui::Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let input = egui::RawInput {
+                events: events.to_vec(),
+                ..Default::default()
+            };
+            frame(&ctx, input, &mut draw);
+            let output = frame(&ctx, egui::RawInput::default(), &mut draw);
+            let update = output.platform_output.accesskit_update.expect("a tree");
+            let (id, node) = update
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == egui::accesskit::Role::ComboBox)
+                .expect("a menu");
+            let said = format!("{:?} {:?}", node.label(), node.value());
+            let is_open = egui::Popup::is_any_open(&ctx);
+            steps.push((is_open, update.focus == *id, said));
+        }
+        steps
+    }
+
+    /// The keyboard and screen readers have a setting's menu as they have
+    /// egui's own: Tab reaches it, Enter opens it, the arrows move in it,
+    /// Enter chooses and Esc closes it.
+    fn check_menu_by_keyboard() {
+        use egui::Key;
+        let keys = [
+            Key::Tab,
+            Key::Enter,
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::Enter,
+            Key::Escape,
+            Key::Escape,
+            Key::Tab,
+            Key::Space,
+            Key::ArrowUp,
+            Key::Escape,
+        ];
+        let steps = menu_steps(false, &keys);
+        assert_eq!(steps, menu_steps(true, &keys));
+        let (is_open, focused, said) = (|n: usize| steps[n].0, steps[0].1, |n: usize| &steps[n].2);
+        assert!(focused, "Tab reaches it");
+        assert_eq!(said(0), r#"Some("Keep up to") Some("111")"#);
+        assert!(!is_open(0) && is_open(1), "Enter opens it");
+        assert_eq!(
+            said(5),
+            r#"Some("Keep up to") Some("222")"#,
+            "Enter chooses"
+        );
+        assert!(!is_open(6), "Esc closes it");
+    }
+
+    arabic_test_pair!(
+        a_menu_works_by_keyboard,
+        a_menu_works_by_keyboard_right_to_left,
+        a_menu_works_by_keyboard_in_arabic,
+        check_menu_by_keyboard
+    );
+
     /// A card of a switch row, then a changed switch row and a changed menu
     /// row with their resets showing, over two frames: every control ends on
     /// the rows' far edge, each reset sits beside its own control, and the
@@ -1336,6 +1703,45 @@ mod tests {
             control.left() - gap - RESET_BUTTON_SIZE
         };
         Pos2::new(x, control.center().y - RESET_BUTTON_SIZE / 2.0)
+    }
+
+    /// A changed setting looks like the others, with no tint and its name in
+    /// the same color, and its reset arrow is in the accent.
+    #[test]
+    fn a_changed_setting_shows_only_by_its_reset() {
+        let ctx = window_with_icons();
+        let mut on = true;
+        let mut draw = |ui: &mut Ui| {
+            card(ui, |ui| {
+                for changed in [false, true] {
+                    ui.push_id(changed, |ui| {
+                        let _ = setting(ui, "Tray", "", "", changed, |ui| {
+                            toggle(ui, &mut on);
+                        });
+                    });
+                }
+            });
+        };
+        // The icons load in the first frames.
+        frame(&ctx, egui::RawInput::default(), &mut draw);
+        frame(&ctx, egui::RawInput::default(), &mut draw);
+        let output = frame(&ctx, egui::RawInput::default(), &mut draw);
+        let visuals = ctx.global_style().visuals.clone();
+        let shade = text_shade(accent(), visuals.dark_mode);
+        let tint = open_row(accent(), visuals.dark_mode);
+        let (mut names, mut arrows) = (Vec::new(), 0);
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Tray" => {
+                    names.push(text.galley.job.sections[0].format.color)
+                }
+                egui::Shape::Rect(rect) => assert_ne!(rect.fill, tint, "{rect:?}"),
+                egui::Shape::Mesh(mesh) if mesh.vertices[0].color == shade => arrows += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(names, [visuals.strong_text_color(); 2]);
+        assert_eq!(arrows, 1, "the reset arrow in the accent");
     }
 
     /// Tab goes through a changed row as it reads: the details, the reset,

@@ -53,7 +53,7 @@ impl App {
             (BackendState::Loading, _) => (AMBER, t!("status-model-loading")),
             // The model's name is in the tip: the words say what it does.
             (BackendState::Ready { .. }, Some(_)) if on => (GREEN, t!("status-model-on")),
-            (BackendState::Off, _) if !on => (Color32::GRAY, t!("status-model-off")),
+            (BackendState::Off, _) if !on => (Color32::GRAY, t!("status-model-words-only")),
             // On with no model picked yet: nothing is wrong, there is none.
             (BackendState::Off, None) => (Color32::GRAY, t!("status-model-none")),
             (BackendState::Off, _) => (RED, t!("status-model-unavailable")),
@@ -66,6 +66,9 @@ impl App {
     /// says what it means.
     pub(crate) fn meaning_state(&self) -> (Color32, String, String) {
         let on = self.cfg.search_engine == SearchEngine::Server;
+        if let Some(line) = self.search_server_silent().filter(|_| on) {
+            return (RED, t!("settings-meaning-chip-not-working"), line);
+        }
         if on && self.search_retry.is_some() {
             return (
                 RED,
@@ -103,6 +106,28 @@ impl App {
         }
     }
 
+    /// While nothing answers at the search server's address: a line with the
+    /// server and its address.
+    fn search_server_silent(&self) -> Option<String> {
+        let failing = self.search_retry.is_some() || matches!(self.backend, BackendState::Off);
+        let error = self.search_error.as_ref().filter(|_| failing)?;
+        if !error.is_unreachable {
+            return None;
+        }
+        let (server, _) = self.cfg.model(self.cfg.search_model?)?;
+        let host = bidi::left_to_right(crate::net::host(&server.base_url));
+        // A server without a name goes by its address alone.
+        Some(if server.name.trim().is_empty() {
+            t!("settings-meaning-silent-unnamed", host = host)
+        } else {
+            t!(
+                "settings-meaning-silent",
+                server = super::settings::server_in_sentence(server),
+                host = host
+            )
+        })
+    }
+
     /// The state of reading the text in images, for its part of Settings,
     /// worded as `meaning_state` words search by meaning's; none while
     /// nothing reads.
@@ -130,14 +155,17 @@ impl App {
     }
 
     /// The status bar's hint: the search model's full name, when there is
-    /// one, or why search by meaning doesn't work.
+    /// one, why search by meaning doesn't work, or that a click sets it up.
     fn model_tip(&self) -> String {
         if self.search_retry.is_some() {
             return t!("status-model-failing-tip");
         }
         let on = self.cfg.search_engine == SearchEngine::Server;
         if let Some(error) = self.search_error.as_ref().filter(|_| on) {
-            return error.clone();
+            return error.text.clone();
+        }
+        if !on && matches!(self.backend, BackendState::Off) {
+            return t!("list-set-up-meaning");
         }
         match self.search_model_names() {
             Some((_, server, id)) if matches!(self.backend, BackendState::Ready { .. }) => {
@@ -282,7 +310,7 @@ impl App {
                         }
                         ui.min_rect()
                     });
-                    // The main keys in the middle of the bar, in the room
+                    // The main keys in the middle of the bar, or of the room
                     // the parts at either end leave.
                     let free = if i18n::rtl() {
                         egui::Rangef::new(end.right(), start.left())
@@ -290,7 +318,11 @@ impl App {
                         egui::Rangef::new(start.right(), end.left())
                     };
                     let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
-                    let hints = BarHints::new(&self.cfg.keys, can_paste);
+                    let mut hints = BarHints::new(&self.cfg.keys, can_paste);
+                    if self.results.is_empty() && self.weaker.is_empty() {
+                        // Nothing to paste or copy: only F1, the last.
+                        hints.hints.drain(..hints.hints.len() - 1);
+                    }
                     let line = Rect::from_x_y_ranges(ui.max_rect().x_range(), start.y_range());
                     hints.paint(ui, line, free.shrink(BAR_HINTS_GAP));
                 });
@@ -305,8 +337,9 @@ impl App {
     }
 
     /// While several items are selected, the status bar holds what can be
-    /// done to them all, each with its key. A window too narrow for the
-    /// words shows the icons alone; their tips name them.
+    /// done to them all, each with its key, in the order of their menu, with
+    /// Delete apart. A window too narrow for the words shows the icons
+    /// alone; their tips name them.
     fn group_bar(&mut self, ui: &mut Ui, group: &[u64]) {
         let k = self.cfg.keys.clone();
         let v = ui.visuals().clone();
@@ -326,27 +359,44 @@ impl App {
         row_of(ui, icons::pill_height(count.size().y), |ui| {
             ui.label(count);
             ui.add_space(space::MEDIUM);
-            let button = |ui: &mut Ui, icon: Icon, text: &str, keys: &str, color: Color32| {
-                let name = hint(text, keys);
+            let button_with_tip = |ui: &mut Ui,
+                                   icon: Icon,
+                                   (text, tip_text): (&str, &str),
+                                   keys: &str,
+                                   color: Color32| {
+                let name = hint(tip_text, keys);
                 if !has_words {
                     let size = Vec2::splat(icons::pill_height(size::SMALL));
                     return icon_button_ex(ui, icon, &name, size, 14.0, None, Some(color))
                         .clicked();
                 }
                 let job = pill_job(text, size::SMALL, color, None);
-                tip(icons::pill(ui, icon, job, color, false), &name).clicked()
+                tip(icons::state_pill(ui, icon, job, color), &name).clicked()
+            };
+            let button = |ui: &mut Ui, icon: Icon, text: &str, keys: &str, color: Color32| {
+                button_with_tip(ui, icon, (text, text), keys, color)
             };
             let plain = v.text_color();
+            // The three ways take the items in the order the rows' numbers
+            // show; these two say so.
+            let (paste, paste_tip) = (t!("group-paste"), t!("group-paste-tip"));
+            let paste = (paste.as_str(), paste_tip.as_str());
             // Paste first, as Enter does, when there is a program to paste
             // into.
             if paste::exists(self.win.previous.load(Ordering::SeqCst))
-                && button(ui, Icon::Clipboard, &t!("group-paste"), &k.paste, plain)
+                && button_with_tip(ui, Icon::Clipboard, paste, &k.paste, plain)
             {
-                command = Some(Command::CopyTogether(group.to_vec(), Paste::Yes));
+                command = Some(Command::CopyTogether(self.group_as_selected(), Paste::Yes));
             }
             let order_keys = &self.cfg.paste_order_hotkey;
-            if button(ui, Icon::List, &t!("group-order"), order_keys, plain) {
+            let numbered = Icon::TextNumberListLtr;
+            if button(ui, numbered, &t!("group-order"), order_keys, plain) {
                 command = Some(Command::PasteInOrder(self.group_as_selected()));
+            }
+            let (copy, copy_tip) = (t!("group-copy"), t!("group-copy-tip"));
+            let copy = (copy.as_str(), copy_tip.as_str());
+            if button_with_tip(ui, Icon::Copy, copy, &k.copy_only, plain) {
+                command = Some(Command::CopyTogether(self.group_as_selected(), Paste::No));
             }
             let pin = if all_pinned {
                 t!("group-unpin")
@@ -359,10 +409,7 @@ impl App {
             if button(ui, Icon::Tag, &t!("group-tag"), &k.tag, plain) {
                 self.group_tag = Some(String::new());
             }
-            let copy = t!("group-copy");
-            if button(ui, Icon::Copy, &copy, &k.copy_only, plain) {
-                command = Some(Command::CopyTogether(group.to_vec(), Paste::No));
-            }
+            ui.add_space(space::LARGE);
             let red = text_shade(RED, v.dark_mode);
             if button(ui, Icon::Delete, &t!("group-delete"), &k.delete, red) {
                 command = Some(Command::DeleteGroup(group.to_vec()));
@@ -423,10 +470,8 @@ const BAR_HINTS_GAP: f32 = space::LARGE;
 /// The main keys in the status bar, each with its word, as the popup's
 /// hint line shows them. They are no buttons: F1 shows every key.
 struct BarHints {
-    /// From the reading start.
+    /// From the reading start; the first gives way first.
     hints: Vec<(String, String)>,
-    /// The first is the paste hint, which gives way first.
-    paste_first: bool,
 }
 
 impl BarHints {
@@ -435,7 +480,6 @@ impl BarHints {
     fn new(keys: &crate::config::Keys, can_paste: bool) -> Self {
         let paste = (can_paste && !keys.paste.trim().is_empty())
             .then(|| (keys.paste.clone(), t!("status-key-paste")));
-        let paste_first = paste.is_some();
         let rest = [
             (keys.copy_only.clone(), t!("status-key-copy")),
             ("F1".to_string(), t!("status-key-all")),
@@ -444,28 +488,25 @@ impl BarHints {
         .filter(|(keys, _)| !keys.trim().is_empty());
         Self {
             hints: paste.into_iter().chain(rest).collect(),
-            paste_first,
         }
     }
 
-    /// Paints the hints on one line, centred in `line`, when they fit in
-    /// `free`: all of them, else all but the paste hint, else none. How
-    /// many it painted.
+    /// Paints the hints on one line, centred in `line` when they fit there
+    /// between the ends of `free`, else centred in `free`: all of them, or
+    /// as many as fit, F1 the last to go. How many it painted.
     fn paint(&self, ui: &Ui, line: Rect, free: egui::Rangef) -> usize {
         let laid = KeyHints::new(ui, &self.hints, line.width());
         let widths = laid.widths();
-        let firsts = if self.paste_first { 0..2 } else { 0..1 };
-        for first in firsts {
-            let shown = &widths[first.min(widths.len())..];
-            if shown.is_empty() {
-                break;
-            }
+        for first in 0..widths.len() {
+            let shown = &widths[first..];
             let total = shown.iter().sum::<f32>() + BAR_HINTS_GAP * (shown.len() - 1) as f32;
-            let middle = line.center().x;
-            let across = egui::Rangef::new(middle - total / 2.0, middle + total / 2.0);
-            if across.min < free.min || across.max > free.max {
+            let centred_at =
+                |middle: f32| egui::Rangef::new(middle - total / 2.0, middle + total / 2.0);
+            let fits = |across: &egui::Rangef| across.min >= free.min && across.max <= free.max;
+            let places = [line.center().x, free.center()].map(centred_at);
+            let Some(across) = places.into_iter().find(fits) else {
                 continue;
-            }
+            };
             let within = Rect::from_x_y_ranges(across, line.y_range());
             let mut x = 0.0;
             for (n, width) in widths.iter().enumerate().skip(first) {
@@ -609,16 +650,27 @@ mod tests {
         assert_eq!(words, ["copy", "all shortcuts"]);
     }
 
-    /// In a narrow room the paste hint goes first, then all of them.
+    /// Where the bar's middle isn't free, the hints go to the middle of the
+    /// free room. In a narrow room the paste hint goes first, then copy, and
+    /// F1 last.
     #[test]
     fn the_hints_give_way_to_the_bar_s_other_parts() {
         let hints = BarHints::new(&crate::config::Keys::default(), true);
         let (all, _) = bar_hints_drawn(&hints, egui::Rangef::new(200.0, 800.0));
         assert_eq!(all, 3);
-        // Room for copy and F1 only.
-        let (painted, texts) = bar_hints_drawn(&hints, egui::Rangef::new(380.0, 650.0));
+        // All of them fit beside the bar's middle.
+        let (painted, texts) = bar_hints_drawn(&hints, egui::Rangef::new(500.0, 950.0));
+        assert_eq!(painted, 3, "{texts:?}");
+        assert!(texts
+            .iter()
+            .all(|(_, r)| r.left() >= 500.0 && r.right() <= 950.0));
+        // Room for copy and F1 only, then for F1.
+        let (painted, texts) = bar_hints_drawn(&hints, egui::Rangef::new(410.0, 630.0));
         assert_eq!(painted, 2, "{texts:?}");
         assert!(!texts.iter().any(|(text, _)| text == "paste"), "{texts:?}");
+        let (painted, texts) = bar_hints_drawn(&hints, egui::Rangef::new(410.0, 550.0));
+        assert_eq!(painted, 1, "{texts:?}");
+        assert!(texts.iter().any(|(text, _)| text == "F1"), "{texts:?}");
         // Room for none: an error fills the bar.
         let (painted, texts) = bar_hints_drawn(&hints, egui::Rangef::new(500.0, 540.0));
         assert_eq!(painted, 0);

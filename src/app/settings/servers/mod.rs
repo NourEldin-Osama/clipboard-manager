@@ -16,7 +16,7 @@ pub(in crate::app) use tester::UseTest;
 use tester::*;
 
 use super::*;
-use crate::config::{Model, ModelRef, Server};
+use crate::config::{Model, ModelRef, ReadEngine, SearchEngine, Server};
 
 /// A server being added or edited: a copy, which Save puts in the settings.
 pub(in crate::app) struct ServerEditor {
@@ -115,6 +115,19 @@ pub(super) fn kind_name(kind: ServerKind) -> String {
     }
 }
 
+/// The chip of a saved server that gave `answer`: red only when a job in
+/// use needs it and it is silent, so red always means something is broken,
+/// and then the words say it is in use.
+fn state_chip(answer: Answer, is_in_use: bool) -> StateChip {
+    let (color, words) = match answer {
+        Answer::Answers => (GREEN, t!("settings-server-connected")),
+        Answer::NeedsKey => (AMBER, t!("settings-server-needs-key")),
+        Answer::Silent if is_in_use => (RED, t!("settings-server-silent-in-use")),
+        Answer::Silent => (Color32::GRAY, t!("settings-server-silent")),
+    };
+    StateChip { color, words }
+}
+
 /// The models for one job, as references, in the order of the servers.
 pub(in crate::app::settings) fn models_for(d: &Config, search: bool) -> Vec<ModelRef> {
     d.servers
@@ -133,8 +146,7 @@ pub(in crate::app::settings) fn models_for(d: &Config, search: bool) -> Vec<Mode
 }
 
 impl App {
-    /// The servers, below the engines: one row each, then "Add server".
-    /// Settings, Servers: the ones found on this PC and the saved ones, or
+    /// Settings, Servers: the saved ones and the ones found on this PC, or
     /// the editor of one (D68).
     pub(in crate::app::settings) fn servers_page(&mut self, ui: &mut Ui, d: &mut Config) {
         if self.settings.server_editor.is_some() {
@@ -142,8 +154,17 @@ impl App {
             return;
         }
         self.settings.local_servers.look(ui.ctx(), &d.programs_off);
-        self.programs_section(ui, d);
-        self.servers_section(ui, d);
+        // Whether each saved one answers, for its state.
+        self.settings.server_lists.ask(&d.servers, ui.ctx());
+        // The saved servers first; with none yet, a program found on this
+        // PC is the way to start.
+        if d.servers.is_empty() {
+            self.programs_section(ui, d);
+            self.servers_section(ui, d);
+        } else {
+            self.servers_section(ui, d);
+            self.programs_section(ui, d);
+        }
     }
 
     pub(in crate::app::settings) fn servers_section(&mut self, ui: &mut Ui, d: &Config) {
@@ -177,6 +198,9 @@ impl App {
                                 server.label().to_string()
                             };
                             lbl(ui, &name, size::BODY, strong);
+                            if let Some(state) = self.server_state(d, server) {
+                                state.add_to(ui);
+                            }
                             far(ui, |ui| {
                                 if ui
                                     .button(txt(&t!("settings-server-edit"), size::CONTROL, None))
@@ -232,14 +256,40 @@ impl App {
             self.settings.server_drafts.remove(&id);
         }
         if let Some(server) = edit {
-            let editor = self
-                .settings
-                .server_drafts
-                .remove(&server.id)
-                .unwrap_or_else(|| ServerEditor::new(server, false));
-            self.settings.server_editor = Some(editor);
-            self.settings.page = SettingsPage::Servers;
+            self.edit_server(server);
         }
+    }
+
+    /// Opens the editor of a saved `server`, with the changes left in it
+    /// before, if any.
+    pub(in crate::app::settings) fn edit_server(&mut self, server: Server) {
+        let editor = self
+            .settings
+            .server_drafts
+            .remove(&server.id)
+            .unwrap_or_else(|| ServerEditor::new(server, false));
+        self.settings.server_editor = Some(editor);
+        self.settings.page = SettingsPage::Servers;
+    }
+
+    /// How the saved `server` stands, as a chip after its name; none while
+    /// its answer is on its way.
+    fn server_state(&self, d: &Config, server: &Server) -> Option<StateChip> {
+        let answer = self.settings.server_lists.answer(server)?;
+        let on_this_server = |model: Option<ModelRef>| model.is_some_and(|m| m.server == server.id);
+        let searches = d.search_engine == SearchEngine::Server && on_this_server(d.search_model);
+        let reads = d.read_engine == ReadEngine::Server && on_this_server(d.read_model);
+        // A job that works, or the look for servers on this PC, may know of
+        // an answer newer than the one the list keeps.
+        let search_works =
+            matches!(self.backend, BackendState::Ready { .. }) && self.search_retry.is_none();
+        let works = (searches && search_works)
+            || (reads && matches!(self.read_state, ReadState::Works))
+            || self.settings.local_servers.found.iter().any(|found| {
+                !found.needs_key && crate::net::same_place(&found.base_url, &server.base_url)
+            });
+        let answer = if works { Answer::Answers } else { answer };
+        Some(state_chip(answer, searches || reads))
     }
 
     /// Puts the open server editor away. Changes not saved stay as a draft,
@@ -365,7 +415,7 @@ mod tests {
     use super::*;
     use crate::app::view::search_words;
     use crate::catalog;
-    use crate::config::{ModelJob, ReadEngine, ReadSettings, SearchSettings};
+    use crate::config::{ModelJob, ReadSettings, SearchSettings};
     use crate::embed::local::LocalServer;
 
     #[test]
@@ -396,6 +446,21 @@ mod tests {
                 "http://127.0.0.1:8888/v1"
             ]
         );
+    }
+
+    /// Red means something is broken now: a silent server no job uses is
+    /// gray, and only the red one says it is in use.
+    #[test]
+    fn only_a_silent_server_in_use_is_red() {
+        let color = |answer, is_in_use| state_chip(answer, is_in_use).color;
+        assert_eq!(color(Answer::Silent, true), RED);
+        assert_eq!(color(Answer::Silent, false), Color32::GRAY);
+        for is_in_use in [false, true] {
+            assert_eq!(color(Answer::Answers, is_in_use), GREEN);
+            assert_eq!(color(Answer::NeedsKey, is_in_use), AMBER);
+        }
+        let words = |is_in_use| state_chip(Answer::Silent, is_in_use).words;
+        assert_ne!(words(true), words(false));
     }
 
     #[test]

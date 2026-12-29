@@ -216,6 +216,9 @@ fn facts_line(ui: &mut Ui, facts: &[String], color: Color32) {
     }
 }
 
+/// How big a copied colour's swatch is in the details.
+const COLOR_SWATCH: f32 = 60.0;
+
 /// How big the details show a text: short ones larger, so they read first.
 fn content_size(text: &str) -> f32 {
     let (chars, lines) = (text.chars().count(), text.lines().count());
@@ -225,6 +228,26 @@ fn content_size(text: &str) -> f32 {
         size::LARGE
     } else {
         size::BODY
+    }
+}
+
+/// How big `text` is drawn in `ui`: a short line that is a little too wide
+/// for the pane is a step smaller when that keeps it on one line, so the last
+/// digits of a long number don't stand alone under the others.
+fn fitting_size(ui: &Ui, text: &str) -> f32 {
+    let usual = content_size(text);
+    if usual < size::TITLE || text.lines().count() > 1 {
+        return usual;
+    }
+    let is_on_one_line = |text_size: f32| {
+        let font = FontId::proportional(text_size);
+        let line = line_galley(ui, text.trim_end(), font, Color32::WHITE);
+        line.size().x <= ui.available_width()
+    };
+    if !is_on_one_line(usual) && is_on_one_line(size::LARGE) {
+        size::LARGE
+    } else {
+        usual
     }
 }
 
@@ -248,7 +271,7 @@ fn first_hit_rect(rect: Rect, galley: &egui::Galley) -> Option<Rect> {
 /// from; other text in lines of about 70 characters on the left, as
 /// left-to-right text reads, in Arabic too.
 fn reading_text(ui: &mut Ui, text: &str, terms: &[String]) -> Option<Rect> {
-    let text_size = content_size(text);
+    let text_size = fitting_size(ui, text);
     // The pane's main content, in the strongest text color.
     let color = ui.visuals().strong_text_color();
     let hit = theme::search_hit(ui.visuals().dark_mode);
@@ -305,6 +328,9 @@ fn reading_text(ui: &mut Ui, text: &str, terms: &[String]) -> Option<Rect> {
     .inner
 }
 
+/// How tall a line of code is in the details, by the size of its letters.
+const CODE_LINE: f32 = 1.4;
+
 /// How tall the field behind a small picture is at least.
 const LEAST_PICTURE_FIELD: f32 = 96.0;
 
@@ -322,6 +348,13 @@ pub(super) enum PutBack {
     Combined(Vec<ClipTransform>),
     SavePreset(String, Vec<ClipTransform>),
     DeletePreset(usize),
+}
+
+/// How the edit of a text ends.
+#[derive(Clone, Copy)]
+pub(super) enum EditEnd {
+    Save,
+    Cancel,
 }
 
 /// The details' main button: the main way to put the item back, with its
@@ -507,10 +540,40 @@ pub(super) fn main_button(
     chosen
 }
 
+/// The main button's look for one thing to do, without the menu beside it.
+/// Gives whether it was clicked.
+fn single_button(ui: &mut Ui, item: &Item, text: String, keys: &str) -> bool {
+    let way = CopyWay {
+        text,
+        keys: keys.to_string(),
+        paste: Paste::No,
+    };
+    let marks = crate::markdown::Marks::default();
+    main_button(ui, item, &[way], &[], &[], false, &marks, 0.0).is_some()
+}
+
 /// A pill that adds something, with a thin outline, so it reads as a button
 /// under the facts.
 fn outlined_pill(ui: &mut Ui, job: egui::text::LayoutJob) -> egui::Response {
     let pill = icons::pill(ui, Icon::Add, job, accent(), false);
+    ui.painter().rect_stroke(
+        pill.rect,
+        CornerRadius::same(radius::ROUND),
+        Stroke::new(1.0, line_color(ui.visuals().dark_mode)),
+        egui::StrokeKind::Inside,
+    );
+    pill
+}
+
+/// A pill that does something to the item, its symbol in the color `shade`,
+/// with a thin outline, so it reads as a button.
+fn quick_button(
+    ui: &mut Ui,
+    icon: Icon,
+    job: egui::text::LayoutJob,
+    shade: Color32,
+) -> egui::Response {
+    let pill = icons::state_pill(ui, icon, job, shade);
     ui.painter().rect_stroke(
         pill.rect,
         CornerRadius::same(radius::ROUND),
@@ -779,24 +842,24 @@ impl App {
         // At the top what you can do with it, after Back while the details
         // cover the list; under that the copied content, and right under
         // it one line of facts and the tags.
+        let mut edit_end = None;
         actions_over_content(
             ui,
             self,
-            |ui, app| app.details_actions(ui, &it, closeable),
+            |ui, app| edit_end = app.details_actions(ui, &it, closeable),
             |ui, app| app.details_content(ui, &it, false),
             |ui, app| app.facts_and_tags(ui, &it),
         );
+        if let Some(end) = edit_end {
+            self.end_edit(end);
+        }
     }
 
     /// The copied content, as its kind shows it. Reused by the quick popup's
     /// live preview pane, `in_popup`.
     pub(super) fn details_content(&mut self, ui: &mut Ui, it: &Item, in_popup: bool) {
         self.name_line(ui, it);
-        if self
-            .editing_clip
-            .as_ref()
-            .is_some_and(|(id, _)| *id == it.id)
-        {
+        if self.is_editing(it.id) {
             self.inline_clip_editor(ui, it.id);
             return;
         }
@@ -828,7 +891,7 @@ impl App {
             }
         }
         let first_hit = match it.kind {
-            Kind::Image => self.image_details(ui, it, &terms),
+            Kind::Image => self.image_details(ui, it, &terms, in_popup),
             Kind::Files => {
                 // Checked once per item: the pane draws every frame,
                 // and a path on an unreachable drive can take seconds.
@@ -912,32 +975,11 @@ impl App {
                 );
                 None
             }
+            Kind::Text if color_in(&it.text).is_some() => {
+                self.color_details(ui, it, &terms, in_popup);
+                None
+            }
             Kind::Text => {
-                if let Some(color) = color_in(&it.text) {
-                    let other_raw = color_other_way(&it.text, color);
-                    let value = bidi::isolate(&other_raw);
-                    let line = t!("item-color", value = value.clone());
-                    let copy_color = row_wrapped(ui, |ui| {
-                        let (swatch, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-                        let edge = ui.visuals().weak_text_color().gamma_multiply(0.3);
-                        ui.painter()
-                            .rect_filled(swatch, CornerRadius::same(radius::MEDIUM), color);
-                        ui.painter().rect_stroke(
-                            swatch,
-                            CornerRadius::same(radius::MEDIUM),
-                            Stroke::new(1.0, edge),
-                            egui::StrokeKind::Inside,
-                        );
-                        lbl(ui, &line, size::BODY, ui.visuals().text_color());
-                        let label = t!("details-copy-color", value = value);
-                        let job = pill_job(&label, size::SMALL, ui.visuals().text_color(), None);
-                        icons::pill(ui, Icon::Copy, job, accent(), false).clicked()
-                    });
-                    if copy_color {
-                        self.run(Command::CopyText(other_raw));
-                    }
-                    ui.add_space(space::SMALL);
-                }
                 // Code in its colors once they are ready (D95), plain
                 // meanwhile.
                 let code = self.detail_text(it).monospace && self.cfg.code_colors;
@@ -952,9 +994,10 @@ impl App {
                         .inner_margin(Margin::same(space::MEDIUM as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            if let Some(lang) = lang_label {
+                            // The popup says the language above the box.
+                            if let Some(lang) = lang_label.filter(|_| !in_popup) {
                                 row(ui, |ui| {
-                                    icons::chip(ui, Icon::Code, lang, kind_color(Kind::Text));
+                                    icons::chip(ui, Icon::Code, lang, item_color(it));
                                     let lines_text =
                                         t!("details-code-lines", count = it.text.lines().count());
                                     lbl(
@@ -968,6 +1011,8 @@ impl App {
                             }
                             let v = ui.visuals();
                             let font = FontId::monospace(size::CONTROL);
+                            // The popup has no room for air between the lines.
+                            let line_height = (!in_popup).then_some(size::CONTROL * CODE_LINE);
                             if !terms.is_empty() {
                                 let mut job = highlighted(
                                     &d.shown,
@@ -981,17 +1026,22 @@ impl App {
                                 if let Some(colored) = &colored {
                                     color_job(&mut job, colored, v.dark_mode);
                                 }
+                                space_lines(&mut job, line_height);
                                 let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
                                 let resp = ui.add(egui::Label::new(job).selectable(true));
                                 first_hit_rect(resp.rect, &galley)
                             } else {
                                 let text: egui::WidgetText = match &colored {
                                     Some(colored) => {
-                                        code_job(colored, font, v.text_color(), v.dark_mode).into()
+                                        let mut job =
+                                            code_job(colored, font, v.text_color(), v.dark_mode);
+                                        space_lines(&mut job, line_height);
+                                        job.into()
                                     }
                                     None => RichText::new(d.shown.as_str())
                                         .monospace()
                                         .size(size::CONTROL)
+                                        .line_height(line_height)
                                         .into(),
                                 };
                                 ui.add(egui::Label::new(text).selectable(true));
@@ -1023,6 +1073,54 @@ impl App {
         }
     }
 
+    /// A copied colour in one block: its swatch, and beside it the colour
+    /// as it was copied, over the button that copies it written the other
+    /// way. The value names its swatch, so it starts beside it in Arabic
+    /// too, unlike a text that reads from the left (D70, D126).
+    fn color_details(&mut self, ui: &mut Ui, it: &Item, terms: &[String], in_popup: bool) {
+        let Some(color) = color_in(&it.text) else {
+            return;
+        };
+        let other = color_other_way(&it.text, color);
+        let is_only_one = in_popup || self.group().is_empty();
+        let start = if i18n::rtl() { Align::Max } else { Align::Min };
+        let copy_other = row_of(ui, COLOR_SWATCH, |ui| {
+            let (swatch, _) = ui.allocate_exact_size(Vec2::splat(COLOR_SWATCH), Sense::hover());
+            let edge = ui.visuals().weak_text_color().gamma_multiply(0.3);
+            let corner = CornerRadius::same(radius::MEDIUM);
+            let painter = ui.painter();
+            painter.rect_filled(swatch, corner, color);
+            painter.rect_stroke(
+                swatch,
+                corner,
+                Stroke::new(1.0, edge),
+                egui::StrokeKind::Inside,
+            );
+            ui.add_space(space::SMALL);
+            ui.with_layout(Layout::top_down(start), |ui| {
+                ui.spacing_mut().item_spacing.y = space::TINY;
+                let strong = ui.visuals().strong_text_color();
+                let hit = theme::search_hit(ui.visuals().dark_mode);
+                let font = FontId::proportional(size::TITLE);
+                let value = it.text.trim();
+                let room = ui.available_width();
+                let job = highlighted(value, terms, font, strong, (strong, hit), room, 1);
+                ui.add(egui::Label::new(job).selectable(true));
+                if !is_only_one {
+                    return false;
+                }
+                let label = t!("details-copy-color", value = bidi::isolate(&other));
+                let job = pill_job(&label, size::SMALL, ui.visuals().text_color(), None);
+                quick_button(ui, Icon::Copy, job, accent()).clicked()
+            })
+            .inner
+        });
+        if copy_other {
+            self.run(Command::CopyText(other));
+        }
+        ui.add_space(space::SMALL);
+    }
+
     /// Opens the field that names an item over its content, in the popup's
     /// preview or the details pane.
     pub(super) fn start_naming(&mut self, id: u64, in_popup: bool) {
@@ -1030,6 +1128,7 @@ impl App {
             return;
         };
         let name = it.name.clone().unwrap_or_default();
+        self.naming_opened_details = !in_popup && !self.pane_shown();
         self.list.selected = Some(id);
         self.tag_input = None;
         self.editing_clip = None;
@@ -1088,16 +1187,23 @@ impl App {
             let name = self.name_input.take().map(|(_, name)| name);
             self.run(Command::Rename(it.id, name.unwrap_or_default()));
             if enter {
+                self.close_details_of_naming();
                 self.focus_search.store(true, Ordering::SeqCst);
             }
+        }
+    }
+
+    /// Closes the details pane again when naming an item had opened it.
+    pub(super) fn close_details_of_naming(&mut self) {
+        if std::mem::take(&mut self.naming_opened_details) {
+            self.details_open = false;
         }
     }
 
     /// Inline multiline editor for editing a text or link clip in place, with
     /// an integrated collapsible Find & Replace (optional Regex) bar.
     fn inline_clip_editor(&mut self, ui: &mut Ui, id: u64) {
-        let mut save = None;
-        let mut cancel = false;
+        let mut end = None;
         let edit_id = egui::Id::unique(("edit-clip", id));
         let ctrl_enter = ui.memory(|m| m.has_focus(edit_id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
@@ -1240,58 +1346,70 @@ impl App {
                     });
                 ui.add_space(space::TINY);
             }
-            let resp = ui.add(
-                Field::multiline(buf)
-                    .id(edit_id)
-                    .desired_width(ui.available_width())
-                    .desired_rows(8)
-                    .font(FontId::proportional(size::BODY)),
-            );
+            let resp = new_text::field_box(ui, edit_id)
+                .show(ui, |ui| {
+                    ui.add(
+                        Field::multiline(buf)
+                            .id(edit_id)
+                            .frame(Frame::NONE)
+                            .desired_width(ui.available_width())
+                            .desired_rows(8)
+                            .font(FontId::proportional(size::BODY)),
+                    )
+                })
+                .inner;
             set_name(&resp, &t!("details-edit"));
             if std::mem::take(&mut self.edit_focus) {
                 resp.request_focus();
             }
             if ctrl_enter {
-                save = Some(buf.clone());
+                end = Some(EditEnd::Save);
             } else if esc {
                 if self.edit_find.open {
                     self.edit_find.open = false;
                 } else {
-                    cancel = true;
+                    end = Some(EditEnd::Cancel);
                 }
             }
-            ui.add_space(space::SMALL);
-            row(ui, |ui| {
-                let save_btn = ui.add(
-                    egui::Button::new(txt(
-                        &t!("details-save"),
-                        size::CONTROL,
-                        Some(Color32::WHITE),
-                    ))
-                    .fill(button_fill(accent()))
-                    .corner_radius(CornerRadius::same(radius::MEDIUM)),
-                );
-                if save_btn.clicked() {
-                    save = Some(buf.clone());
-                }
-                let cancel_btn = ui.add(
-                    egui::Button::new(txt(&t!("details-cancel"), size::CONTROL, None))
-                        .corner_radius(CornerRadius::same(radius::MEDIUM)),
-                );
-                if cancel_btn.clicked() {
-                    cancel = true;
-                }
-            });
         }
-        if let Some(new_text) = save {
-            self.edit_find.open = false;
-            self.run(Command::EditText(id, new_text));
-            self.focus_search.store(true, Ordering::SeqCst);
-        } else if cancel {
-            self.edit_find.open = false;
-            self.editing_clip = None;
-            self.focus_search.store(true, Ordering::SeqCst);
+        if let Some(end) = end {
+            self.end_edit(end);
         }
+    }
+
+    /// Whether the text of item `id` is being edited.
+    pub(super) fn is_editing(&self, id: u64) -> bool {
+        self.editing_clip.as_ref().is_some_and(|(it, _)| *it == id)
+    }
+
+    /// Save and Cancel, in the place of the buttons that act on the text as
+    /// it was before the edit.
+    pub(super) fn edit_buttons(&self, ui: &mut Ui, it: &Item) -> Option<EditEnd> {
+        let saves = single_button(ui, it, t!("details-save"), new_text::SAVE_KEYS);
+        let words = t!("details-cancel");
+        let cancel = egui::Button::new(txt(&words, size::BODY, None))
+            .corner_radius(CornerRadius::same(radius::MEDIUM))
+            .min_size(Vec2::new(0.0, BUTTON_HEIGHT));
+        let cancels = tip(ui.add(cancel), &hint(&words, "Esc")).clicked();
+        if saves {
+            Some(EditEnd::Save)
+        } else {
+            cancels.then_some(EditEnd::Cancel)
+        }
+    }
+
+    /// Ends the edit of a text; one that can't be saved stays open.
+    pub(super) fn end_edit(&mut self, end: EditEnd) {
+        self.edit_find.open = false;
+        match end {
+            EditEnd::Save => {
+                if let Some((id, text)) = self.editing_clip.clone() {
+                    self.run(Command::EditText(id, text));
+                }
+            }
+            EditEnd::Cancel => self.editing_clip = None,
+        }
+        self.focus_search.store(true, Ordering::SeqCst);
     }
 
     pub(super) fn put_back(&mut self, ctx: &egui::Context, it: &Item, picked: PutBack) {
@@ -1311,7 +1429,7 @@ impl App {
         }
     }
 
-    fn default_paste(&self) -> Paste {
+    pub(in crate::app) fn default_paste(&self) -> Paste {
         if paste::exists(self.win.previous.load(Ordering::SeqCst)) {
             Paste::Yes
         } else {
@@ -1526,14 +1644,7 @@ impl App {
                 let shade = theme::symbol_shade(theme::action_color(pill.action), dark);
                 let text = ui.visuals().text_color();
                 let job = pill_job(&pill.label, size::SMALL, text, None);
-                let resp = icons::state_pill(ui, pill.action.icon(), job, shade);
-                ui.painter().rect_stroke(
-                    resp.rect,
-                    CornerRadius::same(radius::ROUND),
-                    Stroke::new(1.0, line_color(dark)),
-                    egui::StrokeKind::Inside,
-                );
-                if resp.clicked() {
+                if quick_button(ui, pill.action.icon(), job, shade).clicked() {
                     clicked = Some(pill.action);
                 }
             }
@@ -1544,9 +1655,20 @@ impl App {
     }
 
     /// The actions at the pane's top, in one group: Back first when
-    /// `closeable`, then the main one, and Delete last.
-    fn details_actions(&mut self, ui: &mut Ui, it: &Item, closeable: bool) {
+    /// `closeable`, then the main one, and Delete last. While the text is
+    /// edited, Save and Cancel instead, and which of them was clicked.
+    fn details_actions(&mut self, ui: &mut Ui, it: &Item, closeable: bool) -> Option<EditEnd> {
+        let mut edit_end = None;
         let back = actions_row(ui, closeable, |ui| {
+            if self.is_editing(it.id) {
+                edit_end = self.edit_buttons(ui, it);
+                return;
+            }
+            let group = self.group();
+            if !group.is_empty() {
+                self.group_button(ui, it, group);
+                return;
+            }
             let keys = self.cfg.keys.clone();
             let ways = self.ways_to_copy(it);
             // The main button leaves the buttons after it the room they
@@ -1573,26 +1695,25 @@ impl App {
                 self.put_back(ui.ctx(), it, picked);
             }
             let rest = ui.scope(|ui| {
-                // A pinned item's pin button says what a click does, with
-                // the filled pin of the pinned state.
-                let pin = if it.pinned {
-                    let shade = text_shade(accent(), ui.visuals().dark_mode);
-                    let job = pill_job(&t!("details-unpin"), size::CONTROL, shade, None);
-                    let r = icons::tinted_button(ui, Icon::PinFilled, job, accent(), BUTTON_HEIGHT);
-                    tip(r, &hint(&t!("details-unpin"), &keys.pin))
-                } else {
-                    let tip = hint(&t!("details-pin-keep"), &keys.pin);
-                    let size = Vec2::splat(BUTTON_HEIGHT);
-                    icon_button_ex(ui, Icon::Pin, &tip, size, 16.0, None, None)
-                };
-                if pin.clicked() {
-                    self.run(Command::Pin(it.id));
-                }
                 if matches!(it.kind, Kind::Text | Kind::Link)
                     && icons::icon_button(ui, Icon::Edit, &t!("details-edit")).clicked()
                 {
                     self.editing_clip = Some((it.id, it.text.to_string()));
                     self.edit_focus = true;
+                }
+                // Pinned or not, the pin is as big and in the same place, so the
+                // buttons after it never move.
+                let (icon, what, shade) = if it.pinned {
+                    let shade = pin_color(accent(), ui.visuals().dark_mode);
+                    (Icon::PinFilled, t!("details-unpin"), Some(shade))
+                } else {
+                    (Icon::Pin, t!("details-pin-keep"), None)
+                };
+                let size = Vec2::splat(BUTTON_HEIGHT);
+                let pin =
+                    icon_button_ex(ui, icon, &hint(&what, &keys.pin), size, 16.0, None, shade);
+                if pin.clicked() {
+                    self.run(Command::Pin(it.id));
                 }
                 if it.kind == Kind::Image {
                     if icons::icon_button(ui, Icon::Save, &t!("details-save-image")).clicked() {
@@ -1610,7 +1731,10 @@ impl App {
                         self.show_in_folder(p);
                     }
                 }
+                // Once: not here when it is among the quick buttons.
+                let is_quick = |pill: &QuickPill| pill.action == MenuAction::OpenLink;
                 if it.kind == Kind::Link
+                    && !actions.quick_pills.iter().any(is_quick)
                     && icons::icon_button(ui, Icon::Browser, &t!("details-open-in-browser"))
                         .clicked()
                 {
@@ -1631,10 +1755,31 @@ impl App {
         if back.is_some_and(|back| back.clicked()) {
             self.details_open = false;
         }
+        edit_end
     }
 
-    /// Under the content: one line of facts, then the tags.
+    /// The main button while several items are selected: it does with all of
+    /// them what its key does. The bar at the bottom has the other actions.
+    fn group_button(&mut self, ui: &mut Ui, it: &Item, group: Vec<u64>) {
+        let paste = self.default_paste();
+        let keys = &self.cfg.keys;
+        let (text, keys) = if paste == Paste::Yes {
+            (t!("item-paste-group", count = group.len()), &keys.paste)
+        } else {
+            (t!("item-copy-group", count = group.len()), &keys.copy_only)
+        };
+        if single_button(ui, it, text, keys) {
+            self.run(Command::CopyTogether(self.group_as_selected(), paste));
+        }
+    }
+
+    /// Under the content: one line of facts, then the tags. Nothing while
+    /// the text is edited: the facts are about the text as it was, and Save
+    /// and Cancel are the only next steps.
     fn facts_and_tags(&mut self, ui: &mut Ui, it: &Item) {
+        if self.is_editing(it.id) {
+            return;
+        }
         // When and where it came from first, then how long it is.
         let mut parts = self.meta_parts(it);
         let mut facts = vec![parts.remove(0)];
@@ -1663,6 +1808,10 @@ impl App {
         if read_again {
             self.run(Command::ReadAgain(it.id));
         }
+        // With several items selected, the actions are the ones for them all.
+        if !self.group().is_empty() {
+            return;
+        }
         let actions = self.item_actions(it);
         self.quick_pills_bar(ui, it, &actions.quick_pills, false);
         ui.add_space(space::SMALL);
@@ -1676,21 +1825,25 @@ impl App {
             Kind::Text => {
                 let d = self.detail_text(it);
                 let (c, w, code) = (d.chars, d.words, d.monospace);
-                if code {
-                    parts.push(t!("details-code-lines", count = it.text.lines().count()));
+                if color_in(&it.text).is_some() {
+                    // How long a colour is written says nothing about it.
+                } else if code {
+                    // The code's box says it beside the language's name.
+                    if crate::code_colors::language_label(&it.text).is_none() {
+                        parts.push(t!("details-code-lines", count = it.text.lines().count()));
+                    }
                 } else {
                     parts.push(t!("details-characters", count = c));
                     parts.push(t!("details-words", count = w));
                 }
             }
             Kind::Image => {
-                parts.push(t!(
-                    "details-image-size",
-                    width = it.width,
-                    height = it.height
-                ));
+                // One part, so Arabic keeps the width before the height.
+                let size = bidi::left_to_right(&format!("{} × {}", it.width, it.height));
+                parts.push(t!("details-image-size", size = size));
                 match it.ocr.as_deref() {
-                    Some(o) if !o.trim().is_empty() => parts.push(t!("details-has-text")),
+                    // Its text shows under the picture.
+                    Some(o) if !o.trim().is_empty() => {}
                     Some(_) => parts.push(t!("details-no-text")),
                     None if self.ocr_failed.contains(&it.id) => {
                         parts.push(t!("details-read-failed"))
@@ -1713,6 +1866,7 @@ impl App {
         ui: &mut Ui,
         it: &Item,
         terms: &[String],
+        in_popup: bool,
     ) -> Option<Rect> {
         match self.preview(it) {
             Preview::Ready(tex) => {
@@ -1742,6 +1896,18 @@ impl App {
                 let edge = Stroke::new(1.0, line_color(dark));
                 let outside = egui::StrokeKind::Outside;
                 ui.painter().rect_stroke(place, corners, edge, outside);
+                if !in_popup {
+                    // Tab skips it: the button over it does the same.
+                    let id = egui::Id::unique(("details-picture", it.id));
+                    let picture = ui
+                        .interact(place, id, Sense::CLICK)
+                        .on_hover_cursor(egui::CursorIcon::ZoomIn);
+                    let full_screen = t!("details-view-full-screen");
+                    set_name(&picture, &full_screen);
+                    if tip(picture, &hint(&full_screen, "F11")).clicked() {
+                        self.view_full_screen(it.id);
+                    }
+                }
             }
             Preview::Loading => {
                 ui.add_space(space::HUGE);
@@ -1758,28 +1924,16 @@ impl App {
         }
         let mut hit_rect = None;
         if let Some(t) = it.ocr.as_deref().filter(|t| !t.trim().is_empty()) {
-            ui.add_space(space::LARGE);
-            row(ui, |ui| {
-                lbl(
-                    ui,
-                    &t!("details-text-in-image"),
-                    size::SMALL,
-                    ui.visuals().weak_text_color(),
-                );
-                if icon_button_ex(
-                    ui,
-                    Icon::Copy,
-                    &t!("details-copy-text"),
-                    Vec2::splat(26.0),
-                    13.0,
-                    None,
-                    None,
-                )
-                .clicked()
-                {
-                    self.run(Command::CopyText(t.to_string()));
-                }
+            // Close under the picture in the popup, which has little room.
+            ui.add_space(if in_popup { space::SMALL } else { space::LARGE });
+            let weak = ui.visuals().weak_text_color();
+            row_of(ui, size::SMALL, |ui| {
+                lbl(ui, &t!("details-text-in-image"), size::SMALL, weak);
             });
+            if in_popup {
+                // With the gap egui leaves between two parts.
+                ui.add_space(space::TINY - ui.spacing().item_spacing.y);
+            }
             let hit = theme::search_hit(ui.visuals().dark_mode);
             let c = ui.visuals().text_color();
             if bidi::has_rtl(t) {
@@ -1857,14 +2011,24 @@ impl App {
             } else {
                 t!("details-key-open")
             };
+            let has_nothing = self.results.is_empty() && self.weaker.is_empty();
+            // A search that found nothing leaves nothing to paste.
+            let next = if has_nothing && !self.list.query.is_empty() {
+                ("Esc", t!("popup-key-clear"))
+            } else {
+                (self.cfg.keys.paste.trim(), t!("details-key-paste"))
+            };
             let rows = [
                 (self.opening_keys().unwrap_or_default(), open),
-                (self.cfg.keys.paste.trim(), t!("details-key-paste")),
+                next,
                 ("F1", t!("details-key-all")),
             ];
             let rows: Vec<_> = rows.iter().filter(|(keys, _)| !keys.is_empty()).collect();
             let title = if self.library.items().is_empty() {
                 t!("details-keys-to-start", count = rows.len())
+            } else if has_nothing {
+                // The list beside it has nothing to select.
+                t!("details-nothing-to-show")
             } else {
                 t!("details-select-an-item")
             };
@@ -1939,6 +2103,30 @@ mod tests {
         // The font atlas upload no renderer takes here.
         output.textures_delta.clear();
         (pane, rest)
+    }
+
+    /// A number a little too wide for the pane is a step smaller, on one
+    /// line; one that fits keeps its size, and so does one that needs two
+    /// lines anyway.
+    #[test]
+    fn a_long_number_gets_smaller_only_to_stay_on_one_line() {
+        let ctx = crate::test_ui::window();
+        let size_in = |text: &str, width: f32| {
+            let mut chosen = 0.0;
+            crate::test_ui::frame(&ctx, input(Vec2::new(900.0, 700.0)), |ui| {
+                ui.set_max_width(width);
+                chosen = fitting_size(ui, text);
+            });
+            chosen
+        };
+        let number = "SA44 2000 0001 2345 6789 1234";
+        assert_eq!(size_in(number, 600.0), size::TITLE);
+        assert_eq!(size_in(number, 270.0), size::LARGE);
+        assert_eq!(size_in(number, 150.0), size::TITLE);
+        assert_eq!(
+            size_in("SA44 2000 0001 2345\n6789 1234", 150.0),
+            size::TITLE
+        );
     }
 
     #[test]
@@ -2222,7 +2410,7 @@ mod tests {
         let facts_ending_in_dots = [
             t!("details-characters", count = 7),
             t!("details-words", count = 1),
-            t!("details-has-text"),
+            t!("details-no-text"),
         ];
         let drawn = facts_drawn(&ctx, &facts_ending_in_dots, 800.0);
         for pair in drawn.windows(2) {

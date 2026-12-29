@@ -191,9 +191,9 @@ pub(super) fn found_model_rows_of_both(
 }
 
 /// A model program installed on this PC whose server doesn't answer yet:
-/// that it is installed, that the app waits for its port, and how to start
-/// it: the command, to copy, or opening the app. The command, when its
-/// Copy button was clicked.
+/// that it is installed and not running, with the port the app waits for in
+/// the tip, and how to start it: the command, to copy, or opening the app.
+/// The command, when its Copy button was clicked.
 pub(super) fn installed_card(
     ui: &mut Ui,
     kind: ServerKind,
@@ -217,14 +217,12 @@ pub(super) fn installed_card(
                 icons::logo(ui, kind, 20.0, strong);
                 let installed = t!("settings-program-installed", server = name.as_str());
                 title_lbl(ui, &installed, size::BODY, strong);
-                // In the color of the gray words beside it.
-                super::view::slow_spinner(ui, 12.0, Some(weak));
-                lbl(
-                    ui,
-                    &t!("settings-program-waiting", port = port),
-                    size::SMALL,
-                    weak,
-                );
+                let state = StateChip {
+                    color: Color32::GRAY,
+                    words: t!("settings-program-not-running"),
+                };
+                let chip = state.add_to(ui);
+                tip(chip, &t!("settings-program-waiting", port = port));
             });
         });
     });

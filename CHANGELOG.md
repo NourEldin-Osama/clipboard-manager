@@ -4,6 +4,36 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.18.0
+
+- Ctrl+V in any program can paste your last copy without its Markdown
+  marks and without the spaces around it. Turn it on in Settings,
+  Clipboard, Advanced: Clean what Ctrl+V pastes too (Windows only). Code
+  stays as you copied it.
+- Selected items show their number, and Paste together and Copy together
+  follow it.
+- F1 shows every shortcut on cards by what it is for, with a search and a
+  button to change them.
+- Close all, or Shift+Esc, closes every message at once. Messages no
+  longer cover the popup's buttons, and a delete says what it deleted.
+- Each kind of item has its own color in the filters, rows and cards, and
+  code has one too. Tags get different colors while there are free ones,
+  so a tag may change its color once.
+- A copied color shows its value and a button for its other notation in
+  one block.
+- In the menu beside Paste and Copy, a name says Paste when it pastes and
+  Copy when it only copies.
+- Titles have the whole line in the lists, pictures on cards are sharp,
+  and a click on the picture in the details opens it full screen.
+- Settings show the state of each server and a clear way to fix one that
+  doesn't answer.
+- Arabic: links, code and commands read from the left, as they are
+  written, and menus and their symbols are mirrored properly.
+- Fixed: a copy could be missed when another program read the clipboard
+  at the same moment.
+- Fixed: the app could close when it read and wrote the clipboard at the
+  same moment.
+
 ## 0.17.0
 
 - The menu beside Paste and Copy now offers what fits the item, the

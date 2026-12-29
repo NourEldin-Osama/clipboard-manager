@@ -3,7 +3,7 @@
 //! page.
 
 use super::*;
-use crate::config::{ReadEngine, SearchEngine};
+use crate::config::{ReadEngine, SearchEngine, Server};
 
 /// The choices for how close a meaning match must be: a minimum similarity each.
 fn strictness() -> [(f32, String); 3] {
@@ -94,10 +94,18 @@ impl App {
         section(ui, &t!("settings-meaning-section"), |ui| {
             let engine = d.search_engine;
             meaning_switch(ui, &mut d.search_engine, state);
-            // Why it doesn't work, and Try again.
+            // Why it doesn't work, unless the line above says it all, then
+            // Try again and the way to the server's settings.
             if failing && d.search_engine == SearchEngine::Server {
-                let error = self.search_error.clone();
-                self.failure_row(ui, error, Command::TrySearchAgain);
+                let error = self.search_error.as_ref();
+                let reason = error
+                    .filter(|error| !error.is_unreachable)
+                    .map(|error| error.reason.clone());
+                let server = d
+                    .search_model
+                    .and_then(|at| d.model(at))
+                    .map(|(server, _)| server.clone());
+                self.failure_row(ui, reason, Command::TrySearchAgain, server);
             }
             // Turned on with no model picked yet: the first one there is.
             if d.search_engine != engine && !d.is_model_for(d.search_model, true) {
@@ -111,9 +119,7 @@ impl App {
             // up once. A model still to choose comes first, as its menu did.
             let model_in_use =
                 d.search_engine == SearchEngine::Server && d.is_model_for(d.search_model, true);
-            if d.search_engine == SearchEngine::Off {
-                note(ui, &t!("settings-model-off-note"));
-            } else {
+            if d.search_engine != SearchEngine::Off {
                 if models_for(d, true).is_empty() && !self.servers_list_models(d) {
                     // The state under the switch already says there is no
                     // model yet.
@@ -140,20 +146,17 @@ impl App {
                                     value = format!("{:.2}", min_similarity)
                                 )
                             });
-                        field_look(ui);
-                        let menu = egui::ComboBox::from_id_salt("strict")
-                            .icon(menu_arrow)
-                            .selected_text(txt(&current, size::BODY, None))
-                            .width(MENU_WIDTH)
-                            .show_ui(ui, |ui| {
-                                for (v, l) in choices {
-                                    ui.selectable_value(
-                                        min_similarity,
-                                        v,
-                                        txt(&l, size::BODY, None),
-                                    );
-                                }
-                            });
+                        let menu = setting_menu(ui, "strict", MENU_WIDTH, &current, None).show_ui(
+                            ui,
+                            |ui| {
+                                menu_options(ui, |ui| {
+                                    for (v, l) in choices {
+                                        let words = txt(&l, size::BODY, None);
+                                        ui.selectable_value(min_similarity, v, words);
+                                    }
+                                });
+                            },
+                        );
                         set_choice_name(&menu.response, &row_title(ui), &current);
                     },
                 );
@@ -199,7 +202,10 @@ impl App {
                         // What search does now; the saved choice comes back
                         // with search by meaning.
                         let mut in_use = SearchMode::Keyword;
-                        ui.add_enabled_ui(false, |ui| segmented(ui, &mut in_use, &modes));
+                        let why = t!("settings-search-mode-needs-meaning");
+                        ui.add_enabled_ui(false, |ui| {
+                            segmented_or_why(ui, &mut in_use, &modes, Some(&why))
+                        });
                     } else {
                         segmented(ui, mode, &modes);
                     }
@@ -231,7 +237,7 @@ impl App {
             if let Some((color, words, line)) = reading {
                 reading_state_row(ui, color, &words, &line);
                 if let ReadState::Failed(error) = self.read_state.clone() {
-                    self.failure_row(ui, Some(error), Command::TryReadingAgain);
+                    self.failure_row(ui, Some(error), Command::TryReadingAgain, None);
                 }
             }
             let model_in_use = d.is_model_for(d.read_model, false);
@@ -257,17 +263,29 @@ impl App {
     }
 
     /// What went wrong, all of it and to copy, and Try again, which runs
-    /// `again`: a row of the card.
-    fn failure_row(&mut self, ui: &mut Ui, error: Option<String>, again: Command) {
+    /// `again`: a row of the card. With a `server`, a button that opens its
+    /// settings too.
+    fn failure_row(
+        &mut self,
+        ui: &mut Ui,
+        error: Option<String>,
+        again: Command,
+        server: Option<Server>,
+    ) {
         let mut copy = false;
         let mut retry = false;
-        card_row(ui, false, |ui| {
+        let mut open = false;
+        card_row_joined(ui, |ui| {
             if let Some(error) = &error {
                 copy = error_note(ui, error);
             }
             row(ui, |ui| {
                 let text = t!("settings-try-again");
                 retry = ui.button(txt(&text, size::CONTROL, None)).clicked();
+                if server.is_some() {
+                    let text = t!("settings-meaning-server-settings");
+                    open = ui.button(txt(&text, size::CONTROL, None)).clicked();
+                }
             });
         });
         if let Some(error) = error.filter(|_| copy) {
@@ -275,6 +293,9 @@ impl App {
         }
         if retry {
             self.run(again);
+        }
+        if let Some(server) = server.filter(|_| open) {
+            self.edit_server(server);
         }
     }
 

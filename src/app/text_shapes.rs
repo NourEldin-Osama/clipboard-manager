@@ -628,6 +628,20 @@ impl MenuAction {
             MenuAction::CopyImageText => Icon::ScanText,
         }
     }
+
+    /// More words the menu's search finds the action by, beside its name.
+    pub(super) fn other_words(self) -> Option<String> {
+        let MenuAction::Transform(transform) = self else {
+            return None;
+        };
+        match transform {
+            ClipTransform::JoinComma => Some(t!("menu-words-join-comma")),
+            ClipTransform::EscapeJsonString => Some(t!("menu-words-escape-json")),
+            ClipTransform::UnescapeJsonString => Some(t!("menu-words-unescape-json")),
+            ClipTransform::UrlWithoutQuery => Some(t!("menu-words-url-no-query")),
+            _ => None,
+        }
+    }
 }
 
 /// One grouped entry in the Copy/Paste split-button menu.
@@ -653,6 +667,7 @@ pub(super) struct ItemActions {
     pub(super) text: Arc<str>,
     pub(super) has_ocr: bool,
     pub(super) marks: crate::markdown::Marks,
+    pub(super) pastes: bool,
     pub(super) shapes: Vec<TextShape>,
     pub(super) quick_pills: Vec<QuickPill>,
 }
@@ -1565,7 +1580,13 @@ const LONGEST_BYTES: usize = 128 * 1024;
 /// Builds the grouped Copy/Paste menu entries and max-2 Quick Pills for `it`,
 /// strictly filtered to actions relevant to `it`'s kind and content.
 /// Performs ZERO disk I/O so selecting items on disconnected drives never blocks.
-fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, Vec<QuickPill>) {
+/// With `pastes`, the names of the actions that then paste say Paste.
+fn build_actions(
+    it: &Item,
+    marks: &crate::markdown::Marks,
+    pastes: bool,
+) -> (Vec<TextShape>, Vec<QuickPill>) {
+    let does = if pastes { "paste" } else { "copy" };
     let mut shapes = Vec::new();
     let mut pills: Vec<QuickPill> = Vec::new();
 
@@ -1618,7 +1639,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     add_pill(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyContents),
-                        t!("item-file-copy-contents"),
+                        t!("item-file-copy-contents", does = does),
                     );
                 } else if is_safe_open_pill_ext(path) {
                     add_pill(
@@ -1656,46 +1677,46 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyContents),
-                        t!("item-file-copy-contents"),
+                        t!("item-file-copy-contents", does = does),
                     );
                 }
                 if !is_dir {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyFileHash),
-                        t!("item-file-copy-hash"),
+                        t!("item-file-copy-hash", does = does),
                     );
                 }
                 offer(
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::CopyFileMeta),
-                    t!("item-file-copy-meta"),
+                    t!("item-file-copy-meta", does = does),
                 );
                 if trimmed.contains('\\') {
                     offer(
                         ShapeGroup::FilePaths,
                         MenuAction::Transform(ClipTransform::FileForwardSlashes),
-                        t!("item-file-copy-slashes"),
+                        t!("item-file-copy-slashes", does = does),
                     );
                 }
                 if extra::file_wsl_path(text).is_some() {
                     offer(
                         ShapeGroup::FilePaths,
                         MenuAction::Transform(ClipTransform::FileWslPath),
-                        t!("item-file-copy-wsl"),
+                        t!("item-file-copy-wsl", does = does),
                     );
                 }
                 offer(
                     ShapeGroup::FilePaths,
                     MenuAction::Transform(ClipTransform::FileQuotedPaths),
-                    t!("item-file-copy-quoted"),
+                    t!("item-file-copy-quoted", does = does),
                 );
                 let name_only = file_names_only(text);
                 if name_only != trimmed {
                     offer(
                         ShapeGroup::FilePaths,
                         MenuAction::Transform(ClipTransform::FileNamesOnly),
-                        t!("item-file-copy-names", count = 1),
+                        t!("item-file-copy-names", count = 1, does = does),
                     );
                 }
                 if has_outer_space {
@@ -1751,18 +1772,18 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::FormatConvert,
                         MenuAction::Transform(ClipTransform::JsonToYaml),
-                        t!("item-shape-json-yaml"),
+                        t!("item-shape-json-yaml", does = does),
                     );
                 }
                 offer(
                     ShapeGroup::FormatConvert,
                     MenuAction::Transform(ClipTransform::MarkdownCodeBlock),
-                    t!("item-shape-code-block"),
+                    t!("item-shape-code-block", does = does),
                 );
                 add_pill(
                     ShapeGroup::FormatConvert,
                     MenuAction::Transform(ClipTransform::MarkdownCodeBlock),
-                    t!("item-shape-code-block-short", lang = "json"),
+                    t!("item-shape-code-block-short", does = does),
                 );
                 if has_outer_space {
                     offer(
@@ -1792,7 +1813,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::HashSha256),
-                        t!("item-shape-sha256"),
+                        t!("item-shape-sha256", does = does),
                     );
                 }
                 if trimmed.chars().count() <= crate::paste::MAX_KEYSTROKE_CHARS {
@@ -1805,9 +1826,6 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
             } else if is_code_clip {
                 // Strictly Code options (plus Strip HTML / Strip Markdown / cURL /
                 // Mask Secrets when detected on code snippets).
-                let lang = crate::code_colors::language_label(text)
-                    .map(|l| l.to_ascii_lowercase())
-                    .unwrap_or_else(|| "code".into());
                 if extra::curl_to_json(text).is_some() {
                     add_pill(
                         ShapeGroup::Smart,
@@ -1823,7 +1841,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 offer(
                     ShapeGroup::FormatConvert,
                     MenuAction::Transform(ClipTransform::MarkdownCodeBlock),
-                    t!("item-shape-code-block"),
+                    t!("item-shape-code-block", does = does),
                 );
                 if extra::mask_secrets(text).is_some() {
                     offer(
@@ -1859,7 +1877,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 add_pill(
                     ShapeGroup::FormatConvert,
                     MenuAction::Transform(ClipTransform::MarkdownCodeBlock),
-                    t!("item-shape-code-block-short", lang = lang),
+                    t!("item-shape-code-block-short", does = does),
                 );
                 if has_outer_space {
                     offer(
@@ -1909,7 +1927,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::HashSha256),
-                        t!("item-shape-sha256"),
+                        t!("item-shape-sha256", does = does),
                     );
                 }
                 if trimmed.chars().count() <= crate::paste::MAX_KEYSTROKE_CHARS {
@@ -2088,7 +2106,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::Smart,
                         MenuAction::Transform(ClipTransform::ColorToHsl),
-                        t!("item-shape-color-hsl"),
+                        t!("item-shape-color-hsl", does = does),
                     );
                 }
                 let urls = extract_urls(text);
@@ -2353,7 +2371,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::Developer,
                         MenuAction::Transform(ClipTransform::HashSha256),
-                        t!("item-shape-sha256"),
+                        t!("item-shape-sha256", does = does),
                     );
                 }
                 if !trimmed.is_empty() && !trimmed.contains('\n') && trimmed.len() <= 271 {
@@ -2395,7 +2413,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 offer(
                     ShapeGroup::LinkClean,
                     MenuAction::Transform(ClipTransform::UrlWithoutQuery),
-                    t!("item-shape-url-no-query"),
+                    t!("item-shape-url-no-query", does = does),
                 );
             }
             let decoded = percent_decode(text);
@@ -2443,30 +2461,30 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 offer(
                     ShapeGroup::LinkCopyAs,
                     MenuAction::Transform(ClipTransform::UrlDomain),
-                    t!("item-shape-url-domain"),
+                    t!("item-shape-url-domain", does = does),
                 );
             }
             if extra::url_path(text).is_some() {
                 offer(
                     ShapeGroup::LinkCopyAs,
                     MenuAction::Transform(ClipTransform::UrlPath),
-                    t!("item-shape-url-path"),
+                    t!("item-shape-url-path", does = does),
                 );
             }
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlToMarkdown),
-                t!("item-shape-url-markdown"),
+                t!("item-shape-url-markdown", does = does),
             );
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlToHtml),
-                t!("item-shape-url-html"),
+                t!("item-shape-url-html", does = does),
             );
             offer(
                 ShapeGroup::LinkCopyAs,
                 MenuAction::Transform(ClipTransform::UrlToCurl),
-                t!("item-shape-url-curl"),
+                t!("item-shape-url-curl", does = does),
             );
             offer(
                 ShapeGroup::LinkCopyAs,
@@ -2504,7 +2522,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
             add_pill(
                 ShapeGroup::ImageCopy,
                 MenuAction::Image(ImageAction::CopyBase64DataUrl),
-                t!("item-image-copy-base64-short"),
+                t!("item-image-copy-base64-short", does = does),
             );
             offer(
                 ShapeGroup::ImageCopy,
@@ -2514,12 +2532,12 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
             offer(
                 ShapeGroup::ImageCopy,
                 MenuAction::Image(ImageAction::CopyBase64DataUrl),
-                t!("item-image-copy-base64"),
+                t!("item-image-copy-base64", does = does),
             );
             offer(
                 ShapeGroup::ImageCopy,
                 MenuAction::Image(ImageAction::CopyMarkdownDataUrl),
-                t!("item-image-copy-markdown"),
+                t!("item-image-copy-markdown", does = does),
             );
             offer(
                 ShapeGroup::ImageExport,
@@ -2534,12 +2552,12 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyResized),
-                t!("item-image-copy-resized"),
+                t!("item-image-copy-resized", does = does),
             );
             offer(
                 ShapeGroup::ImageExport,
                 MenuAction::Image(ImageAction::CopyRotated90),
-                t!("item-image-rotate-90"),
+                t!("item-image-rotate-90", does = does),
             );
             offer(
                 ShapeGroup::ImageExport,
@@ -2570,9 +2588,9 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
             let is_single_text = paths_count == 1
                 && first.is_some_and(|p| !looks_like_dir_path(p) && has_text_file_ext(p));
             let path_label = if paths_count > 1 {
-                t!("item-file-copy-paths")
+                t!("item-file-copy-paths", does = does)
             } else {
-                t!("item-file-copy-path")
+                t!("item-file-copy-path", does = does)
             };
             let reveal_label = if is_single_dir {
                 t!("item-path-open-explorer")
@@ -2588,7 +2606,7 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                 add_pill(
                     ShapeGroup::FileActions,
                     MenuAction::File(FileAction::CopyContents),
-                    t!("item-file-copy-contents"),
+                    t!("item-file-copy-contents", does = does),
                 );
             } else if is_single_dir {
                 add_pill(
@@ -2612,26 +2630,26 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
             offer(
                 ShapeGroup::FilePaths,
                 MenuAction::Transform(ClipTransform::FileQuotedPaths),
-                t!("item-file-copy-quoted"),
+                t!("item-file-copy-quoted", does = does),
             );
             if it.text.contains('\\') {
                 offer(
                     ShapeGroup::FilePaths,
                     MenuAction::Transform(ClipTransform::FileForwardSlashes),
-                    t!("item-file-copy-slashes"),
+                    t!("item-file-copy-slashes", does = does),
                 );
             }
             if extra::file_wsl_path(&it.text).is_some() {
                 offer(
                     ShapeGroup::FilePaths,
                     MenuAction::Transform(ClipTransform::FileWslPath),
-                    t!("item-file-copy-wsl"),
+                    t!("item-file-copy-wsl", does = does),
                 );
             }
             offer(
                 ShapeGroup::FilePaths,
                 MenuAction::Transform(ClipTransform::FileNamesOnly),
-                t!("item-file-copy-names", count = paths_count),
+                t!("item-file-copy-names", count = paths_count, does = does),
             );
             if first.is_some() {
                 offer(
@@ -2662,21 +2680,21 @@ fn build_actions(it: &Item, marks: &crate::markdown::Marks) -> (Vec<TextShape>, 
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyContents),
-                        t!("item-file-copy-contents"),
+                        t!("item-file-copy-contents", does = does),
                     );
                 }
                 if paths_count == 1 && !is_single_dir {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyFileHash),
-                        t!("item-file-copy-hash"),
+                        t!("item-file-copy-hash", does = does),
                     );
                 }
                 if paths_count == 1 {
                     offer(
                         ShapeGroup::FileActions,
                         MenuAction::File(FileAction::CopyFileMeta),
-                        t!("item-file-copy-meta"),
+                        t!("item-file-copy-meta", does = does),
                     );
                 }
             }
@@ -2693,21 +2711,24 @@ impl App {
     pub(super) fn item_actions(&mut self, it: &Item) -> Arc<ItemActions> {
         let has_ocr = super::image_text(it).is_some();
         let marks = self.cfg.markdown_marks;
+        let pastes = self.default_paste() == Paste::Yes;
         if let Some(cached) = self.shapes.as_ref() {
             if cached.item_id == it.id
                 && Arc::ptr_eq(&cached.text, &it.text)
                 && cached.has_ocr == has_ocr
                 && cached.marks == marks
+                && cached.pastes == pastes
             {
                 return Arc::clone(cached);
             }
         }
-        let (shapes, quick_pills) = build_actions(it, &marks);
+        let (shapes, quick_pills) = build_actions(it, &marks, pastes);
         let built = Arc::new(ItemActions {
             item_id: it.id,
             text: it.text.clone(),
             has_ocr,
             marks,
+            pastes,
             shapes,
             quick_pills,
         });
@@ -2833,7 +2854,7 @@ impl App {
 
     /// Runs an image export / transform action on the background thread.
     /// Prepares/encodes all pixels BEFORE entering `write_clipboard` so
-    /// `ignore_next` is held only for the final clipboard write.
+    /// the watcher waits only for the final clipboard write.
     pub(super) fn run_image_action(&mut self, id: u64, paste: Paste, action: ImageAction) {
         if action == ImageAction::ReadTextAgain {
             self.run(Command::ReadAgain(id));
@@ -3239,7 +3260,7 @@ mod tests {
     #[test]
     fn json_only_offers_code_and_json_actions_never_prose_case() {
         let it = text_item(r#"{"user":"nour","active":true}"#);
-        let (shapes, pills) = build_actions(&it, &crate::markdown::Marks::default());
+        let (shapes, pills) = build_actions(&it, &crate::markdown::Marks::default(), false);
         let transforms: Vec<ClipTransform> = shapes
             .iter()
             .filter_map(|s| match s.action {
@@ -3257,10 +3278,64 @@ mod tests {
         assert_eq!(pills.len(), 2);
     }
 
+    /// With a program to paste into, the menu's names that said Copy say
+    /// Paste, except those of the actions that only copy.
+    fn check_names_say_what_a_click_does() {
+        let marks = crate::markdown::Marks::default();
+        let mut picture = text_item("");
+        picture.kind = Kind::Image;
+        picture.ocr = Some("Total 540".into());
+        let mut files = text_item("C:\\docs\\a.txt\r\nC:\\docs\\b.txt");
+        files.kind = Kind::Files;
+        let items = [
+            text_item(r#"{"user":"nour","active":true}"#),
+            text_item("C:\\docs\\notes.txt"),
+            text_item("#5865F2"),
+            link_item("https://example.com/a/b?x=1"),
+            picture,
+            files,
+        ];
+        let only_copies = |action| {
+            use ImageAction::{CopyAsFile, CopyCompressedJpeg, CopyCompressedWebp};
+            matches!(
+                action,
+                MenuAction::CopyImageText
+                    | MenuAction::Image(CopyAsFile | CopyCompressedJpeg | CopyCompressedWebp)
+            )
+        };
+        let (copy, paste) = (t!("item-copy"), t!("item-paste"));
+        let mut changed = 0;
+        for item in &items {
+            let names = |pastes| {
+                let (shapes, pills) = build_actions(item, &marks, pastes);
+                let shapes = shapes.into_iter().map(|s| (s.action, s.name));
+                let pills = pills.into_iter().map(|p| (p.action, p.label));
+                shapes.chain(pills).collect::<Vec<_>>()
+            };
+            for ((action, copies), (_, pastes)) in names(false).into_iter().zip(names(true)) {
+                assert!(!copies.starts_with(&paste), "{copies}");
+                if copies.starts_with(&copy) && !only_copies(action) {
+                    assert!(pastes.starts_with(&paste), "{action:?}: {pastes}");
+                    changed += 1;
+                } else {
+                    assert_eq!(copies, pastes, "{action:?}");
+                }
+            }
+        }
+        assert!(changed > 20, "{changed}");
+    }
+
+    crate::test_ui::arabic_test_pair!(
+        names_say_what_a_click_does,
+        names_say_what_a_click_does_right_to_left,
+        names_say_what_a_click_does_in_arabic,
+        check_names_say_what_a_click_does
+    );
+
     #[test]
     fn windows_crlf_does_not_trigger_false_line_transforms_and_stays_crlf() {
         let it = text_item("Alpha\r\nBeta\r\n");
-        let (shapes, _) = build_actions(&it, &crate::markdown::Marks::default());
+        let (shapes, _) = build_actions(&it, &crate::markdown::Marks::default(), false);
         let transforms: Vec<ClipTransform> = shapes
             .iter()
             .filter_map(|s| match s.action {
@@ -3287,11 +3362,11 @@ mod tests {
     #[test]
     fn arabic_options_only_appear_for_arabic_text() {
         let en = text_item("Hello World");
-        let (en_shapes, _) = build_actions(&en, &crate::markdown::Marks::default());
+        let (en_shapes, _) = build_actions(&en, &crate::markdown::Marks::default(), false);
         assert!(!en_shapes.iter().any(|s| s.group == ShapeGroup::Arabic));
 
         let ar = text_item("إجتماع الساعة ٥ النهائى");
-        let (ar_shapes, _) = build_actions(&ar, &crate::markdown::Marks::default());
+        let (ar_shapes, _) = build_actions(&ar, &crate::markdown::Marks::default(), false);
         assert!(ar_shapes.iter().any(|s| s.group == ShapeGroup::Arabic));
         assert_eq!(normalize_arabic("إجتماع النهائى"), "اجتماع النهائي");
         assert_eq!(arabic_to_latin_digits("الساعة ٥:٣٠"), "الساعة 5:30");
@@ -3383,7 +3458,7 @@ mod tests {
         );
 
         let it = link_item(url);
-        let (_, pills) = build_actions(&it, &crate::markdown::Marks::default());
+        let (_, pills) = build_actions(&it, &crate::markdown::Marks::default(), false);
         assert_eq!(
             pills[0].action,
             MenuAction::Transform(ClipTransform::CleanUrl)
@@ -3413,7 +3488,7 @@ mod tests {
         // Copied Windows folder path gets Open in Explorer & Open in Terminal,
         // and does NOT get offered UnescapeJsonString (`C:\new\table`).
         let folder = text_item(r"C:\R&D\new\table");
-        let (shapes, pills) = build_actions(&folder, &crate::markdown::Marks::default());
+        let (shapes, pills) = build_actions(&folder, &crate::markdown::Marks::default(), false);
         assert_eq!(
             pills[0].action,
             MenuAction::File(FileAction::RevealInExplorer)
@@ -3428,7 +3503,7 @@ mod tests {
 
         // Copied file path gets Reveal in Explorer.
         let file = text_item(r"D:\clipboard-manager\Cargo.toml");
-        let (_, file_pills) = build_actions(&file, &crate::markdown::Marks::default());
+        let (_, file_pills) = build_actions(&file, &crate::markdown::Marks::default(), false);
         assert_eq!(
             file_pills[0].action,
             MenuAction::File(FileAction::RevealInExplorer)
@@ -3523,7 +3598,7 @@ mod tests {
             r"C:\Temp\app.jar",
         ] {
             let it = text_item(sample);
-            let (_, pills) = build_actions(&it, &crate::markdown::Marks::default());
+            let (_, pills) = build_actions(&it, &crate::markdown::Marks::default(), false);
             assert_eq!(pills.len(), 1, "unexpected OpenFile pill for {sample}");
             assert_eq!(
                 pills[0].action,
@@ -3532,7 +3607,7 @@ mod tests {
         }
         // Safe passive document types (e.g. PDF) still get the Open file pill.
         let pdf = text_item(r"C:\Docs\report.pdf");
-        let (_, pdf_pills) = build_actions(&pdf, &crate::markdown::Marks::default());
+        let (_, pdf_pills) = build_actions(&pdf, &crate::markdown::Marks::default(), false);
         assert_eq!(pdf_pills.len(), 2);
         assert_eq!(pdf_pills[1].action, MenuAction::File(FileAction::OpenFile));
     }

@@ -48,14 +48,14 @@ fn recording_settings(ui: &mut Ui, d: &mut Config) {
         let merging = d.dedupe;
         let changed = d.dedupe_trimmed != def.dedupe_trimmed;
         // Only the row's content is grayed out: the line above it stays.
-        let reset = card_row(ui, changed, |ui| {
+        let reset = card_row(ui, false, |ui| {
             ui.add_enabled_ui(merging, |ui| {
                 setting_content(
                     ui,
                     &t!("settings-merge-trimmed"),
                     &t!("settings-merge-trimmed-hint"),
                     "",
-                    changed,
+                    false,
                     changed,
                     |ui| {
                         toggle(ui, &mut d.dedupe_trimmed);
@@ -141,7 +141,37 @@ fn advanced_settings(ui: &mut Ui, d: &mut Config) {
                 });
             });
         }
+        if cfg!(windows) {
+            ctrl_v_setting(ui, d);
+        }
     });
+}
+
+/// Ctrl+V in any program cleans the newest copy in the ways above it, so it
+/// is grayed out while both are off.
+fn ctrl_v_setting(ui: &mut Ui, d: &mut Config) {
+    let has_a_way = d.trim_copied_text || d.remove_copied_markdown;
+    let default = Config::default().clean_ctrl_v;
+    let is_changed = d.clean_ctrl_v != default;
+    let reset = card_row(ui, false, |ui| {
+        ui.add_enabled_ui(has_a_way, |ui| {
+            setting_content(
+                ui,
+                &t!("settings-clean-ctrl-v"),
+                &t!("settings-clean-ctrl-v-hint"),
+                &t!("settings-clean-ctrl-v-help"),
+                false,
+                is_changed,
+                |ui| {
+                    toggle(ui, &mut d.clean_ctrl_v);
+                },
+            )
+        })
+        .inner
+    });
+    if reset {
+        d.clean_ctrl_v = default;
+    }
 }
 
 impl App {
@@ -170,15 +200,15 @@ impl App {
                                 .join(",")
                         )
                     };
-                    field_look(ui);
-                    let menu = egui::ComboBox::from_id_salt("history")
-                        .icon(menu_arrow)
-                        .selected_text(txt(&label(*max_items), size::BODY, None))
-                        .width(140.0)
-                        .show_ui(ui, |ui| {
-                            for n in HISTORY_SIZES {
-                                ui.selectable_value(max_items, n, txt(&label(n), size::BODY, None));
-                            }
+                    let chosen = label(*max_items);
+                    let menu =
+                        setting_menu(ui, "history", 140.0, &chosen, None).show_ui(ui, |ui| {
+                            menu_options(ui, |ui| {
+                                for n in HISTORY_SIZES {
+                                    let words = txt(&label(n), size::BODY, None);
+                                    ui.selectable_value(max_items, n, words);
+                                }
+                            });
                         });
                     set_choice_name(&menu.response, &row_title(ui), &label(*max_items));
                 },
@@ -191,16 +221,15 @@ impl App {
                 &mut d.delete_after_days,
                 def.delete_after_days,
                 |ui, days| {
-                    field_look(ui);
-                    let menu = egui::ComboBox::from_id_salt("age")
-                        .icon(menu_arrow)
-                        .selected_text(txt(&age_label(*days), size::BODY, None))
-                        .width(140.0)
-                        .show_ui(ui, |ui| {
+                    let chosen = age_label(*days);
+                    let menu = setting_menu(ui, "age", 140.0, &chosen, None).show_ui(ui, |ui| {
+                        menu_options(ui, |ui| {
                             for n in AGES {
-                                ui.selectable_value(days, n, txt(&age_label(n), size::BODY, None));
+                                let words = txt(&age_label(n), size::BODY, None);
+                                ui.selectable_value(days, n, words);
                             }
                         });
+                    });
                     set_choice_name(&menu.response, &row_title(ui), &age_label(*days));
                 },
             );

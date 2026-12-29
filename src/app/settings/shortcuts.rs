@@ -14,6 +14,9 @@ impl App {
         section(ui, &t!("settings-shortcuts-local"), |ui| {
             self.local_shortcuts(ui, d, &def);
         });
+        section(ui, &t!("settings-shortcuts-fixed"), |ui| {
+            short_rows(ui, fixed_keys);
+        });
         section(ui, &t!("settings-pasting"), |ui| {
             setting_for(
                 ui,
@@ -160,8 +163,10 @@ impl App {
         }
     }
 
-    /// The shortcuts in this window, then the built-in keys.
+    /// The shortcuts in this window that can be changed, after how to
+    /// change one.
     fn local_shortcuts(&mut self, ui: &mut Ui, d: &mut Config, def: &Config) {
+        note(ui, &t!("settings-shortcuts-note"));
         let locals: [(ShortcutField, String, String, String, KeyField); 8] = [
             (
                 ShortcutField::Paste,
@@ -258,34 +263,51 @@ impl App {
                 shortcut::Recorded::Nothing => {}
             }
         }
-        let built_in = [
-            (t!("settings-shortcut-move"), "Up+Down".to_string()),
-            (t!("settings-shortcut-move-grid"), "Left+Right".to_string()),
-            (
-                t!("settings-shortcut-popup-kinds"),
-                "Left+Right".to_string(),
-            ),
-            (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
-            (t!("settings-shortcut-delete-plain"), "Delete".to_string()),
-            (t!("settings-shortcut-undo-delete"), "Ctrl+Z".to_string()),
-            (t!("settings-shortcut-name"), "F2".to_string()),
-            (t!("settings-shortcut-new-text"), "Ctrl+N".to_string()),
-        ]
-        .into_iter()
-        .chain(crate::app::view::select_rows())
-        .chain([
-            (t!("settings-shortcut-menu"), "Shift+F10".to_string()),
-            (t!("settings-shortcut-full-screen"), "F11".to_string()),
-            (t!("settings-shortcut-keys"), "F1".to_string()),
-            (t!("settings-shortcut-escape"), "Escape".to_string()),
-        ]);
-        for (label, keys) in built_in {
-            plain_setting(ui, &label, &t!("settings-shortcut-built-in"), "", |ui| {
-                shortcut::fixed(ui, &keys)
-            });
-        }
-        note(ui, &t!("settings-shortcuts-note"));
     }
+}
+
+/// The keys built into the window: a short row each, with nothing to
+/// change. Neighbours that do the same share a row.
+fn fixed_keys(ui: &mut Ui) {
+    let built_in = [
+        (t!("settings-shortcut-move"), "Up+Down".to_string()),
+        (t!("settings-shortcut-move-grid"), "Left+Right".to_string()),
+        (
+            t!("settings-shortcut-popup-kinds"),
+            "Left+Right".to_string(),
+        ),
+        (t!("settings-shortcut-quick-paste"), t!("quick-paste-keys")),
+        (t!("settings-shortcut-delete-plain"), "Delete".to_string()),
+        (t!("settings-shortcut-undo-delete"), "Ctrl+Z".to_string()),
+        (t!("settings-shortcut-name"), "F2".to_string()),
+        (t!("settings-shortcut-new-text"), "Ctrl+N".to_string()),
+    ]
+    .into_iter()
+    .chain(crate::app::view::select_rows())
+    .chain([
+        (t!("settings-shortcut-menu"), "Shift+F10".to_string()),
+        (t!("settings-shortcut-full-screen"), "F11".to_string()),
+        (t!("settings-shortcut-keys"), "F1".to_string()),
+        (t!("settings-shortcut-escape"), "Escape".to_string()),
+    ]);
+    for (label, keys) in joined(built_in) {
+        plain_setting(ui, &label, "", "", |ui| {
+            shortcut::fixed_short(ui, &keys, &t!("settings-shortcut-built-in"))
+        });
+    }
+}
+
+/// `rows` of an action and its keys, neighbours with the same action joined
+/// into one with the keys of each.
+fn joined(rows: impl Iterator<Item = (String, String)>) -> Vec<(String, Vec<String>)> {
+    let mut all: Vec<(String, Vec<String>)> = Vec::new();
+    for (label, keys) in rows {
+        match all.last_mut() {
+            Some((last, shortcuts)) if *last == label => shortcuts.push(keys),
+            _ => all.push((label, vec![keys])),
+        }
+    }
+    all
 }
 
 /// Whether two of the window's shortcuts are the same keys, however they
@@ -355,6 +377,52 @@ mod tests {
         ] {
             assert!(!is_built_in(keys), "{keys}");
         }
+    }
+
+    /// Neighbours that do the same share a row, and no key is lost.
+    #[test]
+    fn neighbours_that_do_the_same_share_a_row() {
+        let row = |what: &str, keys: &str| (what.to_string(), keys.to_string());
+        let rows = [
+            row("one", "Ctrl+A"),
+            row("two", "Ctrl+B"),
+            row("two", "Ctrl+D"),
+            row("three", "Ctrl+E"),
+        ];
+        let all = joined(rows.clone().into_iter());
+        let keys: Vec<String> = all.iter().flat_map(|(_, keys)| keys.clone()).collect();
+        assert_eq!(keys, rows.map(|(_, keys)| keys));
+        let how_many: Vec<usize> = all.iter().map(|(_, keys)| keys.len()).collect();
+        assert_eq!(how_many, [1, 2, 1]);
+    }
+
+    /// Each fixed key's row is short, and screen readers hear that its keys
+    /// can't be changed.
+    #[test]
+    fn fixed_keys_are_short_rows_that_say_they_stay() {
+        let ctx = crate::test_ui::window();
+        let mut card_rect = Rect::NOTHING;
+        let mut draw = |ui: &mut Ui| {
+            card(ui, |ui| {
+                short_rows(ui, fixed_keys);
+                card_rect = ui.min_rect();
+            });
+        };
+        let input = egui::RawInput::default();
+        crate::test_ui::settings_frame(&ctx, input.clone(), &mut draw);
+        let output = crate::test_ui::settings_frame(&ctx, input, &mut draw);
+        let update = output.platform_output.accesskit_update.expect("a tree");
+        let stays = t!("settings-shortcut-built-in");
+        let rows = update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.value() == Some(stays.as_str()))
+            .count();
+        assert_eq!(rows, 16);
+        assert!(
+            (card_rect.height() - 40.0 * rows as f32).abs() < 1.0,
+            "{card_rect:?}"
+        );
     }
 
     #[test]

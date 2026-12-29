@@ -338,13 +338,33 @@ const FIELD: Vec2 = Vec2::new(170.0, 32.0);
 
 /// A built-in shortcut, laid out like a recorder so the key caps line up.
 pub(super) fn fixed(ui: &mut Ui, s: &str) {
-    let (rect, _) = ui.allocate_exact_size(FIELD, Sense::hover());
+    fixed_in(ui, s, FIELD.y);
+}
+
+/// `fixed` in a place `height` tall.
+fn fixed_in(ui: &mut Ui, s: &str, height: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(FIELD.x, height), Sense::hover());
     let mut inner = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(10.0, 4.0)))
+            .max_rect(rect.shrink2(Vec2::new(10.0, (height - KEYCAP_HEIGHT) / 2.0)))
             .layout(view::row_layout()),
     );
     keycaps(&mut inner, s, true);
+    resp
+}
+
+/// Built-in shortcuts for one action, no taller than their key caps, in a
+/// row that fills from its far end. The last one is laid out as `fixed`
+/// does, the others come before it. Screen readers hear `spoken`.
+pub(super) fn fixed_short(ui: &mut Ui, shortcuts: &[String], spoken: &str) {
+    let Some((last, others)) = shortcuts.split_last() else {
+        return;
+    };
+    let resp = fixed_in(ui, last, KEYCAP_HEIGHT);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, spoken));
+    for keys in others.iter().rev() {
+        keycaps(ui, keys, true);
+    }
 }
 
 /// What the recorder did this frame.

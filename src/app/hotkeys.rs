@@ -69,11 +69,23 @@ pub(super) struct HotkeyIds {
     /// The program in front at each press of `order`, the oldest first,
     /// until the window takes them.
     order_presses: Mutex<Vec<paste::Window>>,
+    /// Ctrl+V, while it pastes the newest copy cleaned (D130).
+    clean_paste: AtomicU64,
+    /// The program in front when `clean_paste` was pressed, until the window
+    /// takes it.
+    clean_press: Mutex<Option<paste::Window>>,
 }
 
 impl HotkeyIds {
     pub(super) fn take_order_presses(&self) -> Vec<paste::Window> {
         std::mem::take(&mut *self.order_presses.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(super) fn take_clean_press(&self) -> Option<paste::Window> {
+        self.clean_press
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 }
 
@@ -82,6 +94,11 @@ const NO_HOTKEY: u64 = u64::MAX;
 /// Win+V, which opens the popup when the setting is on (D109).
 fn win_v_hotkey() -> HotKey {
     HotKey::new(Some(Modifiers::META), Code::KeyV)
+}
+
+/// Ctrl+V, which the app holds while it pastes the newest copy cleaned.
+fn paste_hotkey() -> HotKey {
+    HotKey::new(Some(Modifiers::CONTROL), Code::KeyV)
 }
 
 /// What to show when Windows' list of turned-off Win shortcuts couldn't
@@ -205,10 +222,41 @@ impl App {
                 paste::keep_menu_closed();
                 let mut presses = ids.order_presses.lock().unwrap_or_else(|e| e.into_inner());
                 presses.push(paste::window_in_front());
+            } else if pressed == ids.clean_paste.load(Ordering::SeqCst) {
+                let mut press = ids.clean_press.lock().unwrap_or_else(|e| e.into_inner());
+                *press = Some(paste::window_in_front());
             }
             c.request_repaint();
         }));
         self.hotkey.hotkeys = Some(Hotkeys { manager });
+        // The manager before this one let go of Ctrl+V with the rest.
+        if self.clean_copy.is_some() && !self.hold_ctrl_v(true) {
+            self.clean_copy = None;
+        }
+    }
+
+    /// Takes Ctrl+V from the other programs, or gives it back to them
+    /// (`clean_paste`). Returns whether that worked.
+    pub(super) fn hold_ctrl_v(&self, hold: bool) -> bool {
+        let ids = &self.hotkey.ids;
+        ids.clean_paste.store(NO_HOTKEY, Ordering::SeqCst);
+        // None while a shortcut is being recorded in Settings.
+        let Some(hotkeys) = self.hotkey.hotkeys.as_ref().filter(|_| cfg!(windows)) else {
+            return false;
+        };
+        let key = paste_hotkey();
+        let done = if hold {
+            hotkeys.manager.register(key)
+        } else {
+            hotkeys.manager.unregister(key)
+        };
+        match &done {
+            Ok(()) if hold => ids.clean_paste.store(u64::from(key.id()), Ordering::SeqCst),
+            Ok(()) => {}
+            // Another program may hold it, or a shortcut of the app's own.
+            Err(e) => log::warn!("Ctrl+V for the cleaned copy (held: {hold}): {e}"),
+        }
+        done.is_ok()
     }
 
     /// Takes the shortcut that pastes in order from the other programs, or

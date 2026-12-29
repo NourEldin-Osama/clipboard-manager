@@ -29,12 +29,16 @@ use crate::search::{self, Filter, Hit, Searcher};
 use crate::store::{text_kind, Item, Kind, Origin, Store};
 use crate::tray::{Tray, TrayCmd};
 use crate::update::{self, Release};
-use crate::worker::{Event, Job, Worker};
+use crate::worker::{Event, Job, SearchError, Worker};
 
 /// Thumbnail textures kept; past this the ones shown longest ago go, down
 /// to `THUMBS_KEPT`, so dropping happens now and then, not every frame.
 const MAX_THUMBS: usize = 300;
 const THUMBS_KEPT: usize = 240;
+
+/// The same for the pictures of cards, each with four times the pixels.
+const MAX_CARD_PICTURES: usize = 100;
+const CARD_PICTURES_KEPT: usize = 80;
 
 /// Cached QR code modal state (scannable in-app QR code for links/snippets).
 pub(super) struct QrModal {
@@ -265,6 +269,9 @@ const GLIDE_FOR: Duration = Duration::from_millis(400);
 const GLIDE_TIME: f32 = 0.2;
 /// The key that undoes the newest delete, named on its message's Undo.
 const UNDO_KEYS: &str = "Ctrl+Z";
+
+/// The key that deletes while the search is empty, always on.
+const DELETE_ALONE: &str = "Delete";
 /// The text read in a picture, if there is any.
 fn image_text(it: &Item) -> Option<&Arc<str>> {
     let read = it.ocr.as_ref().filter(|_| it.kind == Kind::Image)?;
@@ -342,6 +349,9 @@ impl Retry {
 }
 
 struct PopupState {
+    /// Where the preview's fixed buttons at the bottom start, in points from
+    /// the popup's top; None while there is no preview. Messages stay above.
+    buttons_top: Option<f32>,
     /// Scroll offset and visible height of the list in the popup.
     list_view: (f32, f32),
     /// Where the popup last opened, in points.
@@ -391,12 +401,29 @@ struct MediaCache {
     thumbs: HashMap<u64, Option<TextureHandle>>,
     /// The frame each image item was last drawn in, for dropping thumbnails.
     thumb_seen: HashMap<u64, u64>,
+    /// The sharper pictures of grid cards, and the frame each was last
+    /// drawn in.
+    card_pictures: HashMap<u64, Option<TextureHandle>>,
+    card_seen: HashMap<u64, u64>,
     preview: Option<(u64, Option<TextureHandle>)>,
     /// The picture shown full screen, while it is.
     viewer: Option<view::Viewer>,
     loader: ImageLoader,
     /// Which paths of the item in the details pane are folders, by item.
     folders_of: Option<(u64, Vec<bool>)>,
+}
+
+impl MediaCache {
+    /// Lets go of the small pictures of an item, for rows and for cards;
+    /// the next time it shows, they are loaded again.
+    fn forget_small(&mut self, id: u64) {
+        self.thumbs.remove(&id);
+        self.thumb_seen.remove(&id);
+        self.loader.forget(id, Size::Thumb);
+        self.card_pictures.remove(&id);
+        self.card_seen.remove(&id);
+        self.loader.forget(id, Size::Card);
+    }
 }
 
 struct HotkeyState {
@@ -467,6 +494,8 @@ pub struct App {
     note: NoteState,
     /// The items waiting to be pasted in order.
     order: Option<PasteOrder>,
+    /// The newest copy, while Ctrl+V pastes it cleaned (D130).
+    clean_copy: Option<CleanCopy>,
     /// Alt+C was pressed and its copy hasn't come yet.
     skip_next_armed: bool,
     /// Until when rows and cards glide to their new places: after a delete
@@ -481,7 +510,7 @@ pub struct App {
     /// Images whose text couldn't be read; they offer Try again.
     ocr_failed: HashSet<u64>,
     /// The last error of search by meaning, until it works again.
-    search_error: Option<String>,
+    search_error: Option<SearchError>,
     /// How reading the text in images went since the reader was chosen.
     read_state: ReadState,
 
@@ -556,6 +585,8 @@ pub struct App {
     edit_focus: bool,
     /// The name being typed for an item, over its content.
     name_input: Option<(u64, String)>,
+    /// Whether naming opened the details pane: Enter or Esc closes it again.
+    naming_opened_details: bool,
     /// Give the name field focus on its next frame (it was just opened).
     name_focus: bool,
     /// Last `(item_id, parsed_query)` scrolled to in the details/preview pane.
@@ -666,6 +697,7 @@ impl App {
         add_fonts(&ctx);
         icons::register(&ctx);
         set_accent(cfg.accent);
+        set_tag_colors(cfg.tag_colors.clone());
         style(&ctx, cfg.dark_panels);
         apply_theme(&ctx, cfg.theme);
 
@@ -738,6 +770,7 @@ impl App {
                 app_icon: None,
             },
             order: None,
+            clean_copy: None,
             skip_next_armed: false,
             glide_until: None,
             undo_history: UndoHistory::default(),
@@ -771,6 +804,8 @@ impl App {
             media: MediaCache {
                 thumbs: HashMap::new(),
                 thumb_seen: HashMap::new(),
+                card_pictures: HashMap::new(),
+                card_seen: HashMap::new(),
                 preview: None,
                 viewer: None,
                 loader: {
@@ -817,6 +852,7 @@ impl App {
             confirm: None,
             list_view: (0.0, 0.0),
             popup: PopupState {
+                buttons_top: None,
                 list_view: (0.0, 0.0),
                 at: None,
                 height: view::POPUP_SIZE.y,
@@ -829,6 +865,7 @@ impl App {
             editing_clip: None,
             edit_focus: false,
             name_input: None,
+            naming_opened_details: false,
             name_focus: false,
             details_scroll_key: None,
             main_list: None,
@@ -1069,6 +1106,16 @@ impl App {
         self.by_key = false;
     }
 
+    /// The keys that delete the selected item now: Delete alone is enough
+    /// while the search is empty.
+    fn delete_keys(&self) -> &str {
+        if self.list.query.is_empty() {
+            DELETE_ALONE
+        } else {
+            &self.cfg.keys.delete
+        }
+    }
+
     /// The key to name in the message after a mouse action, the first time
     /// in this run; `None` after a key press, once it was named, or when
     /// the action has no key.
@@ -1108,12 +1155,13 @@ impl App {
                 // Pinning has no message of its own; this one teaches the key.
                 let keys = self.cfg.keys.pin.clone();
                 if let Some(keys) = self.key_to_teach(&keys) {
-                    let text = if self.library.get(id).is_some_and(|it| it.pinned) {
-                        t!("toast-pinned-key", keys = keys)
+                    if self.library.get(id).is_some_and(|it| it.pinned) {
+                        let text = t!("toast-pinned-key", keys = keys);
+                        self.toast_icon(icons::Icon::PinFilled, text);
                     } else {
-                        t!("toast-unpinned-key", keys = keys)
-                    };
-                    self.toast_for(text, KEY_HINT_FOR);
+                        let text = t!("toast-unpinned-key", keys = keys);
+                        self.toast_icon(icons::Icon::Pin, text);
+                    }
                 }
             }
             Command::Open(id) => {
@@ -1144,7 +1192,7 @@ impl App {
             Command::SaveSkipped(capture) => {
                 // Said first, so a warning the copy brings (the history 90%
                 // full) comes in front of it.
-                self.toast(t!("toast-saved"));
+                self.toast_icon(icons::Icon::Check, t!("toast-saved"));
                 self.record(capture);
             }
             Command::StopSendingImages(key) => self.stop_sending_images(&key),
@@ -1243,7 +1291,7 @@ impl App {
                         });
                     }
                     self.save_config();
-                    self.toast(t!("toast-preset-saved"));
+                    self.toast_icon(icons::Icon::Check, t!("toast-preset-saved"));
                 }
             }
             Command::DeleteCombinePreset(idx) => {
@@ -1297,6 +1345,8 @@ impl App {
     /// A copy from the clipboard: recorded, unless the secret filter or a
     /// rule holds it back.
     fn on_capture(&mut self, capture: Capture) {
+        // What Ctrl+V was held for is not on the clipboard any more.
+        self.leave_ctrl_v();
         let Capture {
             content,
             app,
@@ -1352,6 +1402,7 @@ impl App {
             self.skipped(t!("toast-skipped-rule"), detail, Some(kept));
             return;
         }
+        self.clean_next_paste(&content, formats.is_some());
         self.record(Capture {
             content,
             app,
@@ -1639,6 +1690,14 @@ impl App {
 
     /// Takes in what the background threads finished.
     fn finish(&mut self, done: Done) {
+        if matches!(
+            done,
+            Done::Copied { .. } | Done::CopiedTogether { .. } | Done::TextCopied(_)
+        ) {
+            // The app put something else on the clipboard, and may press
+            // Ctrl+V itself now.
+            self.leave_ctrl_v();
+        }
         match done {
             Done::ImageSaved {
                 mut item,
@@ -1669,16 +1728,16 @@ impl App {
                 } else if how == Paste::No || !paste::exists(target) {
                     let hint = hint
                         .filter(|keys| !keys.trim().is_empty() && self.taught.insert(keys.clone()));
-                    match hint {
-                        Some(keys) => {
-                            self.toast_for(t!("toast-copied-key", keys = keys), KEY_HINT_FOR)
-                        }
-                        None => self.toast(t!("toast-copied")),
-                    }
+                    let text = match hint {
+                        Some(keys) => t!("toast-copied-key", keys = keys),
+                        None => t!("toast-copied"),
+                    };
+                    self.toast_icon(icons::Icon::Check, text);
                 } else if paste::is_out_of_reach(target) {
                     // Windows doesn't let this app press keys there: the
                     // window stays to say so, and the user pastes.
-                    self.toast_for(t!("toast-copied-admin"), Duration::from_secs(8));
+                    let toast = self.toast_with(t!("toast-copied-admin"), Duration::from_secs(8));
+                    toast.icon = Some(icons::Icon::Check);
                 } else {
                     self.win.hide();
                     self.tick_pasted();
@@ -1692,6 +1751,12 @@ impl App {
                 let toast = self.toast_with(t!("toast-paste-failed"), Duration::from_secs(8));
                 toast.on_screen = on_screen;
             }
+            Done::PastedClean { is_blocked: false } => {}
+            Done::PastedClean { is_blocked: true } => {
+                let on_screen = self.note_wanted();
+                let toast = self.toast_with(t!("toast-copied-admin"), Duration::from_secs(8));
+                toast.on_screen = on_screen;
+            }
             Done::Typed => {
                 self.tick_pasted();
             }
@@ -1702,7 +1767,9 @@ impl App {
             }
             Done::Copied { result: Err(e), .. } => self.copy_failed(e),
             Done::CopiedInOrder { id, outcome } => self.finish_in_order(id, outcome),
-            Done::TextCopied(Ok(())) => self.toast(t!("toast-copied-text")),
+            Done::TextCopied(Ok(())) => {
+                self.toast_icon(icons::Icon::Check, t!("toast-copied-text"));
+            }
             Done::CopiedTogether {
                 count,
                 pictures,
@@ -1724,7 +1791,8 @@ impl App {
                     } else {
                         t!("toast-copied-group", count = count)
                     };
-                    self.toast_for(text, Duration::from_secs(4));
+                    let toast = self.toast_with(text, Duration::from_secs(4));
+                    toast.icon = Some(icons::Icon::Check);
                 }
             }
             Done::CopiedTogether { result: Err(e), .. } => self.copy_failed(e),
@@ -1808,6 +1876,8 @@ impl App {
         while let Ok(done) = self.background.done.try_recv() {
             self.finish(done);
         }
+        // Also the tags of a backup, or of the history at the first start.
+        self.color_new_tags();
         while let Ok(e) = self.events.try_recv() {
             match e {
                 Event::Status(s) => self.status = s,
@@ -1939,6 +2009,7 @@ impl App {
             };
             let name = match l.size {
                 Size::Thumb => "thumb",
+                Size::Card => "card",
                 Size::Preview => "preview",
                 Size::Full => "full",
             };
@@ -1951,6 +2022,9 @@ impl App {
             match l.size {
                 Size::Thumb => {
                     self.media.thumbs.insert(l.id, tex);
+                }
+                Size::Card => {
+                    self.media.card_pictures.insert(l.id, tex);
                 }
                 Size::Preview => {
                     // A preview for an item the user already moved past is dropped.
@@ -2033,7 +2107,7 @@ impl App {
                 self.editing_clip = None;
                 self.results_gen = self.results_gen.wrapping_add(1);
                 self.dirty = true;
-                self.toast(t!("toast-clip-saved"));
+                self.toast_icon(icons::Icon::Check, t!("toast-clip-saved"));
             }
             Ok(false) => {
                 self.editing_clip = None;
@@ -2070,10 +2144,24 @@ impl App {
         self.dirty = true;
     }
 
+    /// Gives each tag without a color one, and keeps it in the settings.
+    fn color_new_tags(&mut self) {
+        let tags = self.library.all_tags();
+        let has_color = |tag: &str| self.cfg.tag_colors.contains_key(&tag.to_lowercase());
+        if tags.iter().all(|(tag, _)| has_color(tag)) {
+            return;
+        }
+        let oldest_first = self.library.tags_oldest_first();
+        self.cfg.tag_colors = with_tag_colors(&self.cfg.tag_colors, &oldest_first);
+        set_tag_colors(self.cfg.tag_colors.clone());
+        self.save_config();
+    }
+
     fn add_tags(&mut self, id: u64, input: &str) {
         if let Err(e) = self.library.add_tags(id, input) {
             self.set_error(log_error!("error-saving-item", error = e.to_string()));
         }
+        self.color_new_tags();
         self.dirty = true;
     }
 
@@ -2095,6 +2183,7 @@ impl App {
                 let text = t!("toast-tag-removed", tag = tag, count = ids.len());
                 let toast = self.toast_with(text, DELETED_MESSAGE_FOR);
                 toast.icon = Some(icons::Icon::Tag);
+                toast.icon_color = Some(view::tag_color(tag));
                 let undo = Command::PutTagBack(ids, tag.to_string());
                 toast.action = Some((t!("toast-undo"), undo));
             }
@@ -2132,7 +2221,7 @@ impl App {
             return;
         };
         self.glide();
-        self.media.loader.forget(id, Size::Thumb);
+        self.media.forget_small(id);
         self.drop_stale_tag_filter();
         self.drop_stale_program_filter();
         // Keep the selection on a neighbour: the row that takes its place.
@@ -2144,8 +2233,10 @@ impl App {
                 .get(i.min(self.results.len().saturating_sub(1)))
                 .map(|h| h.id);
         }
-        let keys = self.cfg.keys.delete.clone();
+        let keys = self.delete_keys().to_string();
         let text = match self.key_to_teach(&keys) {
+            // The key's name is the word for the action too: say it is a key.
+            Some(keys) if keys == DELETE_ALONE => t!("toast-deleted-key-alone"),
             Some(keys) => t!("toast-deleted-key", keys = keys),
             None => t!("toast-deleted"),
         };
@@ -2153,11 +2244,16 @@ impl App {
     }
 
     /// Keeps the items of a delete in the undo history, and says `text` in
-    /// a message with Undo.
+    /// a message with Undo; the message of one item names it.
     fn keep_for_undo(&mut self, text: String, removed: Vec<Removed>) {
+        let title = match &removed[..] {
+            [only] => title_without_secret(&only.item),
+            _ => None,
+        };
         let number = self.undo_history.add(removed);
         let toast = self.toast_with(text, DELETED_MESSAGE_FOR);
         toast.icon = Some(icons::Icon::Delete);
+        toast.detail = title;
         toast.action = Some((t!("toast-undo"), Command::UndoDelete(number)));
         self.name_undo_keys();
     }
@@ -2289,6 +2385,24 @@ fn thousands(n: u64) -> String {
         .join(",")
 }
 
+/// The title of an item as rows show it, for a message about it; none when
+/// it shows, or comes from, a text the secret rules would hold back,
+/// whether they are on or not: a message can come up in front of others.
+fn title_without_secret(it: &Item) -> Option<String> {
+    let title = view::row_title(it);
+    // A name shows nothing of the content.
+    let source = match &it.name {
+        Some(_) => None,
+        None if it.kind == Kind::Image => it.ocr.as_deref(),
+        None => Some(it.text.as_ref()),
+    };
+    let shows_secret = [Some(title.as_str()), source]
+        .into_iter()
+        .flatten()
+        .any(crate::privacy::looks_like_secret);
+    (!shows_secret && !title.trim().is_empty()).then_some(title)
+}
+
 /// "Not saved: an API key" and the like.
 fn secret_title(kind: crate::privacy::SecretKind) -> String {
     use crate::privacy::SecretKind;
@@ -2321,18 +2435,13 @@ fn watch_clipboard(ctx: &egui::Context, flags: &Arc<Flags>) -> Receiver<Capture>
     captures
 }
 
-/// Writes to the clipboard from the background thread. The watcher skips
-/// the change this makes instead of recording it as a new copy.
+/// Writes to the clipboard from the background thread. The watcher doesn't
+/// record it as a new copy.
 fn write_clipboard(
     flags: &Flags,
     write: impl FnOnce() -> anyhow::Result<()>,
 ) -> Result<(), CopyError> {
-    flags.ignore_next.store(true, Ordering::SeqCst);
-    let result = write();
-    if result.is_err() {
-        flags.ignore_next.store(false, Ordering::SeqCst);
-    }
-    result.map_err(CopyError::from)
+    flags.write_own(write).map_err(CopyError::from)
 }
 
 /// The message for the llama.cpp servers in use that the app started
@@ -2354,6 +2463,7 @@ fn launcher_gone(toast: &mut Toast, launched: &[(crate::config::Server, crate::l
 mod background;
 mod backup;
 pub(crate) mod bidi;
+mod clean_paste;
 mod hotkeys;
 mod icons;
 mod paste_order;
@@ -2374,6 +2484,7 @@ mod window;
 
 use background::{Background, CopyError, Done};
 use backup::{BackupDialog, BackupJob, BackupStage};
+use clean_paste::CleanCopy;
 use hotkeys::*;
 use paste_order::PasteOrder;
 #[cfg(test)]
@@ -2390,7 +2501,9 @@ use text_shapes::{
 use toasts::*;
 use undo::UndoHistory;
 use updating::*;
-use view::{add_fonts, apply_theme, looks_like_code, set_accent, style};
+use view::{
+    add_fonts, apply_theme, looks_like_code, set_accent, set_tag_colors, style, with_tag_colors,
+};
 #[cfg(test)]
 pub(crate) use view::{add_fonts as test_add_fonts, style as test_style};
 use window::*;
@@ -2399,6 +2512,25 @@ pub(crate) use window::{SMALLEST_WINDOW, WINDOW_SIZE};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The message after a delete names the item, but never with a text the
+    /// secret rules hold back; the name the user gave such an item shows.
+    #[test]
+    fn a_deleted_secret_is_not_named() {
+        let item = |text: &str| Item::new(1, Kind::Text, Origin::Clipboard, text.into());
+        let lunch = title_without_secret(&item("Lunch at noon\nRoom 4B"));
+        assert_eq!(lunch.as_deref(), Some("Lunch at noon"));
+        for text in [
+            "password: hunter2secret",
+            "Keys\npassword: hunter2secret\ntoken ghp_0123456789abcdefghijABCDEFGHIJ456789",
+        ] {
+            let mut secret = item(text);
+            assert_eq!(title_without_secret(&secret), None, "{text}");
+            secret.name = Some("Work login".into());
+            let named = title_without_secret(&secret);
+            assert_eq!(named.as_deref(), Some("Work login"));
+        }
+    }
 
     #[test]
     fn an_indexing_run_grows_with_new_work_and_ends_when_empty() {

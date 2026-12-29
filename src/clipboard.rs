@@ -4,7 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::store::{fnv1a, Formats, ImageFiles, Item, Kind};
@@ -76,11 +76,50 @@ pub struct Flags {
     pub skip_asked: AtomicBool,
     /// Don't record text that looks like a password, API key or token.
     pub skip_secrets: AtomicBool,
+    /// The clipboard's change number after the app's own latest write.
+    own_change: Mutex<Option<u32>>,
+}
+
+impl Flags {
+    /// Writes to the clipboard. The watcher skips the change this makes
+    /// instead of recording it as a new copy.
+    pub fn write_own(&self, write: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        // Held until the change is known, so the watcher waits for it.
+        let mut own_change = self.own_change();
+        write()?;
+        end_change();
+        *own_change = sequence_number();
+        // Without change numbers (Linux, macOS) the next change counts as
+        // the app's own.
+        if own_change.is_none() {
+            self.ignore_next.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    fn own_change(&self) -> MutexGuard<'_, Option<u32>> {
+        self.own_change.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// How long to keep retrying a clipboard that another program holds open.
 /// Browsers and Office can take well over arboard's built-in ~25 ms.
 const BUSY_RETRY_FOR: Duration = Duration::from_secs(2);
+
+/// How long to try again when the clipboard was taken from the app in the
+/// middle of its work. Windows lets a program open it while another has it
+/// open if neither names a window of its own, and arboard names none. After
+/// that the program that copied is taken to offer something it can't give.
+const TAKEN_RETRY_FOR: Duration = Duration::from_millis(300);
+
+/// The app's threads use the clipboard one at a time. Windows lets two of
+/// them have it open at once, and one that empties it frees the memory the
+/// other still reads, which ends the app.
+static TURN: Mutex<()> = Mutex::new(());
+
+fn take_turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Another program held the clipboard open for as long as the app tried
 /// (`BUSY_RETRY_FOR`), so nothing was copied. An error of its own, so the
@@ -132,7 +171,16 @@ fn process_change(
     tx: &Sender<Capture>,
     wake: &impl Fn(),
 ) -> bool {
-    let seq = sequence_number();
+    let (seq, is_own) = {
+        // Waits for a write of the app's own to end.
+        let own_change = flags.own_change();
+        let seq = sequence_number();
+        (seq, seq.is_some() && seq == *own_change)
+    };
+    if is_own {
+        seen.seq = seq;
+        return true;
+    }
     if seq.is_some() && seq == seen.seq {
         return true;
     }
@@ -373,7 +421,7 @@ fn next_copy(
     }
     seen.hash = Some(h);
     if flags.ignore_next.swap(false, Ordering::SeqCst) {
-        log::debug!("skipped one copy (ignore-next or our own copy)");
+        log::debug!("skipped one copy");
         return None;
     }
     if !flags.enabled.load(Ordering::SeqCst) {
@@ -419,13 +467,24 @@ fn next_copy(
     })
 }
 
+/// The text on the clipboard now, read as the watcher reads it; none when it
+/// holds something else.
+pub fn current_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    match read_with_retry(&mut clipboard) {
+        Ok(Some(Captured::Text(text))) => Some(text),
+        _ => None,
+    }
+}
+
 /// Reads the clipboard, backing off while another program holds it open.
 /// `Ok(None)` means there is nothing we record; `Err` means it stayed busy.
 fn read_with_retry(cb: &mut arboard::Clipboard) -> Result<Option<Captured>, arboard::Error> {
     let start = std::time::Instant::now();
     let mut delay = Duration::from_millis(20);
     loop {
-        match read(cb) {
+        let may_be_taken = start.elapsed() < TAKEN_RETRY_FOR;
+        match read(cb, may_be_taken) {
             Err(arboard::Error::ClipboardOccupied) if start.elapsed() < BUSY_RETRY_FOR => {
                 std::thread::sleep(delay);
                 delay = (delay * 2).min(Duration::from_millis(250));
@@ -435,26 +494,37 @@ fn read_with_retry(cb: &mut arboard::Clipboard) -> Result<Option<Captured>, arbo
     }
 }
 
-fn read(cb: &mut arboard::Clipboard) -> Result<Option<Captured>, arboard::Error> {
+/// Reads the clipboard once. With `may_be_taken`, a format that is there but
+/// gives nothing counts as busy: another program took the clipboard.
+fn read(
+    cb: &mut arboard::Clipboard,
+    may_be_taken: bool,
+) -> Result<Option<Captured>, arboard::Error> {
+    let _turn = take_turn();
     // A busy clipboard must be told apart from "this format isn't there".
-    fn check<T>(r: Result<T, arboard::Error>) -> Result<Option<T>, arboard::Error> {
+    fn check<T>(
+        r: Result<T, arboard::Error>,
+        was_taken: impl FnOnce() -> bool,
+    ) -> Result<Option<T>, arboard::Error> {
         match r {
             Ok(v) => Ok(Some(v)),
             Err(arboard::Error::ClipboardOccupied) => Err(arboard::Error::ClipboardOccupied),
+            Err(_) if was_taken() => Err(arboard::Error::ClipboardOccupied),
             Err(_) => Ok(None),
         }
     }
-    if let Some(files) = check(cb.get().file_list())? {
+    let was_taken = |format| move || may_be_taken && is_offered(format);
+    if let Some(files) = check(cb.get().file_list(), was_taken(Format::Files))? {
         if !files.is_empty() {
             return Ok(Some(Captured::Files(files)));
         }
     }
-    if let Some(t) = check(cb.get_text())? {
+    if let Some(t) = check(cb.get_text(), was_taken(Format::Text))? {
         if !t.trim().is_empty() {
             return Ok(Some(Captured::Text(t)));
         }
     }
-    if let Some(img) = check(cb.get_image())? {
+    if let Some(img) = check(cb.get_image(), was_taken(Format::Image))? {
         let (w, h) = (img.width as u32, img.height as u32);
         if let Some(buf) = image::RgbaImage::from_raw(w, h, img.bytes.into_owned()) {
             return Ok(Some(Captured::Image(buf)));
@@ -462,6 +532,57 @@ fn read(cb: &mut arboard::Clipboard) -> Result<Option<Captured>, arboard::Error>
     }
     Ok(None)
 }
+
+/// What the app records from the clipboard.
+#[derive(Clone, Copy)]
+enum Format {
+    Files,
+    Text,
+    Image,
+}
+
+/// Whether the clipboard holds this now. Asking needs no opening, so it
+/// works while another program has the clipboard.
+#[cfg(windows)]
+fn is_offered(format: Format) -> bool {
+    use clipboard_win::{formats, raw};
+    match format {
+        Format::Files => raw::is_format_avail(formats::CF_HDROP),
+        Format::Text => raw::is_format_avail(formats::CF_UNICODETEXT),
+        Format::Image => raw::is_format_avail(formats::CF_DIBV5) || is_named_offered("PNG"),
+    }
+}
+
+#[cfg(not(windows))]
+fn is_offered(_format: Format) -> bool {
+    false
+}
+
+/// Whether the clipboard holds a format that programs know by its name.
+#[cfg(windows)]
+fn is_named_offered(name: &str) -> bool {
+    use clipboard_win::raw;
+    raw::register_format(name).is_some_and(|format| raw::is_format_avail(format.get()))
+}
+
+/// Ends the app's own change for certain, which gives it its last number.
+/// When another program took the clipboard before the app closed it, only
+/// the next one to close it ends the change.
+#[cfg(windows)]
+fn end_change() {
+    use clipboard_win::raw;
+    let _turn = take_turn();
+    let start = Instant::now();
+    while start.elapsed() < TAKEN_RETRY_FOR {
+        if raw::open().is_ok() && raw::close().is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(not(windows))]
+fn end_change() {}
 
 /// Cheap change counter on Windows, so we only read the clipboard when it changed.
 #[cfg(windows)]
@@ -477,18 +598,12 @@ fn sequence_number() -> Option<u32> {
 /// Password managers mark secrets with these formats; never record them.
 #[cfg(windows)]
 fn is_sensitive() -> bool {
-    use clipboard_win::raw;
-    let _guard = match clipboard_win::Clipboard::new_attempts(5) {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
     [
         "ExcludeClipboardContentFromMonitorProcessing",
         "Clipboard Viewer Ignore",
     ]
-    .iter()
-    .filter_map(|n| raw::register_format(n))
-    .any(|f| raw::is_format_avail(f.get()))
+    .into_iter()
+    .any(is_named_offered)
 }
 
 #[cfg(not(windows))]
@@ -566,7 +681,27 @@ const FORMAT_NAMES: [&str; 2] = ["HTML Format", "Rich Text Format"];
 /// they fit in `MAX_FORMATS_BYTES` together.
 #[cfg(windows)]
 fn read_formats() -> Option<Formats> {
+    let start = Instant::now();
+    loop {
+        let found = read_formats_once()?;
+        let was_taken = FORMAT_NAMES
+            .iter()
+            .zip(&found)
+            .any(|(name, data)| data.is_none() && is_named_offered(name));
+        if was_taken && start.elapsed() < TAKEN_RETRY_FOR {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        let [html, rtf] = found;
+        return (html.is_some() || rtf.is_some()).then_some(Formats { html, rtf });
+    }
+}
+
+/// The formats in the order of `FORMAT_NAMES`; none when they are too big.
+#[cfg(windows)]
+fn read_formats_once() -> Option<[Option<Vec<u8>>; 2]> {
     use clipboard_win::raw;
+    let _turn = take_turn();
     let _open = clipboard_win::Clipboard::new_attempts(10).ok()?;
     let mut found = [None, None];
     let mut total = 0;
@@ -586,8 +721,7 @@ fn read_formats() -> Option<Formats> {
             *slot = Some(data);
         }
     }
-    let [html, rtf] = found;
-    (html.is_some() || rtf.is_some()).then_some(Formats { html, rtf })
+    Some(found)
 }
 
 #[cfg(not(windows))]
@@ -599,23 +733,34 @@ fn read_formats() -> Option<Formats> {
 /// app pasted into picks the richest one it understands.
 #[cfg(windows)]
 fn copy_formatted(text: &str, formats: &Formats) -> anyhow::Result<()> {
-    use clipboard_win::{options::NoClear, raw};
-    let start = std::time::Instant::now();
-    let _open = loop {
+    let _turn = take_turn();
+    let start = Instant::now();
+    loop {
+        let waited = start.elapsed();
         match clipboard_win::Clipboard::new_attempts(10) {
-            Ok(open) => break open,
-            Err(_) if start.elapsed() < BUSY_RETRY_FOR => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            Err(_) => return Err(Busy.into()),
+            Ok(_open) => match put_formatted(text, formats) {
+                Ok(()) => return Ok(()),
+                Err(e) if waited >= TAKEN_RETRY_FOR => {
+                    anyhow::bail!("writing to the clipboard: {e}")
+                }
+                Err(_) => {}
+            },
+            Err(_) if waited >= BUSY_RETRY_FOR => return Err(Busy.into()),
+            Err(_) => {}
         }
-    };
-    let failed = |e: clipboard_win::ErrorCode| anyhow::anyhow!("writing to the clipboard: {e}");
-    raw::empty().map_err(failed)?;
-    raw::set_string_with(text, NoClear).map_err(failed)?;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Fills the clipboard, which the app has open.
+#[cfg(windows)]
+fn put_formatted(text: &str, formats: &Formats) -> clipboard_win::SysResult<()> {
+    use clipboard_win::{options::NoClear, raw};
+    raw::empty()?;
+    raw::set_string_with(text, NoClear)?;
     for (name, data) in FORMAT_NAMES.iter().zip([&formats.html, &formats.rtf]) {
         if let (Some(format), Some(data)) = (raw::register_format(name), data) {
-            raw::set_without_clear(format.get(), data).map_err(failed)?;
+            raw::set_without_clear(format.get(), data)?;
         }
     }
     Ok(())
@@ -632,6 +777,7 @@ static WRITER: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
 /// Writes to the clipboard, retrying while another program holds it open.
 fn write(f: impl Fn(&mut arboard::Clipboard) -> Result<(), arboard::Error>) -> anyhow::Result<()> {
+    let _turn = take_turn();
     let mut guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_none() {
         *guard = Some(arboard::Clipboard::new()?);
@@ -649,6 +795,7 @@ fn write(f: impl Fn(&mut arboard::Clipboard) -> Result<(), arboard::Error>) -> a
             Err(arboard::Error::ClipboardOccupied) => {
                 return Err(Busy.into());
             }
+            Err(_) if start.elapsed() < TAKEN_RETRY_FOR => std::thread::sleep(delay),
             Err(e) => return Err(e.into()),
         }
     }
@@ -713,5 +860,95 @@ mod tests {
         assert!(!crashes.too_many(later));
         assert!(!crashes.too_many(later + Duration::from_secs(1)));
         assert!(crashes.too_many(later + Duration::from_secs(2)));
+    }
+
+    /// Gives the test process a clipboard of its own, so the user's is never
+    /// touched. It holds for the whole process.
+    #[cfg(windows)]
+    fn use_own_clipboard() {
+        use std::ffi::c_void;
+        #[link(name = "user32")]
+        extern "system" {
+            fn CreateWindowStationW(
+                name: *const u16,
+                flags: u32,
+                access: u32,
+                security: *const c_void,
+            ) -> *mut c_void;
+            fn SetProcessWindowStation(station: *mut c_void) -> i32;
+        }
+        const ALL_ACCESS: u32 = 0x37F;
+        // SAFETY: Windows makes up the name when there is none, and checks
+        // the handle. The station stays open until the process ends.
+        let is_own = unsafe {
+            let station = CreateWindowStationW(std::ptr::null(), 0, ALL_ACCESS, std::ptr::null());
+            !station.is_null() && SetProcessWindowStation(station) != 0
+        };
+        assert!(is_own, "no clipboard of its own");
+    }
+
+    /// The other program of the test below, in a process of its own.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "a part of every_copy_arrives_while_another_program_reads"]
+    fn another_program_reads() {
+        use_own_clipboard();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            for _ in 0..50 {
+                drop(clipboard_win::Clipboard::new());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Another program that opens the clipboard without a window takes it
+    /// from the app in the middle of a read or a write, and the app itself
+    /// reads it on two threads.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs its own process: it leaves the user's clipboard for its own"]
+    fn every_copy_arrives_while_another_program_reads() {
+        use_own_clipboard();
+        let flags = Arc::new(Flags::default());
+        flags.enabled.store(true, Ordering::SeqCst);
+        let (tx, copies) = std::sync::mpsc::channel();
+        spawn_watcher(flags.clone(), tx, || {});
+        let mut other_program = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact"])
+            .arg("clipboard::tests::another_program_reads")
+            .spawn()
+            .unwrap();
+        std::thread::spawn(|| loop {
+            current_text();
+            std::thread::sleep(Duration::from_millis(1));
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        for number in 0..20 {
+            let text = format!("copy {number}");
+            copy_text(&text).unwrap();
+            let copy = copies.recv_timeout(Duration::from_secs(3));
+            let found = copy.map(|copy| match copy.content {
+                Captured::Text(found) => found,
+                _ => "no text".into(),
+            });
+            assert_eq!(found, Ok(text));
+            // The app's own write is no copy, whether it is read before the
+            // next one or not.
+            flags.write_own(|| copy_text("the app's own")).unwrap();
+            if number % 2 == 0 {
+                std::thread::sleep(SETTLE_FOR * 2);
+            }
+        }
+        flags.ignore_next.store(true, Ordering::SeqCst);
+        flags.write_own(|| copy_text("the app's own")).unwrap();
+        std::thread::sleep(SETTLE_FOR * 3);
+        other_program.kill().unwrap();
+        other_program.wait().unwrap();
+        assert!(copies.try_recv().is_err(), "an own write was recorded");
+        assert!(
+            flags.ignore_next.load(Ordering::SeqCst),
+            "the user's skip is for their own next copy"
+        );
     }
 }

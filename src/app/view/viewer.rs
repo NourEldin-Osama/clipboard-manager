@@ -427,13 +427,16 @@ impl App {
     }
 
     /// A smaller copy of picture `id` already loaded: the details' preview,
-    /// or else the thumbnail.
+    /// or else its card's picture or the thumbnail.
     fn stand_in(&self, id: u64) -> Option<TextureHandle> {
         let preview = match &self.media.preview {
             Some((shown, Some(texture))) if *shown == id => Some(texture.clone()),
             _ => None,
         };
-        preview.or_else(|| self.media.thumbs.get(&id).cloned().flatten())
+        let small = |pictures: &HashMap<u64, Option<TextureHandle>>| pictures.get(&id)?.clone();
+        preview
+            .or_else(|| small(&self.media.card_pictures))
+            .or_else(|| small(&self.media.thumbs))
     }
 
     /// The picture full screen on black, with the arrows and Close over it.

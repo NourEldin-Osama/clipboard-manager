@@ -33,6 +33,18 @@ pub enum Job {
     Probe,
 }
 
+/// An error of search by meaning, in the interface language, as its part of
+/// Settings keeps it.
+#[derive(Clone, Debug)]
+pub struct SearchError {
+    /// What failed and why, as `Event::Error` shows it.
+    pub text: String,
+    /// Why alone: that part of Settings already says what failed.
+    pub reason: String,
+    /// Nothing answered at the server's address.
+    pub is_unreachable: bool,
+}
+
 pub enum Event {
     /// A status line, in the interface language.
     Status(String),
@@ -40,7 +52,7 @@ pub enum Event {
     Error(String),
     /// Search by meaning failed with this error, which `Error` shows too:
     /// its part of Settings keeps it beside its state.
-    SearchFailed(String),
+    SearchFailed(SearchError),
     /// Reading the text in images failed with this error, which `Error`
     /// shows too.
     ReadFailed(String),
@@ -316,7 +328,11 @@ impl State {
     /// A search by meaning error, shown, and kept by its part of Settings.
     fn search_error(&self, text: String, e: &anyhow::Error) {
         self.server_error(text.clone(), e);
-        self.emit(Event::SearchFailed(text));
+        self.emit(Event::SearchFailed(SearchError {
+            text,
+            reason: crate::net::error_text(e),
+            is_unreachable: crate::net::is_unreachable(e),
+        }));
     }
 
     /// A reading error, shown, and kept by its part of Settings.
@@ -1063,7 +1079,11 @@ mod tests {
                 Event::Status(_) => "status",
                 Event::Error(_) => "error",
                 // Its part of Settings keeps the error.
-                Event::SearchFailed(_) => "kept",
+                Event::SearchFailed(e) => {
+                    assert!(e.is_unreachable, "{e:?}");
+                    assert!(e.text.ends_with(&e.reason) && e.text != e.reason, "{e:?}");
+                    "kept"
+                }
                 Event::BackendOff => "off",
                 // The window asks it again later.
                 Event::SearchServer { answering: false } => "not answering",

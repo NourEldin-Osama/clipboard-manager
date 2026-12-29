@@ -288,6 +288,8 @@ impl App {
         for id in ids {
             self.media.thumbs.remove(id);
             self.media.thumb_seen.remove(id);
+            self.media.card_pictures.remove(id);
+            self.media.card_seen.remove(id);
         }
         self.results_gen = self.results_gen.wrapping_add(1);
         self.dirty = true;

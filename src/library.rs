@@ -346,6 +346,20 @@ impl Library {
         self.tags.get_or_init(|| count_tags(&self.items)).clone()
     }
 
+    /// Every tag in use, in lower case, the one on the oldest item first.
+    pub fn tags_oldest_first(&self) -> Vec<String> {
+        let mut oldest: HashMap<String, i64> = HashMap::new();
+        for item in &self.items {
+            for tag in &item.tags {
+                let first = oldest.entry(tag.to_lowercase()).or_insert(item.created);
+                *first = item.created.min(*first);
+            }
+        }
+        let mut tags: Vec<(i64, String)> = oldest.into_iter().map(|(tag, at)| (at, tag)).collect();
+        tags.sort();
+        tags.into_iter().map(|(_, tag)| tag).collect()
+    }
+
     pub fn any_has_tag(&self, tag: &str) -> bool {
         self.items.iter().any(|i| i.has_tag(tag))
     }
@@ -700,6 +714,18 @@ mod tests {
 
     /// Undo after removing a tag everywhere puts it back on the items that
     /// had it, and on no other.
+    #[test]
+    fn the_tag_on_the_oldest_item_comes_first() {
+        let (dir, mut lib) = open("tag-age");
+        for (created, tags) in [(30, "new, Work"), (10, "old"), (20, "work")] {
+            let id = add(&mut lib, &created.to_string(), created);
+            lib.add_tags(id, tags).unwrap();
+        }
+        assert_eq!(lib.tags_oldest_first(), ["old", "work", "new"]);
+        drop(lib);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn a_tag_removed_everywhere_goes_back_on_its_items() {
         let (dir, mut lib) = open("tag-back");

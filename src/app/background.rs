@@ -97,6 +97,9 @@ pub(super) enum Done {
         id: u64,
         outcome: Result<InOrder, CopyError>,
     },
+    /// The user's own Ctrl+V pasted the newest copy cleaned, or Windows
+    /// blocks the app from pressing keys in that program.
+    PastedClean { is_blocked: bool },
     /// Files read by an import, not saved yet.
     Imported(Vec<Item>),
     /// An import has read all its files.
@@ -169,6 +172,16 @@ impl Background {
     /// Runs `task` after the tasks sent before it.
     pub(super) fn run(&self, task: impl FnOnce() -> Done + Send + 'static) {
         let _ = self.tasks.send(Box::new(task));
+    }
+
+    /// Runs `task` at once, on a thread of its own: it can't wait for a
+    /// picture being saved.
+    pub(super) fn run_apart(&self, task: impl FnOnce() -> Done + Send + 'static) {
+        let reply = self.reply.clone();
+        std::thread::spawn(move || {
+            let done = catch_unwind(AssertUnwindSafe(task)).unwrap_or(Done::Crashed);
+            reply.send(done);
+        });
     }
 
     /// Brings `target` to the front and presses Ctrl+V in it, on a thread of

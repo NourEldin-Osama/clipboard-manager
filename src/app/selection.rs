@@ -77,6 +77,13 @@ impl App {
         group
     }
 
+    /// The place of each item of `group` in that order, from 1; none while
+    /// only one item is selected.
+    pub(crate) fn paste_places(&self) -> HashMap<u64, usize> {
+        let group = self.group_as_selected().into_iter();
+        group.zip(1..).collect()
+    }
+
     /// Back to one item selected.
     pub(super) fn clear_marks(&mut self) {
         self.list.marked.clear();
@@ -125,11 +132,13 @@ impl App {
                 self.toggle_pin(id);
             }
         }
-        self.toast(if pin {
-            t!("toast-pinned-group", count = ids.len())
+        if pin {
+            let text = t!("toast-pinned-group", count = ids.len());
+            self.toast_icon(icons::Icon::PinFilled, text);
         } else {
-            t!("toast-unpinned-group", count = ids.len())
-        });
+            let text = t!("toast-unpinned-group", count = ids.len());
+            self.toast_icon(icons::Icon::Pin, text);
+        }
     }
 
     pub(super) fn take_items(&mut self, ids: &[u64]) -> Vec<Removed> {
@@ -150,7 +159,7 @@ impl App {
         let mut removed = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(r) = self.library.take(id) {
-                self.media.loader.forget(id, Size::Thumb);
+                self.media.forget_small(id);
                 removed.push(r);
             }
         }
@@ -215,7 +224,9 @@ impl App {
             self.run(Command::AddTags(id, tags.to_string()));
         }
         let tag = tags.trim().trim_start_matches('#');
-        self.toast(t!("toast-tag-added-group", tag = tag, count = group.len()));
+        let text = t!("toast-tag-added-group", tag = tag, count = group.len());
+        let color = view::tag_color(tag);
+        self.toast_icon(icons::Icon::Tag, text).icon_color = Some(color);
         self.group_tag = None;
     }
 

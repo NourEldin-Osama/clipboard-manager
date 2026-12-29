@@ -463,19 +463,27 @@ impl App {
         } else {
             0.0
         };
+        let turns = self.paste_places();
         // The hover buttons' tips name their keys.
         let keys = self.cfg.keys.clone();
         let quick_way = quick_copy_way(&keys, self.win.previous.load(Ordering::SeqCst));
         // While an item's menu is open, the cards under it stay calm.
         let menu_open = self.item_menu.as_ref().is_some_and(|m| !m.in_popup);
         let frame = ui.ctx().cumulative_pass_nr();
-        let (library, results, thumbs, loader, selected, seen, programs, marked) = (
+        // The thumbnails of rows, unless a card shows more pixels than they
+        // have.
+        let shown_px = (card_w - 2.0 * CARD_PADDING) * ui.pixels_per_point();
+        let media = &mut self.media;
+        let (picture_size, pictures, seen) = if shown_px > crate::images::THUMB_PX as f32 {
+            (Size::Card, &media.card_pictures, &mut media.card_seen)
+        } else {
+            (Size::Thumb, &media.thumbs, &mut media.thumb_seen)
+        };
+        let (library, results, loader, selected, programs, marked) = (
             &self.library,
             &self.results,
-            &self.media.thumbs,
-            &mut self.media.loader,
+            &mut media.loader,
             self.list.selected,
-            &mut self.media.thumb_seen,
             &mut self.programs,
             &self.list.marked,
         );
@@ -528,15 +536,20 @@ impl App {
                 let Some(it) = library.get(hit.id) else {
                     continue;
                 };
-                let thumb = thumb_for(it, thumbs, loader, (&mut *seen, frame));
+                let picture_seen = (&mut *seen, frame);
+                let thumb = small_picture(it, pictures, loader, picture_size, picture_seen);
                 let resp = ui.interact(rect, egui::Id::unique(("card", it.id)), Sense::CLICK);
                 let chosen = Some(it.id) == selected;
                 // Selected alone or together with others.
                 let lit = chosen || marked.contains(&it.id);
                 let program = programs.get_for(it.app.as_deref(), it.program.as_deref());
                 set_item_widget_info(&resp, it, program, hit.by_meaning, lit);
-                let hot = !menu_open && ui.rect_contains_pointer(rect);
+                // The hover buttons act on one item: those selected together
+                // have the bar at the bottom instead.
+                let in_group = marked.len() > 1 && marked.contains(&it.id);
+                let hot = !menu_open && !in_group && ui.rect_contains_pointer(rect);
                 let relevance = relevance_level(hit);
+                let dated = day_headers && Group::of(it, pinned_first) != Group::Pinned;
                 // Code in its colors once they are ready (D95).
                 let colored = (color_code && is_code(it))
                     .then(|| code_colors.of(it))
@@ -554,7 +567,9 @@ impl App {
                     &terms,
                     colored,
                     hit.by_meaning,
+                    dated,
                 );
+                paint_card_turn(ui, rect, it.id, turns.get(&it.id).copied());
                 paint_meaning_chip_tip(ui, it.id, parts.meaning_chip);
                 let mut copied_color = false;
                 if let Some((copy_rect, other_value)) = parts.color_copy {
@@ -812,6 +827,50 @@ mod tests {
         named.name = Some("Reminder".into());
         let body = &card_texts(&named, 210.0)[1];
         assert_eq!(body.1, size::BODY, "{body:?}");
+    }
+
+    /// Each line of code stays on one row of its card, unless a search
+    /// found a word only past the edge; code of one line wraps.
+    #[test]
+    fn code_keeps_its_lines_on_a_card() {
+        let code = "pub fn total(items: &[LineItem], discount: f64) -> f64 {\n    \
+                    items.iter().sum()\n}";
+        let it = Item::new(1, Kind::Text, Origin::Clipboard, code.into());
+        let query = "SELECT name, total FROM orders WHERE total > 1000 ORDER BY total DESC;";
+        let one_line = Item::new(2, Kind::Text, Origin::Clipboard, query.into());
+        in_window(1.0, |ui| {
+            let size = Vec2::new(200.0, 400.0);
+            let shown = |it: &Item, term: &str| {
+                let terms: Vec<String> = [term].iter().map(|t| t.to_string()).collect();
+                let terms = if term.is_empty() { &[][..] } else { &terms[..] };
+                rows(&card_text(ui, it, terms, size, None).0)
+            };
+            assert_eq!(shown(&it, ""), 3);
+            assert_eq!(shown(&it, "total"), 3, "in sight");
+            assert!(shown(&it, "discount") > 3, "past the edge");
+            assert!(shown(&one_line, "") > 1);
+        });
+    }
+
+    /// A card of files has each name on a row of its own, all of them on a
+    /// card as tall as they need, and "…" after the last one that fits on a
+    /// shorter card. A path without an extension counts as a folder.
+    #[test]
+    fn a_card_of_files_has_a_row_for_each_name() {
+        let paths = "C:\\Work\\budget.xlsx\nC:\\Work\\photos\nC:\\Work\\notes.txt";
+        let it = Item::new(1, Kind::Files, Origin::Clipboard, paths.into());
+        let names = |height: f32| {
+            let texts = card_texts(&it, height).into_iter();
+            texts.map(|(text, _)| text).collect::<Vec<String>>()
+        };
+        let mut fitted = 0.0;
+        in_window(1.0, |ui| {
+            fitted = fitted_height(ui, &it, false, 240.0, 210.0)
+        });
+        assert_eq!(names(fitted)[..3], ["budget.xlsx", "photos", "notes.txt"]);
+        assert_eq!(names(fitted - 20.0)[..2], ["budget.xlsx", "photos…"]);
+        let icon = |name: &str| path_icon(std::path::Path::new(name));
+        assert!(icon("budget.xlsx") == Icon::File && icon("photos") == Icon::Folder);
     }
 
     /// A link's card says its site once, with the rest of the address
@@ -1124,7 +1183,7 @@ mod tests {
     }
 
     #[test]
-    fn image_card_draws_ocr_match_strip_during_search() {
+    fn a_pictures_card_shows_the_text_found_in_it() {
         let ctx = crate::test_ui::window_with_icons();
         let white = egui::ColorImage::filled([64, 48], Color32::WHITE);
         let thumb = ctx.load_texture("ocr-img", white, Default::default());
@@ -1151,9 +1210,6 @@ mod tests {
             egui::Shape::Text(t) => t.galley.text().contains("Receipt"),
             _ => false,
         });
-        assert!(
-            has_ocr_text,
-            "expected OCR match snippet strip on image card"
-        );
+        assert!(has_ocr_text, "the words found in the picture");
     }
 }

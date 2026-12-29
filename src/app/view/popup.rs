@@ -12,7 +12,12 @@ pub(in crate::app) const POPUP_SIZE: Vec2 = Vec2::new(760.0, 544.0);
 const LEAST_POPUP_HEIGHT: f32 = 314.0;
 
 /// Width of the reading-end live preview pane inside the quick popup.
-const POPUP_PREVIEW_WIDTH: f32 = 320.0;
+pub(super) const POPUP_PREVIEW_WIDTH: f32 = 320.0;
+
+/// The room for the preview's scroll bar in the pane's margin, beside the
+/// content: as wide as the bar under the pointer. The 2 points the margin
+/// has left keep the bar off the popup's edge.
+const PREVIEW_BAR_ROOM: f32 = 10.0;
 
 /// A button in the popup's bar: how big it is, and its icon.
 const BAR_BUTTON: f32 = 30.0;
@@ -24,6 +29,9 @@ const POPUP_EDGE: i8 = space::MEDIUM as i8;
 
 /// Between two kinds in the popup's bar.
 const KINDS_GAP: f32 = 2.0;
+
+/// The keys that go through the kinds, as their tips name them.
+const KIND_KEYS: &str = "← →";
 
 /// Splits the popup preview's `remaining` area into the scrollable content
 /// area, an optional transform strip (`Trim spaces`, `Strip Markdown`)
@@ -275,17 +283,28 @@ impl App {
             .collect()
     }
 
-    /// A button for each of `kinds`, the chosen one tinted; a click lists
-    /// that kind alone.
+    /// A button for each of `kinds`, its symbol in the kind's color and the
+    /// chosen one tinted too; a click lists that kind alone.
     fn kind_buttons(&mut self, ui: &mut Ui, kinds: &[Filter]) {
         let dark = ui.visuals().dark_mode;
         for &kind in kinds {
             let is_chosen = kind == self.list.filter;
-            let fill = is_chosen.then(|| chip_fill(accent(), dark));
-            let shade = is_chosen.then(|| text_shade(accent(), dark));
+            let color = filter_color(kind);
+            let fill = is_chosen.then(|| chip_fill(color, dark));
+            let shade = if is_chosen {
+                Some(text_shade(color, dark))
+            } else {
+                resting_filter_color(kind, dark)
+            };
             let side = Vec2::splat(BAR_BUTTON);
-            let icon = filter_icon(kind);
-            let button = icon_button_ex(ui, icon, &kind.label(), side, BAR_ICON, fill, shade);
+            let icon = filter_icon(kind, is_chosen);
+            // The arrows go through the kinds until something is typed.
+            let tip = if self.list.query.is_empty() {
+                hint(&kind.label(), &bidi::left_to_right(KIND_KEYS))
+            } else {
+                kind.label()
+            };
+            let button = icon_button_ex(ui, icon, &tip, side, BAR_ICON, fill, shade);
             ui.ctx().accesskit_node_builder(button.id, |node| {
                 node.set_toggled(egui::accesskit::Toggled::from(is_chosen));
             });
@@ -350,16 +369,33 @@ impl App {
             });
     }
 
-    /// The quiet line at the bottom: each key, then what it does. Pasting,
-    /// the numbers and F1 for the rest, so it stays one line; keys turned
-    /// off in Settings are left out.
+    /// The quiet line at the bottom: each key, then what it does. Pasting
+    /// as text, the numbers and F1 for the rest, so it stays one line; keys
+    /// turned off in Settings are left out.
     fn key_hints(&self, ui: &mut Ui) {
         let can_paste = paste::exists(self.win.previous.load(Ordering::SeqCst));
         let found_nothing = self.results.is_empty() && !self.searching;
-        let mut hints = popup_hints(&self.cfg.keys, can_paste);
-        if found_nothing {
-            // Nothing to paste or copy: only the key for all the others.
+        let selected = self.list.selected.and_then(|id| self.library.get(id));
+        let has_text = selected.is_some_and(|it| match it.kind {
+            Kind::Text | Kind::Link => true,
+            Kind::Image => image_text(it).is_some(),
+            Kind::Files => false,
+        });
+        let is_editing = self.list.selected.is_some_and(|id| self.is_editing(id));
+        let mut hints = popup_hints(&self.cfg.keys, can_paste, has_text);
+        if is_editing {
+            // The other keys type into the text now.
+            hints = vec![
+                (super::new_text::SAVE_KEYS.to_string(), t!("popup-key-save")),
+                ("Esc".to_string(), t!("popup-key-cancel")),
+            ];
+        } else if found_nothing {
+            // Nothing to paste or copy: the key that brings the list back,
+            // and the key for all the others.
             hints.drain(..hints.len() - 1);
+            if !self.list.query.is_empty() {
+                hints.insert(0, ("Esc".to_string(), t!("popup-key-clear")));
+            }
         }
         paint_key_hints(ui, &hints);
     }
@@ -397,7 +433,7 @@ impl App {
             } else {
                 (icons::kind(it.kind), it.kind.label())
             };
-            icons::chip(ui, chip_icon, &chip_text, kind_color(it.kind));
+            icons::chip(ui, chip_icon, &chip_text, item_color(&it));
             far(ui, |ui| {
                 lbl(ui, &short_when(it.created), size::SMALL, weak);
                 if let Some(app) = it.app.as_deref() {
@@ -416,15 +452,31 @@ impl App {
         // pills. Quick pills (max 2) sit above the divider line instead.
         let remaining = ui.available_rect_before_wrap();
         let actions = self.item_actions(&it);
-        let transform_h =
-            self.quick_pills_height(ui, &actions.quick_pills, remaining.width(), true);
+        // While the text is edited, only Save and Cancel: the others act on
+        // the text as it was.
+        let is_editing = self.is_editing(it.id);
+        let transform_h = if is_editing {
+            0.0
+        } else {
+            self.quick_pills_height(ui, &actions.quick_pills, remaining.width(), true)
+        };
         let (content_rect, transform_rect, actions_rect) =
             popup_preview_rects(remaining, transform_h);
-        let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
+        self.popup.buttons_top = Some(transform_rect.unwrap_or(actions_rect).top());
+        // The scroll bar floats in the pane's margin, as in the full window's
+        // details, so it never covers the content.
+        let scroll_rect = content_rect.with_max_x(content_rect.right() + PREVIEW_BAR_ROOM);
+        let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect));
         egui::ScrollArea::vertical()
             .id_salt("popup-preview-scroll")
             .auto_shrink([false, false])
             .max_height(content_rect.height())
+            .content_margin(Margin {
+                left: 0,
+                right: PREVIEW_BAR_ROOM as i8,
+                top: 0,
+                bottom: 0,
+            })
             .show(&mut content_ui, |ui| {
                 self.details_content(ui, &it, true);
                 if !it.tags.is_empty() {
@@ -443,6 +495,7 @@ impl App {
                         chips,
                         Pos2::new(row_rect.left(), row_rect.center().y),
                         CARD_CHIP_PADDING,
+                        false,
                         (rtl, row_rect),
                     );
                 }
@@ -458,6 +511,16 @@ impl App {
             Stroke::new(1.0, line_color(dark)),
         );
         actions_ui.add_space(space::SMALL);
+        if is_editing {
+            let end = row_of(&mut actions_ui, details::BUTTON_HEIGHT, |ui| {
+                self.edit_buttons(ui, &it)
+            });
+            ui.advance_cursor_after_rect(remaining);
+            if let Some(end) = end {
+                self.end_edit(end);
+            }
+            return;
+        }
         // The same main button as the full window, with its key and the
         // other ways to copy, then the quiet ones; Delete last.
         let mut ways = self.ways_to_copy(&it);
@@ -607,6 +670,7 @@ impl App {
                     });
                 });
         }
+        self.popup.buttons_top = None;
         // With nothing found there is nothing to preview: the message takes
         // the whole width.
         if !self.results.is_empty() {
@@ -753,11 +817,18 @@ fn popup_place(ctx: &egui::Context) -> Option<Rect> {
     Some(Rect::from_min_size(corner, Vec2::new(POPUP_SIZE.x, height)))
 }
 
-/// The popup's key hints: paste when there is a program to paste into,
-/// else copy, as the status bar does; then the numbers and F1. Keys turned
-/// off in Settings are left out.
-fn popup_hints(keys: &crate::config::Keys, can_paste: bool) -> Vec<(String, String)> {
-    let first = if can_paste {
+/// The popup's key hints. With a program to paste into, the plain text key
+/// for an item that `has_text`, as the main button names its own key, and
+/// paste for others; without one, copy, as the status bar does. Then the
+/// numbers and F1. Keys turned off in Settings are left out.
+fn popup_hints(
+    keys: &crate::config::Keys,
+    can_paste: bool,
+    has_text: bool,
+) -> Vec<(String, String)> {
+    let first = if can_paste && has_text {
+        (keys.paste_plain.clone(), t!("popup-key-plain"))
+    } else if can_paste {
         (keys.paste.clone(), t!("popup-key-paste"))
     } else {
         (keys.copy_only.clone(), t!("popup-key-copy"))
@@ -776,12 +847,22 @@ fn popup_hints(keys: &crate::config::Keys, can_paste: bool) -> Vec<(String, Stri
 mod tests {
     use super::*;
 
-    /// With a program to paste into the first hint is paste, else copy; a
-    /// key turned off goes with its word.
+    /// With a program to paste into, the first hint is the plain text key
+    /// for an item with text and paste for others; without one it is copy
+    /// for both. A key turned off goes with its word.
     #[test]
-    fn the_first_hint_is_paste_only_with_a_program_to_paste_into() {
+    fn the_first_hint_is_as_text_or_paste_only_with_a_program_to_paste_into() {
         let keys = crate::config::Keys::default();
-        let first = |keys: &crate::config::Keys, can_paste| popup_hints(keys, can_paste)[0].clone();
+        assert_eq!(
+            popup_hints(&keys, true, true)[0],
+            (keys.paste_plain.clone(), t!("popup-key-plain"))
+        );
+        assert_eq!(
+            popup_hints(&keys, false, true)[0],
+            (keys.copy_only.clone(), t!("popup-key-copy"))
+        );
+        let first =
+            |keys: &crate::config::Keys, can_paste| popup_hints(keys, can_paste, false)[0].clone();
         assert_eq!(
             first(&keys, true),
             (keys.paste.clone(), t!("popup-key-paste"))
@@ -844,7 +925,7 @@ mod tests {
             .clear();
         let text = |key: &str| crate::i18n::text_in(language, key, None);
         let hints = [
-            ("Enter".to_string(), text("popup-key-paste")),
+            ("Shift+Enter".to_string(), text("popup-key-plain")),
             (text("quick-paste-keys"), text("popup-key-quick")),
             ("F1".to_string(), text("popup-key-all")),
         ];
@@ -867,8 +948,8 @@ mod tests {
                 _ => {}
             }
         }
-        // Enter, Ctrl, 1, to, 9, F1 and the three words.
-        assert_eq!(baselines.len(), 9, "{language:?}");
+        // Shift, Enter, Ctrl, 1, to, 9, F1 and the three words.
+        assert_eq!(baselines.len(), 10, "{language:?}");
         for at in &baselines {
             assert!(
                 (at - baselines[0]).abs() <= 0.5,

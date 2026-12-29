@@ -127,7 +127,11 @@ fn entry_row(ui: &mut Ui, e: &Entry) -> egui::Response {
     let logo: Option<egui::TextureHandle> = None;
     let icon = Some(match logo {
         Some(logo) => MenuIcon::Picture(logo.id()),
-        None => MenuIcon::Glyph(e.action.icon()),
+        // One that can't be used stays gray.
+        None => match e.action.color().filter(|_| e.unavailable.is_none()) {
+            Some(color) => MenuIcon::Colored(e.action.icon(), color),
+            None => MenuIcon::Glyph(e.action.icon()),
+        },
     });
     let Some(why) = &e.unavailable else {
         return menu_entry(ui, &e.text, &e.keys, red, icon);
@@ -146,8 +150,8 @@ impl Action {
     fn icon(&self) -> Icon {
         match self {
             Action::Copy(paste) | Action::CopyGroup(paste) => paste.icon(),
-            Action::CopyImageText => Icon::Text,
-            Action::PasteInOrder => Icon::List,
+            Action::CopyImageText => Icon::ScanText,
+            Action::PasteInOrder => Icon::TextNumberListLtr,
             Action::Pin | Action::PinGroup => Icon::Pin,
             Action::Tag | Action::TagGroup => Icon::Tag,
             Action::Details => Icon::Open,
@@ -158,12 +162,41 @@ impl Action {
             #[cfg(windows)]
             Action::OpenInPhotos => Icon::Image,
             Action::SaveImage => Icon::Save,
-            Action::Name | Action::Edit => Icon::Edit,
+            Action::Name => Icon::Rename,
+            Action::Edit => Icon::Edit,
             Action::Transform(transform) => transform.icon(),
             Action::CopyColorOther(_) => Icon::Copy,
             Action::IgnoreApp(_) => Icon::EyeOff,
             Action::Delete | Action::DeleteGroup => Icon::Delete,
         }
+    }
+
+    /// The colour of its symbol, as in the menu beside Copy, so that no two
+    /// entries beside each other share one. None is the gray of the words:
+    /// for what changes nothing. Delete is red with its words.
+    fn color(&self) -> Option<Color32> {
+        use theme::symbols::*;
+        Some(match self {
+            Action::Copy(paste) | Action::CopyGroup(paste) => paste_way_color(*paste),
+            Action::PasteInOrder => GREEN,
+            // The pin's colour on rows, unless Copy above it has the same.
+            Action::Pin | Action::PinGroup if accent() == paste_way_color(Paste::No) => AMBER,
+            Action::Pin | Action::PinGroup => accent(),
+            Action::Name => VIOLET,
+            Action::Tag | Action::TagGroup => TEAL,
+            // Not the blue of Open in browser, which follows it on a link.
+            Action::Edit => ORANGE,
+            Action::CopyColorOther(_) => ROSE,
+            Action::Transform(transform) => action_color(MenuAction::Transform(*transform)),
+            Action::OpenLink => action_color(MenuAction::OpenLink),
+            Action::CopyImageText => action_color(MenuAction::CopyImageText),
+            Action::ShowInFolder(_) => AMBER,
+            Action::SaveImage => GREEN,
+            Action::Details | Action::ViewFullScreen | Action::IgnoreApp(_) => return None,
+            #[cfg(windows)]
+            Action::OpenInPhotos => return None,
+            Action::Delete | Action::DeleteGroup => return None,
+        })
     }
 }
 
@@ -261,7 +294,7 @@ impl App {
                 rule.push(entry(text, "", Action::IgnoreApp(app.to_string())));
             }
         }
-        let delete = vec![entry(t!("item-delete"), &k.delete, Action::Delete)];
+        let delete = vec![entry(t!("item-delete"), self.delete_keys(), Action::Delete)];
         [main, own, rule, delete]
             .into_iter()
             .filter(|group| !group.is_empty())
@@ -455,7 +488,9 @@ impl App {
                 self.ask_to_ignore_app(&app, &name, in_popup, by_key);
             }
             Action::Delete => self.run(Command::Delete(it.id)),
-            Action::CopyGroup(paste) => self.run(Command::CopyTogether(self.group(), paste)),
+            Action::CopyGroup(paste) => {
+                self.run(Command::CopyTogether(self.group_as_selected(), paste))
+            }
             Action::PasteInOrder => self.run(Command::PasteInOrder(self.group_as_selected())),
             Action::PinGroup => self.run(Command::PinGroup(self.group())),
             Action::TagGroup => self.group_tag = Some(String::new()),
@@ -467,6 +502,48 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Entries that can follow each other have symbols of different colors.
+    #[test]
+    fn neighbours_in_the_menu_have_different_colors() {
+        let folder = || Action::ShowInFolder(PathBuf::new());
+        let transform = Action::Transform;
+        let menus = [
+            vec![
+                Action::Copy(Paste::Yes),
+                Action::Copy(Paste::Plain),
+                Action::Copy(Paste::No),
+                Action::Pin,
+                Action::Name,
+                Action::Tag,
+                Action::Edit,
+                Action::CopyColorOther(String::new()),
+                transform(ClipTransform::StripMarkdown),
+                transform(ClipTransform::Trim),
+                Action::OpenLink,
+            ],
+            // The popup's has no tag, and a plain link's no transform.
+            vec![Action::Name, Action::Edit, Action::OpenLink],
+            vec![Action::Edit, folder()],
+            vec![Action::Edit, transform(ClipTransform::Trim), folder()],
+            vec![Action::SaveImage, Action::CopyImageText],
+            vec![
+                Action::CopyGroup(Paste::Yes),
+                Action::PasteInOrder,
+                Action::CopyGroup(Paste::No),
+                Action::PinGroup,
+                Action::TagGroup,
+            ],
+        ];
+        for (m, menu) in menus.iter().enumerate() {
+            for (n, pair) in menu.windows(2).enumerate() {
+                assert_ne!(pair[0].color(), pair[1].color(), "menu {m}, entry {n}");
+            }
+        }
+        for gray in [Action::Details, Action::ViewFullScreen] {
+            assert_eq!(gray.color(), None, "it changes nothing");
+        }
+    }
 
     /// A formatted text's menu with the usual keys, in the window's
     /// language: the ways to put it back as `App::ways_to_copy` gives

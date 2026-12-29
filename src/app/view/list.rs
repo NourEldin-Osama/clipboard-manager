@@ -290,6 +290,17 @@ pub(super) fn thumb_for(
     loader: &mut ImageLoader,
     seen: (&mut HashMap<u64, u64>, u64),
 ) -> Option<TextureHandle> {
+    small_picture(it, thumbs, loader, Size::Thumb, seen)
+}
+
+/// `thumb_for` for the pictures of `size`, kept in `thumbs`.
+pub(super) fn small_picture(
+    it: &Item,
+    thumbs: &HashMap<u64, Option<TextureHandle>>,
+    loader: &mut ImageLoader,
+    size: Size,
+    seen: (&mut HashMap<u64, u64>, u64),
+) -> Option<TextureHandle> {
     if it.kind == Kind::Image {
         let (seen, frame) = seen;
         seen.insert(it.id, frame);
@@ -297,7 +308,7 @@ pub(super) fn thumb_for(
     match (it.kind, thumbs.get(&it.id), &it.image) {
         (Kind::Image, Some(t), _) => t.clone(),
         (Kind::Image, None, Some(p)) => {
-            loader.request(it.id, p, Size::Thumb);
+            loader.request(it.id, p, size);
             None
         }
         _ => None,
@@ -568,6 +579,12 @@ impl App {
             .as_ref()
             .is_some_and(|m| m.in_popup == in_popup);
         let frame = ui.ctx().cumulative_pass_nr();
+        // The turn of each item selected together with others, from 1.
+        let turns: HashMap<u64, usize> = if in_popup {
+            HashMap::new()
+        } else {
+            self.group_as_selected().into_iter().zip(1..).collect()
+        };
         let (library, results, thumbs, loader, selected, seen, programs, marked) = (
             &self.library,
             &self.results,
@@ -664,7 +681,10 @@ impl App {
                         // Selected alone or together with others.
                         let lit = chosen || (!in_popup && marked.contains(&it.id));
                         set_item_widget_info(&resp, it, program, hit.by_meaning, lit);
-                        let hot = !menu_open && ui.rect_contains_pointer(rect);
+                        // The hover buttons act on one item: those selected together
+                        // have the bar at the bottom instead.
+                        let in_group = !in_popup && marked.len() > 1 && marked.contains(&it.id);
+                        let hot = !menu_open && !in_group && ui.rect_contains_pointer(rect);
                         let chip = paint_row(
                             ui,
                             rect,
@@ -683,6 +703,7 @@ impl App {
                             time_column,
                             if h > row_h { 2 } else { 1 },
                             can_open,
+                            turns.get(&it.id).copied(),
                         );
                         paint_meaning_chip_tip(ui, it.id, chip);
                         picked |= handle_item_clicks(
@@ -813,14 +834,13 @@ impl App {
                 let none = t!("list-no-matches", query = self.list.query.trim());
                 ui.label(txt(&none, size::BODY, Some(strong)));
                 ui.add_space(space::TINY);
+                let meaning_off = matches!(self.backend, BackendState::Off);
                 match (&self.backend, self.cfg.search_mode) {
                     (BackendState::Off, _) => {
-                        lbl(ui, &t!("list-meaning-finds-more"), size::BODY, weak);
-                        if ui
-                            .link(txt(&t!("list-set-up-meaning"), size::BODY, None))
-                            .clicked()
-                        {
-                            self.open_settings(SettingsPage::Search);
+                        lbl(ui, &t!("list-try-other-words"), size::BODY, weak);
+                        let clear = t!("list-clear-search");
+                        if ui.link(txt(&clear, size::BODY, None)).clicked() {
+                            self.clear_search();
                         }
                     }
                     (_, SearchMode::Keyword) => {
@@ -848,6 +868,14 @@ impl App {
                 }
                 self.every_tag_link(ui);
                 self.every_program_link(ui);
+                // Last: a typing mistake needs other words first.
+                if meaning_off {
+                    ui.add_space(space::MEDIUM);
+                    let set_up = t!("list-set-up-meaning");
+                    if ui.link(txt(&set_up, size::BODY, None)).clicked() {
+                        self.open_settings(SettingsPage::Search);
+                    }
+                }
             } else {
                 ui.label(txt(&none_yet(self.list.filter), size::BODY, Some(weak)));
                 self.every_tag_link(ui);
@@ -1002,6 +1030,7 @@ mod tests {
                 column,
                 1,
                 false,
+                None,
             );
         });
         (chip, row)
@@ -1087,6 +1116,7 @@ mod tests {
                         column,
                         1,
                         false,
+                        None,
                     );
                 }
             });
@@ -1210,6 +1240,7 @@ mod tests {
                         column,
                         1,
                         false,
+                        None,
                     );
                 });
                 let mut bars = 0;
@@ -1331,6 +1362,7 @@ mod tests {
                 column,
                 1,
                 false,
+                None,
             );
         });
         let mut painted = Painted {
@@ -1418,6 +1450,7 @@ mod tests {
                     column,
                     1,
                     false,
+                    None,
                 );
             });
             let shown = output.shapes.iter().any(|clipped| match &clipped.shape {
@@ -1665,6 +1698,209 @@ mod tests {
         a_rows_second_line_names_its_program_right_to_left,
         a_rows_second_line_names_its_program_in_arabic,
         check_second_line
+    );
+
+    /// A row selected together with others shows its turn at its start, in
+    /// the kind's place, and still its time.
+    #[test]
+    fn a_row_selected_with_others_shows_its_turn() {
+        let ctx = window_with_icons();
+        let mut it = Item::new(1, Kind::Text, Origin::Clipboard, "Lunch at noon".into());
+        it.app = Some("Teams.exe".into());
+        let hit = Hit {
+            id: 1,
+            closeness: None,
+            weak: false,
+            by_meaning: false,
+        };
+        for compact in [false, true] {
+            let row_h = if compact { 40.0 } else { 58.0 };
+            let row = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(600.0, row_h));
+            let output = frame(&ctx, egui::RawInput::default(), |ui| {
+                let column = time_column(ui, std::iter::once((&it, false)));
+                paint_row(
+                    ui,
+                    row,
+                    false,
+                    &it,
+                    &hit,
+                    None,
+                    None,
+                    true,
+                    compact,
+                    &[],
+                    false,
+                    None,
+                    false,
+                    false,
+                    column,
+                    1,
+                    false,
+                    Some(3),
+                );
+            });
+            let place = |words: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) if text.galley.text() == words => {
+                            Some(text.galley.rect.translate(text.pos.to_vec2()))
+                        }
+                        _ => None,
+                    })
+            };
+            let turn = place("3").expect("the turn");
+            assert!(row.contains_rect(turn), "compact {compact}: {turn:?}");
+            let title = place("Lunch at noon").expect("the title");
+            assert!(turn.right() < title.left(), "compact {compact}: {turn:?}");
+            assert!(place(&row_time(it.created, false)).is_some());
+        }
+    }
+
+    /// The popup names the program only where the fact still fits after it;
+    /// else the program's icon stands alone and the fact shows whole.
+    #[test]
+    fn the_popup_leaves_out_the_program_before_it_cuts_the_fact() {
+        let ctx = window_with_icons();
+        let mut it = Item::new(1, Kind::Text, Origin::Clipboard, "#5865F2".into());
+        it.app = Some("Code.exe".into());
+        it.tags = vec!["design".into()];
+        let program = Program {
+            name: "Visual Studio Code".into(),
+            icon: None,
+        };
+        let second = SecondLine::of_for(&it, Some(&program), false, &[], true).expect("a line");
+        for (width, is_named) in [(250.0, false), (500.0, true)] {
+            let output = frame(&ctx, egui::RawInput::default(), |ui| {
+                let column = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(width, 46.0));
+                second.paint(ui, ui.painter(), LinePlace::at_rest(column), &[], false);
+            });
+            let shows = |words: &str| {
+                output.shapes.iter().any(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => text.galley.text() == words && !text.galley.elided,
+                    _ => false,
+                })
+            };
+            assert_eq!(shows("Visual Studio Code"), is_named, "{width} wide");
+            assert!(shows("rgb(88, 101, 242)"), "{width} wide");
+        }
+    }
+
+    /// A popup's row 410 points wide with a title too long for it: the
+    /// title goes on over the time, which stands on the second line, and
+    /// ends before the pin of a pinned item. A row with one line alone has
+    /// the time beside its title.
+    fn check_the_popups_title_goes_over_the_time() {
+        let ctx = window_with_icons();
+        let rtl = i18n::rtl();
+        // Where a rect starts and ends in reading order.
+        let along = |r: Rect| {
+            if rtl {
+                (-r.right(), -r.left())
+            } else {
+                (r.left(), r.right())
+            }
+        };
+        let row = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(410.0, 46.0));
+        // The title, the time and the pin.
+        let painted = |pinned: bool, app: Option<&str>| {
+            let text = "word ".repeat(40);
+            let mut it = Item::new(1, Kind::Text, Origin::Clipboard, text.into());
+            it.pinned = pinned;
+            it.app = app.map(str::to_string);
+            let hit = Hit {
+                id: 1,
+                closeness: None,
+                weak: false,
+                by_meaning: false,
+            };
+            let output = frame(&ctx, egui::RawInput::default(), |ui| {
+                let column = time_column(ui, std::iter::once((&it, false)));
+                paint_row(
+                    ui,
+                    row,
+                    false,
+                    &it,
+                    &hit,
+                    None,
+                    None,
+                    false,
+                    false,
+                    &[],
+                    true,
+                    None,
+                    false,
+                    false,
+                    column,
+                    1,
+                    false,
+                    None,
+                );
+            });
+            let time = row_time(it.created, false);
+            let time = match bidi::has_rtl(&time) {
+                true => bidi::job(&time, FontId::proportional(size::SMALL), Color32::GRAY).text,
+                false => time,
+            };
+            let (mut title, mut time_at, mut pin) = (None, None, None);
+            for clipped in &output.shapes {
+                match &clipped.shape {
+                    egui::Shape::Text(text) => {
+                        let at = text.galley.rect.translate(text.pos.to_vec2());
+                        if text.galley.text() == time {
+                            time_at = Some(at);
+                        } else if text.galley.text().starts_with("word") {
+                            title = Some(at);
+                        }
+                    }
+                    egui::Shape::Mesh(mesh)
+                        if (mesh.calc_bounds().width() - PIN_SIZE).abs() < 0.01 =>
+                    {
+                        pin = Some(mesh.calc_bounds());
+                    }
+                    _ => {}
+                }
+            }
+            (title.expect("the title"), time_at.expect("the time"), pin)
+        };
+        let (title, time, pin) = painted(false, Some("Teams.exe"));
+        assert!(pin.is_none(), "rtl {rtl}");
+        assert!(
+            along(title).1 > along(time).0,
+            "rtl {rtl}: {title:?} {time:?}"
+        );
+        assert!(
+            along(title).1 <= along(row).1 - ROW_PADDING + 0.5,
+            "rtl {rtl}"
+        );
+        assert!(
+            time.center().y > title.bottom() - 2.0,
+            "rtl {rtl}: {time:?}"
+        );
+        let (title, time, pin) = painted(true, Some("Teams.exe"));
+        let pin = pin.expect("a pin");
+        assert!(
+            along(title).1 <= along(pin).0,
+            "rtl {rtl}: {title:?} {pin:?}"
+        );
+        assert!((along(pin).1 - along(time).1).abs() <= 0.5, "rtl {rtl}");
+        let (title, time, _) = painted(false, None);
+        assert!(
+            along(title).1 <= along(time).0,
+            "rtl {rtl}: {title:?} {time:?}"
+        );
+        assert!(
+            (title.center().y - time.center().y).abs() <= 1.0,
+            "rtl {rtl}"
+        );
+    }
+
+    arabic_test_pair!(
+        the_popups_title_goes_over_the_time,
+        the_popups_title_goes_over_the_time_right_to_left,
+        the_popups_title_goes_over_the_time_in_arabic,
+        check_the_popups_title_goes_over_the_time
     );
 
     /// One line names the first of several files and how many there are,

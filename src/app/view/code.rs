@@ -29,6 +29,13 @@ pub(super) fn code_job(colored: &Colored, font: FontId, color: Color32, dark: bo
     job
 }
 
+/// Gives every line of `job` this height, so code has air between its lines.
+pub(super) fn space_lines(job: &mut LayoutJob, line_height: Option<f32>) {
+    for section in &mut job.sections {
+        section.format.line_height = line_height;
+    }
+}
+
 /// Paints the roles of `colored` into `job`, which lays out the start of
 /// its code, as a card shows it; words found by a search keep their look.
 pub(super) fn color_job(job: &mut LayoutJob, colored: &Colored, dark: bool) {

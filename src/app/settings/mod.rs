@@ -7,14 +7,14 @@ use eframe::egui::{Frame, Margin, Pos2, Rect, Ui};
 use super::icons::{self, Icon};
 use super::shortcut;
 use super::view::{
-    accent, accent_name, button_fill, card_frame, changed_setting, chip, choice_track, chosen_edge,
-    chosen_face, chosen_page, cut_line, divider, enter_in, faint_tint, far, far_layout, flip, lbl,
-    line_color, matches, menu_search_words, menus, note_fill, nothing_matches, paint_option_back,
+    accent, accent_name, button_fill, card_frame, chip, choice_track, chosen_edge, chosen_face,
+    chosen_page, cut_line, divider, enter_in, faint_tint, far, far_layout, flip, lbl, line_color,
+    matches, menu_search_words, menus, note_fill, nothing_matches, open_row, paint_option_back,
     paint_progress, paint_text, part_corners, primary_button, program_row, radius, reveal, row,
     row_layout, row_of, search_hit, set_choice_name, set_name, size, slow_spinner, space,
-    start_anchor, steady_list, switch_edge, text_shade, tip, title_lbl, txt, warning_fill, Field,
-    Reacts, ACCENTS, ACTION_HEIGHT, AMBER, BACK_ARROW, BACK_BUTTON, CARD_CHIP_PADDING, CHIP_SIDE,
-    GREEN, PROGRESS_LINE, RED,
+    start_anchor, steady_list, switch_edge, text_shade, tip, tip_when_unavailable, title_lbl, txt,
+    warning_fill, Field, Reacts, ACCENTS, ACTION_HEIGHT, AMBER, BACK_ARROW, BACK_BUTTON,
+    CARD_CHIP_PADDING, CHIP_SIDE, GREEN, PROGRESS_LINE, RED,
 };
 use super::*;
 use crate::config::{CardHeight, DarkPanels, Density, Language, TextReader, TimeFormat};
@@ -129,6 +129,14 @@ impl App {
             || d.window_hotkey != self.cfg.window_hotkey
             || d.ignore_next_hotkey != self.cfg.ignore_next_hotkey
             || d.paste_order_hotkey != self.cfg.paste_order_hotkey;
+        let cleaning = |cfg: &Config| {
+            let ways = (cfg.trim_copied_text, cfg.remove_copied_markdown);
+            (cfg.clean_ctrl_v, ways, cfg.markdown_marks)
+        };
+        if cleaning(&d) != cleaning(&self.cfg) {
+            // The next copy is cleaned the new way.
+            self.leave_ctrl_v();
+        }
         let reader = d.text_reader();
         if reader != self.cfg.text_reader() {
             self.worker.send(Job::SetTextReader(reader.clone()));
@@ -157,6 +165,7 @@ impl App {
         }
         // Kept by the app itself, not by the page.
         d.history_warned = self.cfg.history_warned;
+        d.tag_colors = self.cfg.tag_colors.clone();
         self.cfg = d;
         self.flags
             .enabled

@@ -1,7 +1,7 @@
 //! Messages at the bottom of the window, in the style of shadcn's Sonner
 //! (D55): a stack at the bottom right (bottom left in Arabic), above the
 //! status bar. The newest is in front and up to two older ones peek out
-//! above it, each a little narrower and fainter; pointing at the stack opens
+//! above it, each a little narrower and darker; pointing at the stack opens
 //! it, and their time stops meanwhile. The cards glide to their new places.
 //! Every message has a close button. The update's message (D65) stays in
 //! the stack until the update is done or closed.
@@ -16,16 +16,20 @@ use super::*;
 const WIDTH: f32 = 356.0;
 /// From the window's side, and from its bottom: above the status bar.
 const EDGE: f32 = 16.0;
+/// In the popup a message stays over the preview, clear of the list.
+const POPUP_WIDTH: f32 = super::popup::POPUP_PREVIEW_WIDTH - EDGE - space::SMALL;
 const ABOVE: f32 = 44.0;
 /// How far each older message peeks out above the one in front of it, and
 /// the gap between them while the stack is open.
 const PEEK: f32 = 12.0;
 const GAP: f32 = 12.0;
 /// How many older messages peek out behind the newest, and how much
-/// narrower and fainter each is than the one in front of it.
+/// narrower and darker each is than the one in front of it. The cards are
+/// solid: nothing of the window shows through them.
 const BEHIND: usize = MAX_TOASTS - 1;
 const NARROWER: f32 = 0.05;
-const FAINTER: f32 = 0.2;
+const DARKER: f32 = 0.034;
+const DARKER_IN_DARK: f32 = 0.15;
 /// How long the cards take to glide to their places: as the stack opens or
 /// closes, and as a message comes or goes.
 const STACK_TIME: f32 = 0.2;
@@ -49,6 +53,12 @@ const CLOSE_ROOM: f32 = 19.0;
 /// How far the close button's target reaches past its icon: 24 points
 /// across, easier to hit than it looks.
 const CLOSE_REACH: f32 = 5.5;
+/// The button under two or more messages that closes them all: its height,
+/// the room beside its cross and words, and the gap over it. The messages
+/// open upwards, so it stays where it is.
+pub(super) const CLOSE_ALL_H: f32 = 28.0;
+const CLOSE_ALL_PAD: f32 = 10.0;
+const CLOSE_ALL_GAP: f32 = 8.0;
 /// Around the download's progress line, which sits under the title.
 const PROGRESS_ABOVE: f32 = 7.0;
 const PROGRESS_BELOW: f32 = 4.0;
@@ -273,20 +283,21 @@ impl App {
                 self.error = None;
             }
         }
-        // Messages on the screen's corner show in the note instead, and a
-        // question only in the window that asked it.
-        let in_window = |t: &Toast| {
-            !t.on_screen
-                && !(popup && t.belongs_to_full_window())
-                && t.question.as_ref().is_none_or(|q| q.in_popup == popup)
-        };
+        let in_window = |t: &Toast| t.shows_in(popup);
         let shown: Vec<&Toast> = self.messages.list.iter().filter(|t| in_window(t)).collect();
         if shown.is_empty() {
             self.messages.hovered = false;
             return;
         }
         let content = ctx.content_rect();
-        let width = WIDTH.min(content.width() - 2.0 * EDGE).max(120.0);
+        // The popup's buttons sit where the full window has its status bar:
+        // there the messages go above the buttons.
+        let above = match self.popup.buttons_top {
+            Some(top) if popup => content.bottom() - top + space::SMALL,
+            _ => ABOVE,
+        };
+        let widest = if popup { POPUP_WIDTH } else { WIDTH };
+        let width = widest.min(content.width() - 2.0 * EDGE).max(120.0);
         let rtl = i18n::rtl();
         let (anchor, x) = if rtl {
             (Align2::LEFT_BOTTOM, EDGE)
@@ -300,21 +311,28 @@ impl App {
         let mut asked = Asked::default();
         let mut stack = Rect::NOTHING;
         let mut gliding = false;
+        let mut close_all = false;
+        let has_close_all = shown.len() > 1;
         egui::Area::new(egui::Id::unique("toasts"))
             .order(egui::Order::Foreground)
-            .anchor(anchor, Vec2::new(x, -ABOVE))
+            .anchor(anchor, Vec2::new(x, -above))
             .show(ctx, |ui| {
                 let laid: Vec<Laid> = shown
                     .iter()
                     .map(|t| lay_out(ui, t, width, showing == Some(t.id), None))
                     .collect();
                 let heights: Vec<f32> = laid.iter().map(|l| l.height).collect();
-                let places = stack_places(&heights, open);
+                let mut places = stack_places(&heights, open);
+                if has_close_all {
+                    for place in &mut places {
+                        place.lift += CLOSE_ALL_H + CLOSE_ALL_GAP;
+                    }
+                }
                 let height = places.iter().map(|p| p.lift + p.height).fold(0.0, f32::max);
                 ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
                 // Placed from the stack's bottom edge, which stays put while
                 // the area takes a frame to follow a new size.
-                stack = stack_rect(content, width, height, rtl);
+                stack = stack_rect(content, Vec2::new(width, height), above, rtl);
                 let ids: Vec<u64> = shown.iter().map(|t| t.id).collect();
                 let on_the_way = glide(ui.ctx(), popup, &ids, &places);
                 gliding = on_the_way != places;
@@ -324,12 +342,19 @@ impl App {
                     let card = place.card(stack).translate(Vec2::new(0.0, shift));
                     ui.scope(|ui| {
                         ui.multiply_opacity(opacity * place.opacity);
-                        paint_card(ui, card);
+                        paint_card(ui, card, place.behind);
                         if place.content > 0.0 {
                             ui.multiply_opacity(place.content);
                             paint_content(ui, card, toast, l, &mut asked, None);
                         }
                     });
+                }
+                if has_close_all {
+                    let id = egui::Id::unique(("toast-close-all", popup));
+                    let button = close_all_button(ui, stack, shown.len(), id, true);
+                    close_all = button.clicked();
+                    let keys = hint(&t!("toast-close-all", count = shown.len()), CLOSE_ALL_KEYS);
+                    tip(button, &keys);
                 }
             });
         self.messages.hovered = ctx.pointer_hover_pos().is_some_and(|p| stack.contains(p));
@@ -381,6 +406,9 @@ impl App {
         }
         if let Some(action) = asked.update {
             self.update_action(action, ctx);
+        }
+        if close_all {
+            self.close_messages(popup);
         }
         ctx.request_repaint_after(Duration::from_millis(100));
     }
@@ -434,6 +462,8 @@ struct Place {
     height: f32,
     /// Its width, as a part of the stack's.
     scale: f32,
+    /// How many cards are in front of it, for its shade.
+    behind: f32,
     opacity: f32,
     /// How much its text and buttons show: not at all on an older card
     /// behind the newest while the stack is closed.
@@ -459,6 +489,7 @@ impl motion::Toward for Place {
             lift: mix(self.lift, to.lift),
             height: mix(self.height, to.height),
             scale: mix(self.scale, to.scale),
+            behind: mix(self.behind, to.behind),
             opacity: mix(self.opacity, to.opacity),
             content: mix(self.content, to.content),
         }
@@ -467,7 +498,7 @@ impl motion::Toward for Place {
 
 /// The places of the cards of messages `heights` tall, the oldest first.
 /// Closed, the newest is in front and up to two older ones peek out above
-/// it, each a little narrower and fainter, as tall as the newest and
+/// it, each a little narrower and darker, as tall as the newest and
 /// blank. Open, all of them show whole, the newest at the bottom.
 fn stack_places(heights: &[f32], open: bool) -> Vec<Place> {
     let Some(&front) = heights.last() else {
@@ -484,6 +515,7 @@ fn stack_places(heights: &[f32], open: bool) -> Vec<Place> {
                     lift,
                     height,
                     scale: 1.0,
+                    behind: 0.0,
                     opacity: 1.0,
                     content: 1.0,
                 };
@@ -495,11 +527,8 @@ fn stack_places(heights: &[f32], open: bool) -> Vec<Place> {
                 lift: PEEK * step,
                 height: front,
                 scale: 1.0 - NARROWER * step,
-                opacity: if behind > BEHIND {
-                    0.0
-                } else {
-                    1.0 - FAINTER * step
-                },
+                behind: step,
+                opacity: if behind > BEHIND { 0.0 } else { 1.0 },
                 content: if behind == 0 { 1.0 } else { 0.0 },
             }
         })
@@ -508,19 +537,19 @@ fn stack_places(heights: &[f32], open: bool) -> Vec<Place> {
     places
 }
 
-/// Where a stack `width` wide and `height` tall goes in a window whose
-/// content is `content`: at the bottom right above the status bar, or the
-/// bottom left in Arabic, as the area that holds it is anchored.
-fn stack_rect(content: Rect, width: f32, height: f32, rtl: bool) -> Rect {
+/// Where a stack `size` big goes in a window whose content is `content`: at
+/// the bottom right, `above` its bottom, or the bottom left in Arabic, as the
+/// area that holds it is anchored.
+fn stack_rect(content: Rect, size: Vec2, above: f32, rtl: bool) -> Rect {
     let left = if rtl {
         content.left() + EDGE
     } else {
-        content.right() - EDGE - width
+        content.right() - EDGE - size.x
     };
-    let bottom = content.bottom() - ABOVE;
+    let bottom = content.bottom() - above;
     Rect::from_min_max(
-        Pos2::new(left, bottom - height),
-        Pos2::new(left + width, bottom),
+        Pos2::new(left, bottom - size.y),
+        Pos2::new(left + size.x, bottom),
     )
 }
 
@@ -537,17 +566,76 @@ fn glide(ctx: &egui::Context, popup: bool, ids: &[u64], places: &[Place]) -> Vec
     motion::glide(ctx, key, ids, places, time)
 }
 
-/// The card behind a message: its shadow, fill and edge.
-fn paint_card(ui: &Ui, rect: Rect) {
-    let v = ui.visuals();
-    let round = CornerRadius::same(radius::MEDIUM);
-    let p = ui.painter();
-    p.add(v.popup_shadow.as_shape(rect, round));
+/// The button that closes all `count` messages, at the far end under them,
+/// in the look of their cards; `floats` gives it their shadow.
+pub(super) fn close_all_button(
+    ui: &mut Ui,
+    stack: Rect,
+    count: usize,
+    id: egui::Id,
+    floats: bool,
+) -> egui::Response {
+    let label = t!("toast-close-all", count = count);
+    let v = ui.visuals().clone();
+    let job = pill_job(&label, size::SMALL, v.text_color(), None);
+    let words = ui.fonts_mut(|f| f.layout_job(job));
+    let width = CLOSE_ALL_PAD + CLOSE + space::TINY + words.size().x + CLOSE_ALL_PAD;
+    let at = Rect::from_min_size(
+        Pos2::new(stack.right() - width, stack.bottom() - CLOSE_ALL_H),
+        Vec2::new(width, CLOSE_ALL_H),
+    );
+    let place = flip(stack, at);
+    let response = ui.interact(place, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let round = CornerRadius::same(radius::ROUND);
     let fill = if v.dark_mode {
         v.window_fill
     } else {
         Color32::WHITE
     };
+    let lit = response.hovered() || response.has_focus();
+    let p = ui.painter();
+    if floats {
+        p.add(v.popup_shadow.as_shape(place, round));
+    }
+    let edge = Stroke::new(1.0, theme::line_color(v.dark_mode));
+    p.rect(place, round, fill, edge, egui::StrokeKind::Inside);
+    if lit {
+        p.rect_filled(place, round, v.widgets.hovered.weak_bg_fill);
+    }
+    // Laid out left to right, then mirrored for Arabic.
+    let cross = Rect::from_min_size(
+        Pos2::new(at.left() + CLOSE_ALL_PAD, at.center().y - CLOSE / 2.0),
+        Vec2::splat(CLOSE),
+    );
+    icons::paint(p, flip(stack, cross), Icon::Close, v.text_color());
+    let words_at = Rect::from_min_size(
+        Pos2::new(
+            cross.right() + space::TINY,
+            at.center().y - words.size().y / 2.0,
+        ),
+        words.size(),
+    );
+    p.galley(flip(stack, words_at).min, words, Color32::PLACEHOLDER);
+    response
+}
+
+/// The keys that close every message.
+pub(super) const CLOSE_ALL_KEYS: &str = "Shift+Escape";
+
+/// The card behind a message: its shadow, fill and edge, darker the more
+/// cards are in front of it (`behind`).
+fn paint_card(ui: &Ui, rect: Rect, behind: f32) {
+    let v = ui.visuals();
+    let round = CornerRadius::same(radius::MEDIUM);
+    let p = ui.painter();
+    p.add(v.popup_shadow.as_shape(rect, round));
+    let (front, darker) = if v.dark_mode {
+        (v.window_fill, DARKER_IN_DARK)
+    } else {
+        (Color32::WHITE, DARKER)
+    };
+    let fill = front.lerp_to_gamma(Color32::BLACK, darker * behind);
     p.rect(
         rect,
         round,
@@ -625,9 +713,11 @@ pub(super) fn lay_out(
         (Some(secret), true) => Some(secret.as_str()),
         _ => toast.detail.as_deref(),
     };
-    // The title and the second line in `text_w`, up to three lines each.
+    // The title and the second line in `text_w`, up to three lines each;
+    // after a delete the second is the item's title, on one line.
+    let detail_rows = if toast.undoes().is_some() { 1 } else { 3 };
     let text_in = |text_w: f32| {
-        let lines = |text: &str, size: f32, color: Color32| {
+        let lines = |text: &str, size: f32, color: Color32, rows: usize| {
             bidi::lines(
                 ui,
                 text,
@@ -636,13 +726,14 @@ pub(super) fn lay_out(
                 color,
                 Color32::TRANSPARENT,
                 text_w,
-                3,
+                rows,
                 None,
             )
         };
-        let title = lines(&toast.text, size::BODY, v.strong_text_color());
-        let detail = second.map_or_else(Vec::new, |d| lines(d, size::SMALL, v.weak_text_color()));
-        (title, detail)
+        let title = lines(&toast.text, size::BODY, v.strong_text_color(), 3);
+        let weak = v.weak_text_color();
+        let detail = second.map(|text| lines(text, size::SMALL, weak, detail_rows));
+        (title, detail.unwrap_or_default())
     };
     // The update's message and a question have their buttons under their
     // text, which takes the whole width.
@@ -702,6 +793,24 @@ fn text_height(
         + gap
 }
 
+/// The color of a message's icon: what happened at a glance, green for
+/// done, red for deleted, amber for held back or a warning.
+fn icon_color(toast: &Toast, v: &egui::Visuals) -> Color32 {
+    if toast.update.as_ref().is_some_and(|parts| parts.red) {
+        return text_shade(RED, v.dark_mode);
+    }
+    let color = match (toast.icon_color, toast.icon) {
+        (Some(color), _) => color,
+        (None, Some(Icon::Check)) => GREEN,
+        (None, Some(Icon::PinFilled)) => accent(),
+        (None, Some(Icon::Pin)) => return v.weak_text_color(),
+        (None, Some(Icon::Delete)) => RED,
+        (None, Some(Icon::Lock | Icon::Warning)) => AMBER,
+        _ => return v.text_color(),
+    };
+    theme::symbol_shade(color, v.dark_mode)
+}
+
 /// Paints a message's icon (or `app_icon`), text, buttons and close button
 /// in its card, mirrored in Arabic, and notes a click on a button or a press
 /// on Show.
@@ -740,12 +849,7 @@ pub(super) fn paint_content(
         paint_spinner(ui, icon_at, v.text_color());
         left += ICON + SPACE;
     } else if let Some(icon) = toast.icon {
-        let color = if parts.is_some_and(|p| p.red) {
-            text_shade(RED, v.dark_mode)
-        } else {
-            v.text_color()
-        };
-        icons::paint(ui.painter(), icon_at, icon, color);
+        icons::paint(ui.painter(), icon_at, icon, icon_color(toast, &v));
         left += ICON + SPACE;
     }
     // The title and the second line, read out as one message.
@@ -976,6 +1080,7 @@ mod tests {
             text: text.into(),
             detail: detail.map(Into::into),
             icon: Some(icons::Icon::Lock),
+            icon_color: None,
             how_long: Duration::from_secs(8),
             shown_for: Duration::ZERO,
             action: button.map(|b| (b.to_string(), Command::ShowWeaker)),
@@ -1587,13 +1692,14 @@ mod tests {
         output.textures_delta.clear();
     }
 
-    /// A place's lift, height, width part, opacity and content, rounded to
-    /// hundredths.
-    fn parts(place: &Place) -> [f32; 5] {
+    /// A place's lift, height, width part, cards in front, opacity and
+    /// content, rounded to hundredths.
+    fn parts(place: &Place) -> [f32; 6] {
         [
             place.lift,
             place.height,
             place.scale,
+            place.behind,
             place.opacity,
             place.content,
         ]
@@ -1601,19 +1707,19 @@ mod tests {
     }
 
     /// Closed, the newest is in front and the two before it peek out above
-    /// it, each narrower, fainter and blank, as tall as the newest; an
+    /// it, each narrower, darker and blank, as tall as the newest; an
     /// older fourth would hide behind them.
     #[test]
     fn the_closed_stack_shows_the_newest_with_two_older_ones_peeking_out() {
         let places = stack_places(&[40.0, 70.0, 52.0, 60.0], false);
-        let parts: Vec<[f32; 5]> = places.iter().map(parts).collect();
+        let parts: Vec<[f32; 6]> = places.iter().map(parts).collect();
         assert_eq!(
             parts,
             [
-                [24.0, 60.0, 0.9, 0.0, 0.0],
-                [24.0, 60.0, 0.9, 0.6, 0.0],
-                [12.0, 60.0, 0.95, 0.8, 0.0],
-                [0.0, 60.0, 1.0, 1.0, 1.0],
+                [24.0, 60.0, 0.9, 2.0, 0.0, 0.0],
+                [24.0, 60.0, 0.9, 2.0, 1.0, 0.0],
+                [12.0, 60.0, 0.95, 1.0, 1.0, 0.0],
+                [0.0, 60.0, 1.0, 0.0, 1.0, 1.0],
             ]
         );
         assert!(stack_places(&[], false).is_empty());
@@ -1624,14 +1730,14 @@ mod tests {
     #[test]
     fn the_open_stack_shows_every_message_whole() {
         let places = stack_places(&[70.0, 52.0, 60.0], true);
-        let parts: Vec<[f32; 5]> = places.iter().map(parts).collect();
+        let parts: Vec<[f32; 6]> = places.iter().map(parts).collect();
         let above_newest = 60.0 + GAP;
         assert_eq!(
             parts,
             [
-                [above_newest + 52.0 + GAP, 70.0, 1.0, 1.0, 1.0],
-                [above_newest, 52.0, 1.0, 1.0, 1.0],
-                [0.0, 60.0, 1.0, 1.0, 1.0],
+                [above_newest + 52.0 + GAP, 70.0, 1.0, 0.0, 1.0, 1.0],
+                [above_newest, 52.0, 1.0, 0.0, 1.0, 1.0],
+                [0.0, 60.0, 1.0, 0.0, 1.0, 1.0],
             ]
         );
     }
@@ -1642,8 +1748,8 @@ mod tests {
     #[test]
     fn the_cards_sit_in_the_window_s_corner_in_both_directions() {
         let content = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
-        let ltr = stack_rect(content, WIDTH, 76.0, false);
-        let rtl = stack_rect(content, WIDTH, 76.0, true);
+        let ltr = stack_rect(content, Vec2::new(WIDTH, 76.0), ABOVE, false);
+        let rtl = stack_rect(content, Vec2::new(WIDTH, 76.0), ABOVE, true);
         assert_eq!((ltr.right(), ltr.bottom()), (1000.0 - EDGE, 700.0 - ABOVE));
         assert_eq!((rtl.left(), rtl.bottom()), (EDGE, 700.0 - ABOVE));
         assert_eq!(
