@@ -315,18 +315,29 @@ fn press_ctrl_v() -> anyhow::Result<()> {
 
 /// Pastes for a user whose own Ctrl+V the app took as a shortcut: they may
 /// still hold both keys. V comes up first, so the program sees a new press
-/// of it, and Ctrl is pressed only when they let go of it already.
+/// of it. The Ctrl is the one on the other side of the keyboard: they can
+/// let go of theirs at any moment, and a V without Ctrl types a letter, while
+/// letting go of theirs for them would turn their next V into one.
 #[cfg(windows)]
 pub fn press_ctrl_v_again() -> anyhow::Result<()> {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_V};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LCONTROL, VK_RCONTROL, VK_V,
+    };
     // SAFETY: GetAsyncKeyState only reads the key's state; a negative value
     // means the key is down.
-    let is_ctrl_held = unsafe { GetAsyncKeyState(VK_CONTROL.into()) } < 0;
-    if is_ctrl_held {
-        press(&[(VK_V, true), (VK_V, false), (VK_V, true)])
+    let is_left_held = unsafe { GetAsyncKeyState(VK_LCONTROL.into()) } < 0;
+    let ctrl = if is_left_held {
+        VK_RCONTROL
     } else {
-        press_ctrl_v()
-    }
+        VK_LCONTROL
+    };
+    press(&[
+        (VK_V, true),
+        (ctrl, false),
+        (VK_V, false),
+        (VK_V, true),
+        (ctrl, true),
+    ])
 }
 
 #[cfg(not(windows))]
@@ -339,8 +350,13 @@ pub fn press_ctrl_v_again() -> anyhow::Result<()> {
 #[cfg(windows)]
 fn press(keys: &[(u16, bool)]) -> anyhow::Result<()> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        MAPVK_VK_TO_VSC,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VK_RCONTROL,
+    };
+    // Both Ctrl keys have the same scan code: this tells the right one.
+    let side = |key| match key {
+        VK_RCONTROL => KEYEVENTF_EXTENDEDKEY,
+        _ => 0,
     };
     let input = |&(key, up): &(u16, bool)| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -349,7 +365,7 @@ fn press(keys: &[(u16, bool)]) -> anyhow::Result<()> {
                 wVk: key,
                 // SAFETY: MapVirtualKeyW only translates a key code.
                 wScan: unsafe { MapVirtualKeyW(key.into(), MAPVK_VK_TO_VSC) } as u16,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                dwFlags: side(key) | if up { KEYEVENTF_KEYUP } else { 0 },
                 ..Default::default()
             },
         },
