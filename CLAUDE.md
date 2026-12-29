@@ -34,6 +34,19 @@ cargo deny check -W unmaintained            # licenses, advisories, duplicates, 
 - The UI can be checked under Xvfb (`xclip` to feed the clipboard, `xdotool` to drive it, `import` to screenshot);
   windows need `xdotool windowfocus` before key presses register.
 
+## Pictures of the UI
+
+- To see or show the app's screens on the maintainer's PC, always use the picture tool in
+  `D:\clipboard-manager-picture-tool`; read its `README.md` first. It builds a copy of this project and draws the real
+  screens without a window, with made-up items: `uv run picture.py shoot en-popup dark-popup ar-popup`, run in its
+  folder. Don't build another tool, and don't photograph the app's window.
+- Take the before pictures before changing the code. A missing screen goes into the tool's `pictures.rs`, not into this
+  repo. When a code change makes the tool stop, fix its `hooks.patch` or `pictures.rs`.
+- At most two agents build at the same time, each with its own `--copy` and `--from`. Don't take pictures while a cargo
+  command runs.
+- Two skills in `.agents/skills` use the tool; read the `SKILL.md` before UI work: `ux-ui-hillclimb` (improve screens in
+  rounds with a council of models) and `visual-first-preview` (show changes as before-and-after pictures).
+
 ## Working on Windows
 
 - Needs Rust 1.95 or newer (egui 0.38 requires it; the release job uses the runner's Rust, or the newest stable when
