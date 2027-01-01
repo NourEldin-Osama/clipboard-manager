@@ -93,13 +93,14 @@ impl App {
         if let Some(at) = self.note.at {
             builder = builder.with_position(at);
         }
+        // Before it is first drawn: the title bar has to be off by then.
+        if self.note.window_handle.is_none() {
+            self.note.window_handle = find_own_window(&title);
+        }
         ctx.show_viewport_immediate(note_id(), builder, |ui, _| self.note_ui(ui));
         // winit writes a window's whole extended style again each time one
         // of its own flags changes, which drops the note's: it is checked in
         // every frame.
-        if self.note.window_handle.is_none() {
-            self.note.window_handle = find_own_window(&title);
-        }
         if let Some(handle) = self.note.window_handle {
             if !keep_quiet(handle) {
                 self.note.window_handle = None;
@@ -241,9 +242,9 @@ pub(super) fn is_window_alive(handle: isize) -> bool {
     unsafe { IsWindow(hwnd) != 0 }
 }
 
-/// This app's own window with this title, as Windows' handle for it, given
-/// Windows 11's round corners. The style changes in `keep_quiet` leave
-/// those as they are.
+/// This app's own small window with this title, as Windows' handle for it,
+/// given Windows 11's round corners and with its hidden title bar taken
+/// off. The style changes in `keep_quiet` leave both as they are.
 #[cfg(windows)]
 pub(super) fn find_own_window(title: &str) -> Option<isize> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -296,7 +297,86 @@ pub(super) fn find_own_window(title: &str) -> Option<isize> {
             size_of::<i32>() as u32,
         );
     }
+    take_title_bar_off(search.found);
     Some(search.found as isize)
+}
+
+/// Names `keep_title_bar_off` among the procedures a window may have.
+#[cfg(windows)]
+const TITLE_BAR_OFF: usize = 1;
+
+/// A window style without the title bar, as Windows' own popups have it.
+#[cfg(windows)]
+fn without_title_bar(style: u32) -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WS_CAPTION, WS_POPUP};
+    (style & !WS_CAPTION) | WS_POPUP
+}
+
+/// Takes the title bar out of a window's style and keeps it out. winit only
+/// hides it, and with some graphics drivers OpenGL still leaves room for
+/// it: the window's content lands lower and further right than its buttons
+/// are, beside a black band (D132).
+#[cfg(windows)]
+fn take_title_bar_off(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMNCRP_ENABLED, DWMWA_NCRENDERING_POLICY,
+    };
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    let policy = DWMNCRP_ENABLED;
+    // SAFETY: plain Win32 calls on this app's own window, on the thread that
+    // made it; `policy` is alive for the whole call that reads it.
+    unsafe {
+        // Windows gives a window without a title bar no shadow by itself.
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY as u32,
+            (&policy as *const i32).cast(),
+            size_of::<i32>() as u32,
+        );
+        SetWindowSubclass(hwnd, Some(keep_title_bar_off), TITLE_BAR_OFF, 0);
+        let style = without_title_bar(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
+        // Windows works out the window's frame again only when told to.
+        let only_the_frame =
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, only_the_frame);
+    }
+}
+
+/// winit writes a window's whole style again each time one of its flags
+/// changes, such as when it shows: the title bar is taken out of each new
+/// style before Windows uses it, so no frame is drawn with it.
+#[cfg(windows)]
+unsafe extern "system" fn keep_title_bar_off(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    message: u32,
+    which: usize,
+    data: isize,
+    id: usize,
+    _: usize,
+) -> isize {
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING,
+    };
+    if message == WM_STYLECHANGING && which as i32 == GWL_STYLE {
+        // SAFETY: with this message `data` points to the new style, which the
+        // window may change.
+        let styles = unsafe { &mut *(data as *mut STYLESTRUCT) };
+        styles.styleNew = without_title_bar(styles.styleNew);
+    }
+    // SAFETY: the message goes on unchanged to the window's own procedure,
+    // and this one is removed with the window's last message.
+    unsafe {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(keep_title_bar_off), id);
+        }
+        DefSubclassProc(hwnd, message, which, data)
+    }
 }
 
 /// Makes a window of the app one that a click doesn't bring to the front, so
@@ -333,4 +413,71 @@ pub(super) fn find_own_window(_title: &str) -> Option<isize> {
 #[cfg(not(windows))]
 pub(super) fn keep_quiet(_handle: isize) -> bool {
     true
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
+        SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, WS_CAPTION, WS_CLIPSIBLINGS, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    };
+
+    /// The room Windows keeps for the frame, at the left and on top.
+    fn frame_room(hwnd: HWND) -> (i32, i32) {
+        let mut window = RECT::default();
+        let mut content = POINT::default();
+        // SAFETY: plain calls with local out values on the test's own window.
+        unsafe {
+            assert_ne!(GetWindowRect(hwnd, &mut window), 0);
+            assert_ne!(ClientToScreen(hwnd, &mut content), 0);
+        }
+        (content.x - window.left, content.y - window.top)
+    }
+
+    /// winit's style for a window without a title bar still has one, and
+    /// winit writes it again whenever the window shows or hides.
+    #[test]
+    fn the_hidden_title_bar_stays_off_when_the_style_is_written_again() {
+        let winit_style = WS_CAPTION | WS_CLIPSIBLINGS | WS_SYSMENU | WS_MINIMIZEBOX;
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let nothing = std::ptr::null_mut();
+        let style_of = |hwnd| unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 };
+        // SAFETY: a window of the test's own, never shown, used only on this
+        // thread and destroyed at the end.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                winit_style,
+                100,
+                100,
+                400,
+                300,
+                nothing,
+                nothing,
+                nothing,
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let (left, top) = frame_room(hwnd);
+            assert!(left > 0 && top > 20, "a title bar to begin with");
+
+            take_title_bar_off(hwnd);
+            assert_eq!(style_of(hwnd) & WS_CAPTION, 0);
+            assert_eq!(frame_room(hwnd), (0, 0));
+
+            let again = winit_style | WS_MAXIMIZEBOX;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, again as isize);
+            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, nothing, 0, 0, 0, 0, flags);
+            assert_eq!(style_of(hwnd), without_title_bar(again));
+            assert_eq!(frame_room(hwnd), (0, 0));
+            assert_ne!(DestroyWindow(hwnd), 0);
+        }
+    }
 }

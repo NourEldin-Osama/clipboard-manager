@@ -135,13 +135,14 @@ impl App {
         if let Some(at) = order.at {
             builder = builder.with_position(at);
         }
+        // Before it is first drawn: the title bar has to be off by then.
+        if order.window_handle.is_none() {
+            order.window_handle = find_own_window(&title);
+        }
         ctx.show_viewport_immediate(window_id(), builder, |ui, _| self.order_ui(ui));
         let Some(order) = &mut self.order else {
             return;
         };
-        if order.window_handle.is_none() {
-            order.window_handle = find_own_window(&title);
-        }
         if order
             .window_handle
             .is_some_and(|handle| !keep_quiet(handle))
