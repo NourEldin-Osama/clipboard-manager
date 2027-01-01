@@ -267,6 +267,7 @@ impl App {
             self.keys_sheet = None;
             self.clear_marks();
             self.whats_new_open = false;
+            self.qr_modal = None;
             self.close_viewer();
             // An error from while the window was hidden (such as after starting
             // at sign-in) gets its full time on screen.
