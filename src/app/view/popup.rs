@@ -198,7 +198,7 @@ impl App {
         }
         let showing = self.popup.hidden_last_frame && !placing;
         self.popup.hidden_last_frame = placing;
-        ctx.show_viewport_immediate(popup_id(), builder, |ui, _| self.popup_ui(ui));
+        // Before it is first drawn: the title bar has to be off by then.
         #[cfg(windows)]
         if self
             .popup
@@ -207,6 +207,7 @@ impl App {
         {
             self.popup.window_handle = note::find_own_window(&t!("popup-title"));
         }
+        ctx.show_viewport_immediate(popup_id(), builder, |ui, _| self.popup_ui(ui));
         // Sent from the main window's frame: eframe drops what the popup's
         // own frame sends while the main window is hidden or minimised.
         if showing {
