@@ -8,6 +8,8 @@ the notes here before a push that makes a release.
 
 - Fixed: Show QR code showed nothing in the full window. It worked only
   in the quick popup.
+- On some PCs the quick popup was drawn lower and further right than its
+  buttons, beside a black band. This version should fix it.
 
 ## 0.18.0
 
