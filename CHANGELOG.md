@@ -4,6 +4,11 @@ What changed in each version, for the people who use the app. Each release
 starts its notes with the section of the version it was built from, so add
 the notes here before a push that makes a release.
 
+## 0.18.1
+
+- Fixed: Show QR code showed nothing in the full window. It worked only
+  in the quick popup.
+
 ## 0.18.0
 
 - Ctrl+V in any program can paste your last copy without its Markdown

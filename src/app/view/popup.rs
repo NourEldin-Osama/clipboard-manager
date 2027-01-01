@@ -103,6 +103,9 @@ impl App {
             self.keep_typed_name();
             self.main_edit = self.editing_clip.take();
             self.main_list = Some(self.swap_list_state(ListState::fresh()));
+            // Both windows draw the same QR code: the full window's would
+            // cover the popup.
+            self.qr_modal = None;
         }
         if open
             && (!popup_made(ctx)
@@ -137,11 +140,13 @@ impl App {
                     self.drop_stale_program_filter();
                 }
                 self.scroll_to_selected = true;
+                // A QR code opened in the popup goes with it. Only here, as
+                // the popup closes: this function runs in every frame, and
+                // one opened in the full window has to stay.
+                self.qr_modal = None;
             }
-            // A question the popup asked goes with it, answered no, and any
-            // QR modal opened from it closes with it.
+            // A question the popup asked goes with it, answered no.
             super::messages::close_question(&mut self.messages.list, true);
-            self.qr_modal = None;
         }
     }
 
